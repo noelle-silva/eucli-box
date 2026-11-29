@@ -6,7 +6,7 @@
   "versionSource": "internal/boxrelease/release.json",
   "package": {
     "windowsExecutable": "eucli-box.exe",
-    "icon": ".fast-window-dev-protocol/assets/icon.svg"
+    "icon": "assets/icon.svg"
   },
   "service": {
     "ready": {

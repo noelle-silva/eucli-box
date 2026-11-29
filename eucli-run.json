@@ -1,0 +1,17 @@
+{
+  "$comment": "eucli-box 动作清单（eucli-run.json）；构建与测试通过 eucli-cf 临时分支隔离执行，对主源码树与 C 盘零写入。",
+  "actions": {
+    "package": {
+      "command": "node .dev-tools/cf-adapter/run-ephemeral.mjs package",
+      "artifact": {
+        "path": "zipPath",
+        "name": "zipName",
+        "sha256": "sha256",
+        "branch": "branch"
+      }
+    },
+    "package-cleanup": "node .dev-tools/cf-adapter/run-ephemeral.mjs package-cleanup",
+    "test": "node .dev-tools/cf-adapter/run-ephemeral.mjs test",
+    "version-check": "go run devtools/eucli-version -root . -target eucli-box"
+  }
+}

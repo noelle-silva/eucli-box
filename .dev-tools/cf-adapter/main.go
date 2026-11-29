@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -17,6 +18,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devtools/common/releaseartifact"
 )
 
 var suffixPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
@@ -24,6 +27,17 @@ var suffixPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]*$`)
 type serviceProfile struct {
 	Port int    `json:"port"`
 	Key  string `json:"key"`
+}
+
+// packageResult 是 package 子命令面向 eucli-run 的单行 JSON 事实。
+type packageResult struct {
+	AppID     string `json:"appId"`
+	Version   string `json:"version"`
+	ZipName   string `json:"zipName"`
+	ZipPath   string `json:"zipPath"`
+	SHA256    string `json:"sha256"`
+	SizeBytes int64  `json:"sizeBytes"`
+	OutputDir string `json:"outputDir"`
 }
 
 func main() {
@@ -53,6 +67,14 @@ func main() {
 	case "test":
 		must(cmdTest())
 		ok(nil)
+	case "package":
+		// package 面向 eucli-run 的临时分支调度脚本：成功时只输出一行打包事实 JSON，
+		// 失败时把可读原因写到 stderr，刻意不走 ok/fail 的 {"status": ...} 契约。
+		if err := cmdPackage(); err != nil {
+			fmt.Fprintf(os.Stderr, "[cf-adapter] package 失败: %v\n", err)
+			os.Exit(1)
+		}
+		os.Exit(0)
 	default:
 		fail("未知适配器子命令: " + os.Args[1])
 	}
@@ -380,6 +402,96 @@ func cmdStop() error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return fmt.Errorf("实例 pid=%d 在超时内未停止（端口 %d 仍有响应）", pid, port)
+}
+
+// cmdPackage 在当前工作树内制作业务端本体压缩包，产物与全部中间文件都落在
+// EUCLI_CF_BUILD_DIR 隔离区内：打包结束立即删除编译中间目录，只保留 release-out
+// 下的 ZIP 交给临时分支调度方，退役临时分支时随运行区一并销毁。
+func cmdPackage() error {
+	worktree, err := requireEnv("EUCLI_CF_WORKTREE")
+	if err != nil {
+		return err
+	}
+	buildDir, err := requireEnv("EUCLI_CF_BUILD_DIR")
+	if err != nil {
+		return err
+	}
+	depsStore, err := requireEnv("EUCLI_CF_DEPS_STORE")
+	if err != nil {
+		return err
+	}
+
+	releaseWork := filepath.Join(buildDir, "release-work")
+	releaseOut := filepath.Join(buildDir, "release-out")
+	releaseTmp := filepath.Join(releaseWork, "tmp")
+	for _, dir := range []string{releaseWork, releaseOut, releaseTmp} {
+		if err := os.RemoveAll(dir); err != nil {
+			return fmt.Errorf("清理打包目录 %s 失败: %w", dir, err)
+		}
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			return fmt.Errorf("创建打包目录 %s 失败: %w", dir, err)
+		}
+	}
+	defer os.RemoveAll(releaseWork)
+
+	// 让整个打包链路只写本分支运行区：模块缓存与编译缓存走共享区，
+	// 临时目录全部指向 releaseTmp，杜绝默认缓存与 C 盘 %TEMP% 写入。
+	for key, value := range map[string]string{
+		"GOMODCACHE": filepath.Join(depsStore, "go", "pkg", "mod"),
+		"GOCACHE":    filepath.Join(depsStore, "go", "build-cache"),
+		"GOWORK":     "off",
+		"TEMP":       releaseTmp,
+		"TMP":        releaseTmp,
+		"TMPDIR":     releaseTmp,
+		"GOTMPDIR":   releaseTmp,
+	} {
+		if err := os.Setenv(key, value); err != nil {
+			return fmt.Errorf("设置环境变量 %s 失败: %w", key, err)
+		}
+	}
+
+	result, err := releaseartifact.PackBox(context.Background(), releaseartifact.PackBoxOptions{
+		Root:       worktree,
+		WorkRoot:   releaseWork,
+		OutputRoot: releaseOut,
+	})
+	if err != nil {
+		return err
+	}
+	if err := requireArchiveWithin(result.ArchivePath, releaseOut); err != nil {
+		return err
+	}
+
+	payload, err := json.Marshal(packageResult{
+		AppID:     result.Manifest.Artifact.ID,
+		Version:   result.Manifest.Version,
+		ZipName:   result.Manifest.Archive.Name,
+		ZipPath:   result.ArchivePath,
+		SHA256:    result.Manifest.Archive.SHA256,
+		SizeBytes: result.Manifest.Archive.Size,
+		OutputDir: result.OutputDir,
+	})
+	if err != nil {
+		return fmt.Errorf("序列化打包结果失败: %w", err)
+	}
+	fmt.Fprintln(os.Stdout, string(payload))
+	return nil
+}
+
+// requireArchiveWithin 确认压缩包真实存在且位于本次打包的输出区。
+func requireArchiveWithin(archivePath, outputRoot string) error {
+	info, err := os.Stat(archivePath)
+	if err != nil {
+		return fmt.Errorf("压缩包不存在 (%s): %w", archivePath, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("压缩包路径实际是目录: %s", archivePath)
+	}
+	relative, err := filepath.Rel(outputRoot, archivePath)
+	if err != nil || relative == ".." || strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("压缩包不在输出区 %s 内: %s", outputRoot, archivePath)
+	}
+	return nil
 }
 
 func cmdTest() error {

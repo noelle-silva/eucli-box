@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 function Get-FullPath {
@@ -24,10 +24,22 @@ if (-not (Test-Path -LiteralPath $boxExe -PathType Leaf)) {
 }
 
 # 本体自治：实例根由本体自己推导（本体与 data\、programs\ 平级），零传递定位信息。
-# 钥匙由本体首次启动时自行生成并记录；地址使用默认值。
+# 钥匙由本体首次启动时自行生成并记录；端口以启动配置或服务画像为准（默认 8765）。
+$launchPort = 8765
+$launchFile = Join-Path $boxRoot "launch.local.json"
+if (Test-Path -LiteralPath $launchFile -PathType Leaf) {
+    try {
+        $launchData = Get-Content -LiteralPath $launchFile -Raw | ConvertFrom-Json
+        if ($null -ne $launchData.port) {
+            $launchPort = $launchData.port
+        }
+    } catch {
+        # 启动配置由 eucli-box 本体负责严格校验
+    }
+}
 Write-Host ""
-Write-Host "eucli-box (current source) is ready."
-Write-Host "    Address: http://127.0.0.1:8765"
+Write-Host "Starting eucli-box (current source)..."
+Write-Host "    Expected address: http://127.0.0.1:$launchPort (see ready log for actual address)"
 Write-Host ""
 Write-Host "Open the client and enter the address + key on the connection screen."
 Write-Host "Press Ctrl+C to stop the box."

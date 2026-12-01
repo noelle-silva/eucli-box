@@ -205,3 +205,35 @@ func TestDocumentStructureStaysFixed(t *testing.T) {
 		t.Fatalf("key 不是 JSON 字符串：%T", document["key"])
 	}
 }
+
+func TestEnsureWithPortOverrideSyncsPortWithoutTouchingWhenNil(t *testing.T) {
+	dataDir := t.TempDir()
+	custom := "{\n  \"port\": 9000,\n  \"key\": \"kept-key\"\n}\n"
+	writeProfileFile(t, dataDir, custom)
+
+	// 无端口覆盖时，既有画像一个字都不能动。
+	got, err := EnsureWithPortOverride(dataDir, nil)
+	if err != nil {
+		t.Fatalf("EnsureWithPortOverride(nil) error = %v", err)
+	}
+	if got.Port != 9000 || got.Key != "kept-key" || readProfileBytes(t, dataDir) != custom {
+		t.Fatalf("无端口覆盖时改动了既有画像: %+v", got)
+	}
+
+	// 有端口覆盖时，只更新端口、保留既有钥匙。
+	override := 20865
+	got, err = EnsureWithPortOverride(dataDir, &override)
+	if err != nil {
+		t.Fatalf("EnsureWithPortOverride(20865) error = %v", err)
+	}
+	if got.Port != 20865 || got.Key != "kept-key" {
+		t.Fatalf("EnsureWithPortOverride() = %+v", got)
+	}
+	reloaded, err := Load(dataDir)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if reloaded.Port != 20865 || reloaded.Key != "kept-key" {
+		t.Fatalf("reloaded = %+v", reloaded)
+	}
+}

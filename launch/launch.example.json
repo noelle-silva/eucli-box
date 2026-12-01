@@ -1,0 +1,4 @@
+{
+  "instance": "{{instance}}",
+  "port": {{port.api}}
+}

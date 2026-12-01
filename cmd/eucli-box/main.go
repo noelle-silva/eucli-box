@@ -19,6 +19,7 @@ import (
 	"eucli-box/internal/boxrelease"
 	"eucli-box/pkg/datapaths"
 	"eucli-box/pkg/installsource"
+	"eucli-box/pkg/launchconfig"
 	"eucli-box/pkg/localrun"
 	"eucli-box/pkg/release"
 	"eucli-box/pkg/releasecheck"
@@ -68,7 +69,15 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("locate eucli-box executable: %w", err)
 	}
-	instanceRoot := filepath.Dir(filepath.Clean(executablePath))
+	exeDir := filepath.Dir(filepath.Clean(executablePath))
+	launchCfg, err := launchconfig.LoadFromDir(exeDir)
+	if err != nil {
+		return fmt.Errorf("加载启动配置失败：%w", err)
+	}
+	if launchCfg.Instance != "" {
+		log.Printf("launch instance: %s", launchCfg.Instance)
+	}
+	instanceRoot := exeDir
 	programsRoot := filepath.Join(instanceRoot, "programs")
 	toolBodiesRoot := filepath.Join(programsRoot, "ai-tools")
 	pluginSourceDir := filepath.Join(programsRoot, "system-plugins")
@@ -88,7 +97,15 @@ func run() error {
 		return fmt.Errorf("create official candidate checker: %w", err)
 	}
 
-	dataDir := envOrDefault("EUCLI_BOX_DATA_DIR", filepath.Join(instanceRoot, "data"))
+	var dataDir string
+	if launchCfg.DataDir != "" {
+		if err := os.MkdirAll(launchCfg.DataDir, 0o755); err != nil {
+			return fmt.Errorf("建立实例根目录 %s 失败：%w", launchCfg.DataDir, err)
+		}
+		dataDir = filepath.Join(launchCfg.DataDir, "data")
+	} else {
+		dataDir = envOrDefault("EUCLI_BOX_DATA_DIR", filepath.Join(instanceRoot, "data"))
+	}
 	dataLock, err := localrun.AcquireDataLock(dataDir)
 	if err != nil {
 		return err
@@ -240,7 +257,7 @@ func run() error {
 	}
 	log.Printf("[12.5/13] access-system            ✓")
 
-	profile, err := serviceprofile.Ensure(dataDir)
+	profile, err := serviceprofile.EnsureWithPortOverride(dataDir, launchCfg.Port)
 	if err != nil {
 		return fmt.Errorf("准备启动配置画像失败：%w", err)
 	}

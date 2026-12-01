@@ -57,8 +57,26 @@ func Load(dataDir string) (Profile, error) {
 
 // Ensure 读取并校验画像文件；文件缺失时由业务端生成默认画像并落盘（自举）。
 func Ensure(dataDir string) (Profile, error) {
+	return EnsureWithPortOverride(dataDir, nil)
+}
+
+// EnsureWithPortOverride 在 Ensure 的基础上支持来自启动配置的端口覆盖：
+//   - overridePort 为 nil 时，与 Ensure 完全等价，绝不改动既有画像文件；
+//   - overridePort 非 nil 时，若画像已存在且端口不同则同步更新端口（保留既有钥匙），
+//     若画像不存在则用该端口自举落盘。
+func EnsureWithPortOverride(dataDir string, overridePort *int) (Profile, error) {
+	if overridePort != nil && (*overridePort < portMinValue || *overridePort > portMaxValue) {
+		return Profile{}, fmt.Errorf("启动配置端口必须在 %d-%d 之间，实际为 %d", portMinValue, portMaxValue, *overridePort)
+	}
 	profile, err := Load(dataDir)
 	if err == nil {
+		if overridePort == nil || profile.Port == *overridePort {
+			return profile, nil
+		}
+		profile.Port = *overridePort
+		if err := write(dataDir, profile); err != nil {
+			return Profile{}, err
+		}
 		return profile, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {
@@ -67,6 +85,9 @@ func Ensure(dataDir string) (Profile, error) {
 	profile, err = generate()
 	if err != nil {
 		return Profile{}, err
+	}
+	if overridePort != nil {
+		profile.Port = *overridePort
 	}
 	if err := write(dataDir, profile); err != nil {
 		return Profile{}, err

@@ -1,4 +1,4 @@
-Set-StrictMode -Version Latest
+﻿Set-StrictMode -Version Latest
 $ErrorActionPreference = "Stop"
 
 function Get-FullPath {
@@ -53,5 +53,14 @@ if (-not (Test-Path -LiteralPath $boxExe -PathType Leaf)) {
 
 Copy-RequiredFile -Source (Join-Path $repositoryRoot "fw-app.json") -Target (Join-Path $boxRoot "fw-app.json")
 Copy-RequiredFile -Source (Join-Path $repositoryRoot "assets\icon.svg") -Target (Join-Path $boxRoot "assets\icon.svg")
+
+# 启动配置只进开发运行目录：有 launch\launch.local.json 就复制到程序旁边，没有则清掉旧副本。
+$launchSrc = Join-Path $repositoryRoot "launch\launch.local.json"
+$launchDest = Join-Path $boxRoot "launch.local.json"
+if (Test-Path -LiteralPath $launchSrc -PathType Leaf) {
+    Copy-Item -LiteralPath $launchSrc -Destination $launchDest -Force
+} elseif (Test-Path -LiteralPath $launchDest -PathType Leaf) {
+    [System.IO.File]::Delete($launchDest)
+}
 
 Write-Host "Stage finished: $boxExe"

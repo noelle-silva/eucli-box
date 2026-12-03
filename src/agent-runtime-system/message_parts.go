@@ -181,7 +181,8 @@ func settledToolContent(status types.ToolStatus, reason string) string {
 
 func isTerminalToolPartState(state string) bool {
 	switch strings.TrimSpace(state) {
-	case "completed", "denied", "cancelled", "canceled", "error", "failed":
+	// async_pending：这次调用已移交后台，结果由异步回灌送达，本轮收口不再改写它。
+	case "completed", "denied", "cancelled", "canceled", "error", "failed", toolPartStateAsyncPending:
 		return true
 	default:
 		return false

@@ -43,28 +43,60 @@ func (s *system) acceptAsyncToolEntries(ctx context.Context, record *runRecord, 
 
 func (s *system) acceptAsyncToolTask(record *runRecord, action types.ToolAction, plan types.ToolRunPlan) (types.AsyncToolTask, types.ToolResult) {
 	now := time.Now().UTC()
-	task := types.AsyncToolTask{
-		ID:                 utils.NewID("async-tool-task"),
-		RunID:              record.runID,
-		RoleID:             record.roleID,
-		GroupID:            record.groupID,
-		WorkspaceID:        record.workspaceID,
-		SessionID:          record.session.ID,
-		AssistantMessageID: record.activeAssistantID,
-		TaskName:           action.ToolName,
-		ToolName:           action.ToolName,
-		Status:             types.AsyncToolTaskStatusPending,
-		Continuation:       asyncToolContinuationFromRun(record),
-		Action:             action,
-		Plan:               plan,
-		SubmittedAt:        now,
-	}
+	task := asyncToolTaskScaffoldFromRun(record).newTask(action, plan)
 	result := types.ToolResult{ID: newRuntimeID("tool-result"), ActionID: action.ID, ToolName: action.ToolName, Status: types.ToolStatusSuccess, Content: types.ToolExecutionMarker(types.ToolExecutionStateAccepted, types.ToolExecutionNoticeAsyncAccepted), Metadata: map[string]any{"asyncTaskId": task.ID, "asyncAccepted": true}, CreatedAt: now}
 	record.session.AsyncToolTasks = upsertAsyncToolTask(record.session.AsyncToolTasks, task)
 	s.mu.Lock()
 	s.asyncTasks[task.ID] = task
 	s.mu.Unlock()
 	return task, result
+}
+
+// asyncToolTaskScaffold 是一条异步任务所需的运行身份快照。
+// 工具执行协程按它构造任务，全程不触碰运行的可变状态。
+type asyncToolTaskScaffold struct {
+	runID              string
+	roleID             string
+	groupID            string
+	workspaceID        string
+	sessionID          string
+	assistantMessageID string
+	continuation       types.RunContinuation
+}
+
+func asyncToolTaskScaffoldFromRun(record *runRecord) asyncToolTaskScaffold {
+	if record == nil {
+		return asyncToolTaskScaffold{}
+	}
+	return asyncToolTaskScaffold{
+		runID:              record.runID,
+		roleID:             record.roleID,
+		groupID:            record.groupID,
+		workspaceID:        record.workspaceID,
+		sessionID:          record.session.ID,
+		assistantMessageID: record.activeAssistantID,
+		continuation:       asyncToolContinuationFromRun(record),
+	}
+}
+
+// newTask 构造一条待执行的后台任务：任务身份、计划与续跑参数一次定全。
+func (scaffold asyncToolTaskScaffold) newTask(action types.ToolAction, plan types.ToolRunPlan) types.AsyncToolTask {
+	return types.AsyncToolTask{
+		ID:                 utils.NewID("async-tool-task"),
+		RunID:              scaffold.runID,
+		RoleID:             scaffold.roleID,
+		GroupID:            scaffold.groupID,
+		WorkspaceID:        scaffold.workspaceID,
+		SessionID:          scaffold.sessionID,
+		AssistantMessageID: scaffold.assistantMessageID,
+		TaskName:           action.ToolName,
+		ToolName:           action.ToolName,
+		Status:             types.AsyncToolTaskStatusPending,
+		Continuation:       scaffold.continuation,
+		Action:             action,
+		Plan:               plan,
+		SubmittedAt:        time.Now().UTC(),
+	}
 }
 
 func asyncToolContinuationFromRun(record *runRecord) types.RunContinuation {
@@ -93,6 +125,12 @@ func (s *system) executeAsyncToolTask(task types.AsyncToolTask) {
 	s.publishAsyncToolTaskUpdate(task)
 
 	result, err := s.tools.Execute(context.Background(), task.Plan)
+	s.finishAsyncToolTask(task, result, err)
+}
+
+// finishAsyncToolTask 把一次后台执行的终局落定成任务事实，并通知所属运行回灌。
+// 它是两条后台来源的唯一收尾：显式异步任务，以及同步执行到点转后台的那次执行。
+func (s *system) finishAsyncToolTask(task types.AsyncToolTask, result types.ToolResult, err error) {
 	task.FinishedAt = time.Now().UTC()
 	if err != nil {
 		result = failedToolResult(task.Action, err.Error())

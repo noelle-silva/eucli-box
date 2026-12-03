@@ -191,6 +191,12 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 	if len(entries) == 0 {
 		return toolExecutionBatch{}, nil
 	}
+	// 「同步工具自动转异步」的判定依据整批取一次：同一批里的工具按同一份上限计时。
+	autoAsync, err := s.loadToolAutoAsyncPolicy(ctx)
+	if err != nil {
+		return toolExecutionBatch{}, err
+	}
+	taskScaffold := asyncToolTaskScaffoldFromRun(record)
 	limit := s.config.MaxParallelTools
 	if limit > len(entries) {
 		limit = len(entries)
@@ -216,21 +222,7 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 				resultCh <- toolExecutionResult{Entry: entry, Err: cancellationErr}
 				return
 			}
-			result, err := s.tools.ExecuteWithOutputUpdate(ctx, entry.Plan, func(update types.ToolOutputUpdate) {
-				s.publishToolOutputUpdate(outputContext, entry, update)
-			})
-			if cancellationErr, ok := toolExecutionCancelled(ctx, nil, err); ok {
-				// 取消不改写已经拿到的结论：执行边界翻译出了什么状态就带什么状态回去，
-				// 要不要落定由批次层按「是否已有确定结论」决定。
-				resultCh <- toolExecutionResult{Entry: entry, Result: result, Err: cancellationErr}
-				return
-			}
-			if err != nil && strings.TrimSpace(string(result.Status)) == "" {
-				// 只有执行边界没给出任何终局时才兜底造失败结果：
-				// 已经带状态的结果携带的是工具自己的事实，不能被这条兜底覆盖。
-				result = failedToolResult(entry.Action, err.Error())
-			}
-			resultCh <- toolExecutionResult{Entry: entry, Result: result, Err: err}
+			resultCh <- s.runToolEntry(ctx, entry, taskScaffold, autoAsync, outputContext)
 		}(index, entry)
 	}
 	go func() {
@@ -240,6 +232,10 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 	batch := toolExecutionBatch{Executed: make([]toolExecutionResult, 0, len(entries))}
 	var firstUpdateErr error
 	for result := range resultCh {
+		if result.TakeOver != nil {
+			// 到点转后台：先把任务登记进会话与运行期台账，随后的部件落盘会一并把它写下。
+			s.registerAutoAsyncToolTask(record, result.TakeOver)
+		}
 		batch.Executed = append(batch.Executed, result)
 		if isToolContextCancelled(result.Err) {
 			if hasSettledToolResult(result.Result) {
@@ -250,14 +246,72 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 			}
 			continue
 		}
-		if onResult == nil {
-			continue
+		if onResult != nil {
+			if err := onResult(result); err != nil && firstUpdateErr == nil {
+				firstUpdateErr = err
+			}
 		}
-		if err := onResult(result); err != nil && firstUpdateErr == nil {
-			firstUpdateErr = err
+		if result.TakeOver != nil {
+			// 交接已成立：这次执行不重跑、不等本轮，跑完直接把结果交给后台任务。
+			s.startAutoAsyncToolTask(*result.TakeOver)
 		}
 	}
 	return batch, firstUpdateErr
+}
+
+// runToolEntry 执行一次就绪工具：在到点之前跑完就按普通结果交回；
+// 到点还在跑就把它接手到后台，本轮拿到的是到点前已产出的输出 + 宿主标记。
+func (s *system) runToolEntry(ctx context.Context, entry toolRunEntry, scaffold asyncToolTaskScaffold, policy toolAutoAsyncPolicy, outputContext toolOutputContext) toolExecutionResult {
+	if !policy.enabled() {
+		result, err := s.tools.ExecuteWithOutputUpdate(ctx, entry.Plan, func(update types.ToolOutputUpdate) {
+			s.publishToolOutputUpdate(outputContext, entry, update)
+		})
+		return settledToolExecutionResult(entry, toolExecutionOutcome{Result: result, Err: err}, ctx)
+	}
+	attempt := newToolExecutionAttempt(ctx, entry)
+	go func() {
+		result, err := s.tools.ExecuteWithOutputUpdate(attempt.handoff.ctx, entry.Plan, func(update types.ToolOutputUpdate) {
+			attempt.live.observe(update)
+			s.publishToolOutputUpdate(outputContext, entry, update)
+		})
+		attempt.handoff.release()
+		attempt.outcome <- toolExecutionOutcome{Result: result, Err: err}
+		close(attempt.finished)
+	}()
+	timer := time.NewTimer(policy.timeout())
+	defer timer.Stop()
+	select {
+	case <-attempt.finished:
+		return settledToolExecutionResult(entry, <-attempt.outcome, ctx)
+	case <-timer.C:
+	}
+	takeOver, ok := takeOverToolExecution(entry, attempt, scaffold, policy)
+	if !ok {
+		// 到点这一刻本轮已经在取消它，或执行刚好结束：回到普通终局处理。
+		return settledToolExecutionResult(entry, <-attempt.outcome, ctx)
+	}
+	return toolExecutionResult{
+		Entry:     entry,
+		Result:    autoAsyncTakeOverResult(entry, takeOver.task.ID, takeOver.produced, takeOver.timeoutMs),
+		PartState: toolPartStateAsyncPending,
+		TakeOver:  &takeOver,
+	}
+}
+
+// settledToolExecutionResult 把一次执行的终局翻译成批次结果。
+// 取消不改写已经拿到的结论：执行边界翻译出了什么状态就带什么状态回去，
+// 要不要落定由批次层按「是否已有确定结论」决定。
+func settledToolExecutionResult(entry toolRunEntry, outcome toolExecutionOutcome, ctx context.Context) toolExecutionResult {
+	if cancellationErr, ok := toolExecutionCancelled(ctx, nil, outcome.Err); ok {
+		return toolExecutionResult{Entry: entry, Result: outcome.Result, Err: cancellationErr}
+	}
+	result := outcome.Result
+	if outcome.Err != nil && strings.TrimSpace(string(result.Status)) == "" {
+		// 只有执行边界没给出任何终局时才兜底造失败结果：
+		// 已经带状态的结果携带的是工具自己的事实，不能被这条兜底覆盖。
+		result = failedToolResult(entry.Action, outcome.Err.Error())
+	}
+	return toolExecutionResult{Entry: entry, Result: result, Err: outcome.Err}
 }
 
 // hasSettledToolResult 判定取消瞬间这次调用是否已经带有值得保留的结论。
@@ -377,6 +431,10 @@ func toolExecutionResultByIndex(results []toolExecutionResult, index int) (toolE
 // 错误只用来解释「没有终局」的情况：工具被取消时可能已经成功跑完，
 // 那时结果状态是 success，部件就必须留在已完成，不能被取消标成失败。
 func toolResultPartState(result toolExecutionResult) string {
+	// 到点转后台的部件与现有异步受理同态：调用还在跑，结果稍后回灌。
+	if result.PartState != "" {
+		return result.PartState
+	}
 	switch result.Result.Status {
 	case types.ToolStatusSuccess:
 		return "completed"
@@ -469,6 +527,10 @@ type toolExecutionResult struct {
 	Entry  toolRunEntry
 	Result types.ToolResult
 	Err    error
+	// PartState 非空时覆盖部件状态：到点转后台的部件进入与现有异步受理一致的状态。
+	PartState string
+	// TakeOver 非空表示这次执行已转后台：结果只是到点时的产出，完整结果由后台任务回灌。
+	TakeOver *autoAsyncTakeOver
 }
 
 // toolExecutionBatch 是一批工具执行的收集事实。

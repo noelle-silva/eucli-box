@@ -20,6 +20,8 @@ type System interface {
 	Subscribe(ctx context.Context) (<-chan types.RunEvent, func(), error)
 	LoadConversationImageConfig(ctx context.Context) (types.ConversationImageConfig, error)
 	SaveConversationImageConfig(ctx context.Context, config types.ConversationImageConfig) (types.ConversationImageConfig, error)
+	LoadToolAutoAsyncConfig(ctx context.Context) (types.ToolAutoAsyncConfig, error)
+	SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error)
 }
 
 type StorageSystem interface {
@@ -45,6 +47,8 @@ type StorageSystem interface {
 	LoadContextCompressionConfig(ctx context.Context) (types.ContextCompressionConfig, error)
 	LoadConversationImageConfig(ctx context.Context) (types.ConversationImageConfig, error)
 	SaveConversationImageConfig(ctx context.Context, config types.ConversationImageConfig) (types.ConversationImageConfig, error)
+	LoadToolAutoAsyncConfig(ctx context.Context) (types.ToolAutoAsyncConfig, error)
+	SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error)
 	LoadWorkspace(ctx context.Context, workspaceID string) (types.Workspace, error)
 }
 

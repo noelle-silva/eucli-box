@@ -83,8 +83,7 @@ func (s *system) handleToolIntents(ctx context.Context, record *runRecord, conte
 	}
 	s.publishAssistantMessageDelta(record)
 	executed, updateErr := s.executeReadyTools(ctx, record, ready, func(result toolExecutionResult) error {
-		record.sessionMu.Lock()
-		defer record.sessionMu.Unlock()
+		// 临界区由 executeReadyTools 统一持有：这里只写部件并落盘，绝不自行加锁。
 		upsertRunToolPart(record, result.Entry.Action, toolResultPartState(result), &result.Entry.Plan.Decision, &result.Result)
 		if err := s.setRunMessageIDs(record.runID, record.inputMessageID, record.lastMessageID); err != nil {
 			return err
@@ -232,10 +231,6 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 	batch := toolExecutionBatch{Executed: make([]toolExecutionResult, 0, len(entries))}
 	var firstUpdateErr error
 	for result := range resultCh {
-		if result.TakeOver != nil {
-			// 到点转后台：先把任务登记进会话与运行期台账，随后的部件落盘会一并把它写下。
-			s.registerAutoAsyncToolTask(record, result.TakeOver)
-		}
 		batch.Executed = append(batch.Executed, result)
 		if isToolContextCancelled(result.Err) {
 			if hasSettledToolResult(result.Result) {
@@ -246,10 +241,8 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 			}
 			continue
 		}
-		if onResult != nil {
-			if err := onResult(result); err != nil && firstUpdateErr == nil {
-				firstUpdateErr = err
-			}
+		if err := s.commitToolExecutionResult(ctx, record, result, onResult); err != nil && firstUpdateErr == nil {
+			firstUpdateErr = err
 		}
 		if result.TakeOver != nil {
 			// 交接已成立：这次执行不重跑、不等本轮，跑完直接把结果交给后台任务。
@@ -257,6 +250,28 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 		}
 	}
 	return batch, firstUpdateErr
+}
+
+// commitToolExecutionResult 是一次工具结果落定的唯一写入点：
+// 任务登记、部件写入与落盘必须在同一次会话临界区内完成。
+//
+// 为什么必须同一次持锁：一次到点转后台的接手会新建一条后台任务并登记进
+// record.session.AsyncToolTasks，同时改写这条调用的部件；而工具确认投影
+// （projectToolConfirmation / recordAppliedToolConfirmation）在工具执行协程里
+// 持同一把 sessionMu 读整份 record.session 并落盘。若任务登记落在临界区之外，
+// 就与那条路径构成对同一份会话的并发读写。把两者收进同一把锁，既消除了数据竞争，
+// 也保证「任务已登记」与「部件已切到 async_pending」对外总是同时可见，不会出现
+// 半个状态。锁顺序与其它持锁路径一致（sessionMu → s.mu），不存在反向获取。
+func (s *system) commitToolExecutionResult(ctx context.Context, record *runRecord, result toolExecutionResult, onResult func(toolExecutionResult) error) error {
+	record.sessionMu.Lock()
+	defer record.sessionMu.Unlock()
+	if result.TakeOver != nil {
+		s.registerAutoAsyncToolTask(record, result.TakeOver)
+	}
+	if onResult == nil {
+		return nil
+	}
+	return onResult(result)
 }
 
 // runToolEntry 执行一次就绪工具：在到点之前跑完就按普通结果交回；

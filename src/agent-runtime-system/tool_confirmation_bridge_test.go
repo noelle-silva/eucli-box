@@ -17,6 +17,7 @@ func newConfirmationBridgeTestSystem(t *testing.T) (*system, *runRecord) {
 		storage:              storage,
 		runs:                 map[string]*runRecord{},
 		subscribers:          map[*eventSubscriber]struct{}{},
+		asyncTasks:           map[string]types.AsyncToolTask{},
 		confirmationOutcomes: map[string]types.ToolConfirmationOutcome{},
 	}
 	record := &runRecord{

@@ -3840,13 +3840,37 @@ func (f *fakeRuntimeStorage) sessionKey(session types.Session) string {
 	return session.RoleID + "/" + session.ID
 }
 
+// lastSession 返回已落盘会话的一份深拷贝快照。
+// 存储里的会话会被运行协程持续改写（含 Messages 底层数组），
+// 只做浅拷贝会把同一片内存交到测试协程手里，与写入方构成数据竞争——
+// 这正是 -race 能抓到的写-读冲突。快照式读取让「读已落盘的事实」不再与写入共享内存。
 func (f *fakeRuntimeStorage) lastSession() types.Session {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, session := range f.sessions {
-		return session
+		return cloneFakeSession(session)
 	}
 	return types.Session{}
+}
+
+// cloneFakeSession 复制会话的消息、任务与附件切片，切断与存储副本的共享底层数组。
+func cloneFakeSession(session types.Session) types.Session {
+	session.Messages = cloneRunMessages(session.Messages)
+	if len(session.AsyncToolTasks) > 0 {
+		session.AsyncToolTasks = append([]types.AsyncToolTask(nil), session.AsyncToolTasks...)
+	}
+	return session
+}
+
+func cloneRunMessages(messages []types.Message) []types.Message {
+	if len(messages) == 0 {
+		return nil
+	}
+	out := make([]types.Message, len(messages))
+	for index, message := range messages {
+		out[index] = cloneRunMessageSnapshot(message)
+	}
+	return out
 }
 
 func (f *fakeRuntimeStorage) updateMessageContent(t *testing.T, roleID string, sessionID string, messageID string, content string) {

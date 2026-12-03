@@ -25,6 +25,7 @@ const (
 	RelContextCompressionFile  = ".meta/context-compression.json"
 	RelModelRequestFile        = ".meta/model-request.json"
 	RelConversationImageFile   = ".meta/conversation-image.json"
+	RelToolAutoAsyncFile       = ".meta/tool-auto-async.json"
 	RelToolWorkDirectoryFile   = ".meta/tool-work-directory.json"
 	RelModelGroupsFile         = ".meta/model-groups.json"
 	RelHookPromptsFile         = ".meta/hook-prompts.json"
@@ -149,6 +150,11 @@ func ConversationImageFile(root string) string {
 // ToolWorkDirectoryFile 返回工具默认工作目录配置文件。
 func ToolWorkDirectoryFile(root string) string {
 	return Join(root, RelToolWorkDirectoryFile)
+}
+
+// ToolAutoAsyncFile 返回同步工具自动转异步配置文件。
+func ToolAutoAsyncFile(root string) string {
+	return Join(root, RelToolAutoAsyncFile)
 }
 
 // ModelGroupsFile 返回模型组配置文件。

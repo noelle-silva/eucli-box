@@ -205,6 +205,29 @@ func (s *system) handleSaveConversationImageConfig(w http.ResponseWriter, r *htt
 	writeData(w, http.StatusOK, saved)
 }
 
+func (s *system) handleLoadToolAutoAsyncConfig(w http.ResponseWriter, r *http.Request) {
+	config, err := s.runtime.LoadToolAutoAsyncConfig(r.Context())
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, config)
+}
+
+func (s *system) handleSaveToolAutoAsyncConfig(w http.ResponseWriter, r *http.Request) {
+	config, err := decodeJSON[types.ToolAutoAsyncConfig](r)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	saved, err := s.runtime.SaveToolAutoAsyncConfig(r.Context(), config)
+	if err != nil {
+		writeError(w, err)
+		return
+	}
+	writeData(w, http.StatusOK, saved)
+}
+
 func (s *system) handleLoadToolWorkDirectory(w http.ResponseWriter, r *http.Request) {
 	config, err := s.tools.LoadToolWorkDirectoryConfig(r.Context())
 	if err != nil {

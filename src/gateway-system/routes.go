@@ -126,6 +126,8 @@ func (s *system) registerRoutes() {
 	s.mux.HandleFunc("PUT /api/providers/order", s.authWrap(s.handleReorderProviders))
 	s.mux.HandleFunc("GET /api/conversation-image/config", s.authWrap(s.handleLoadConversationImageConfig))
 	s.mux.HandleFunc("PUT /api/conversation-image/config", s.authWrap(s.handleSaveConversationImageConfig))
+	s.mux.HandleFunc("GET /api/tools/auto-async/config", s.authWrap(s.handleLoadToolAutoAsyncConfig))
+	s.mux.HandleFunc("PUT /api/tools/auto-async/config", s.authWrap(s.handleSaveToolAutoAsyncConfig))
 	s.mux.HandleFunc("GET /api/model-groups", s.authWrap(s.handleLoadModelGroups))
 	s.mux.HandleFunc("GET /api/model-groups/strategies", s.authWrap(s.handleListModelGroupStrategies))
 	s.mux.HandleFunc("GET /api/capabilities", s.authWrap(s.handleListCapabilities))

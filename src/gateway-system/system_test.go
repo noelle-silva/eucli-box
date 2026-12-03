@@ -832,6 +832,28 @@ func TestProviderAndToolRoutes(t *testing.T) {
 	if conversationImageRec.Code != http.StatusOK || !strings.Contains(conversationImageRec.Body.String(), `"historyBudgetCount":8`) {
 		t.Fatalf("conversation image config save status = %d body=%s", conversationImageRec.Code, conversationImageRec.Body.String())
 	}
+
+	toolAutoAsyncReq := httptest.NewRequest(http.MethodGet, "/api/tools/auto-async/config", nil)
+	toolAutoAsyncRec := httptest.NewRecorder()
+	system.Handler().ServeHTTP(toolAutoAsyncRec, toolAutoAsyncReq)
+	if toolAutoAsyncRec.Code != http.StatusOK || !strings.Contains(toolAutoAsyncRec.Body.String(), "timeoutMs") {
+		t.Fatalf("tool auto async config load status = %d body=%s", toolAutoAsyncRec.Code, toolAutoAsyncRec.Body.String())
+	}
+
+	toolAutoAsyncReq = httptest.NewRequest(http.MethodPut, "/api/tools/auto-async/config", strings.NewReader(`{"enabled":true,"timeoutMs":20000}`))
+	toolAutoAsyncRec = httptest.NewRecorder()
+	system.Handler().ServeHTTP(toolAutoAsyncRec, toolAutoAsyncReq)
+	if toolAutoAsyncRec.Code != http.StatusOK || !strings.Contains(toolAutoAsyncRec.Body.String(), `"timeoutMs":20000`) {
+		t.Fatalf("tool auto async config save status = %d body=%s", toolAutoAsyncRec.Code, toolAutoAsyncRec.Body.String())
+	}
+
+	// 越界上限必须被拒绝，不能悄悄落成另一份值。
+	toolAutoAsyncReq = httptest.NewRequest(http.MethodPut, "/api/tools/auto-async/config", strings.NewReader(`{"enabled":true,"timeoutMs":10}`))
+	toolAutoAsyncRec = httptest.NewRecorder()
+	system.Handler().ServeHTTP(toolAutoAsyncRec, toolAutoAsyncReq)
+	if toolAutoAsyncRec.Code != http.StatusBadRequest {
+		t.Fatalf("tool auto async config save(out of range) status = %d body=%s", toolAutoAsyncRec.Code, toolAutoAsyncRec.Body.String())
+	}
 }
 
 func TestStickerRoutes(t *testing.T) {
@@ -1742,6 +1764,7 @@ type fakeGatewayRuntime struct {
 	runs              map[string]types.RunState
 	subscribers       []chan types.RunEvent
 	conversationImage types.ConversationImageConfig
+	toolAutoAsync     types.ToolAutoAsyncConfig
 }
 
 func newFakeGatewayRuntime() *fakeGatewayRuntime {
@@ -1802,6 +1825,25 @@ func (f *fakeGatewayRuntime) SaveConversationImageConfig(ctx context.Context, co
 	defer f.mu.Unlock()
 	f.conversationImage = types.NormalizeConversationImageConfig(config)
 	return f.conversationImage, nil
+}
+
+func (f *fakeGatewayRuntime) LoadToolAutoAsyncConfig(ctx context.Context) (types.ToolAutoAsyncConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.toolAutoAsync == (types.ToolAutoAsyncConfig{}) {
+		return types.DefaultToolAutoAsyncConfig(), nil
+	}
+	return f.toolAutoAsync, nil
+}
+
+func (f *fakeGatewayRuntime) SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if config.TimeoutMs != 0 && !types.ToolAutoAsyncTimeoutMsValid(config.TimeoutMs) {
+		return types.ToolAutoAsyncConfig{}, apperrors.New("agent-runtime-system", "runtime.invalid_request", "tool auto async timeout is out of range")
+	}
+	f.toolAutoAsync = types.NormalizeToolAutoAsyncConfig(config)
+	return f.toolAutoAsync, nil
 }
 
 func (f *fakeGatewayRuntime) Subscribe(ctx context.Context) (<-chan types.RunEvent, func(), error) {

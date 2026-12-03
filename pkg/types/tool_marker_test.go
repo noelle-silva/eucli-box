@@ -97,3 +97,20 @@ func TestWrapToolAsyncResultEscapesAttributes(t *testing.T) {
 		t.Fatalf("content = %q, want %q", got, want)
 	}
 }
+
+// 转后台说明里的秒数取实际配置值：整秒不带小数，非整秒保留一位小数。
+func TestToolExecutionNoticeAutoAsyncUsesConfiguredSeconds(t *testing.T) {
+	cases := []struct {
+		timeoutMs int64
+		want      string
+	}{
+		{15 * 1000, `<eucli-box-tool-execution state="accepted">Still running after 15s, moved to background. The output above was produced so far; the full result will be delivered when it finishes.</eucli-box-tool-execution>`},
+		{1500, `<eucli-box-tool-execution state="accepted">Still running after 1.5s, moved to background. The output above was produced so far; the full result will be delivered when it finishes.</eucli-box-tool-execution>`},
+	}
+	for _, item := range cases {
+		got := ToolExecutionMarker(ToolExecutionStateAccepted, ToolExecutionNoticeAutoAsync(item.timeoutMs))
+		if got != item.want {
+			t.Fatalf("marker(%d) = %q, want %q", item.timeoutMs, got, item.want)
+		}
+	}
+}

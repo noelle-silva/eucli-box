@@ -104,6 +104,10 @@ func (p paths) toolWorkDirectoryConfigFile() string {
 	return datapaths.ToolWorkDirectoryFile(p.root)
 }
 
+func (p paths) toolAutoAsyncConfigFile() string {
+	return datapaths.ToolAutoAsyncFile(p.root)
+}
+
 func (p paths) modelGroupsFile() string {
 	return datapaths.ModelGroupsFile(p.root)
 }

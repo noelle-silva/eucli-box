@@ -1,6 +1,7 @@
 package types
 
 import (
+	"strconv"
 	"strings"
 	"time"
 )
@@ -284,6 +285,10 @@ const (
 	ToolExecutionNoticeRunFailed = "The run failed before this tool produced a result."
 	// 受理：任务已转交后台。
 	ToolExecutionNoticeAsyncAccepted = "Task accepted. The result will be delivered when it finishes."
+
+	// 转后台：同步执行超时转交后台继续跑，正文里是到点之前已产出的输出。
+	ToolExecutionNoticeAutoAsyncPrefix = "Still running after "
+	ToolExecutionNoticeAutoAsyncSuffix = "s, moved to background. The output above was produced so far; the full result will be delivered when it finishes."
 	// 后台任务所在进程结束，任务没跑完。
 	ToolExecutionNoticeAsyncProcessGone = "The background task process ended before the task finished."
 	// 失败与拒绝的公共开头，具体原因接在冒号后面。
@@ -311,6 +316,21 @@ func ToolExecutionNoticeDenied(reason string) string {
 		return strings.TrimSuffix(ToolExecutionNoticeDeniedPrefix, ": ")
 	}
 	return ToolExecutionNoticeDeniedPrefix + reason
+}
+
+// ToolExecutionNoticeAutoAsync 生成「同步执行超时转后台」的说明：
+// 秒数取实际生效的配置值，让模型知道是多久之后转的后台。
+func ToolExecutionNoticeAutoAsync(timeoutMs int64) string {
+	return ToolExecutionNoticeAutoAsyncPrefix + formatNoticeSeconds(timeoutMs) + ToolExecutionNoticeAutoAsyncSuffix
+}
+
+// formatNoticeSeconds 把毫秒值写成秒：整秒不带小数，非整秒保留一位小数。
+func formatNoticeSeconds(timeoutMs int64) string {
+	seconds := float64(timeoutMs) / 1000
+	if seconds == float64(int64(seconds)) {
+		return strconv.FormatInt(int64(seconds), 10)
+	}
+	return strconv.FormatFloat(seconds, 'f', 1, 64)
 }
 
 // xmlTextEscaper 转义文本节点与属性值里的 XML 元字符；

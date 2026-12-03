@@ -3386,6 +3386,8 @@ type fakeRuntimeStorage struct {
 	hookLibrary       types.HookPromptLibrary
 	compressionConfig types.ContextCompressionConfig
 	conversationImage types.ConversationImageConfig
+	toolAutoAsync     types.ToolAutoAsyncConfig
+	toolAutoAsyncErr  error
 	listRolesErr      error
 	messageSaveCount  int
 	saveMessagesErr   error
@@ -3417,6 +3419,25 @@ func (f *fakeRuntimeStorage) SaveConversationImageConfig(ctx context.Context, co
 	defer f.mu.Unlock()
 	f.conversationImage = types.NormalizeConversationImageConfig(config)
 	return f.conversationImage, nil
+}
+
+func (f *fakeRuntimeStorage) LoadToolAutoAsyncConfig(ctx context.Context) (types.ToolAutoAsyncConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.toolAutoAsyncErr != nil {
+		return types.ToolAutoAsyncConfig{}, f.toolAutoAsyncErr
+	}
+	if f.toolAutoAsync == (types.ToolAutoAsyncConfig{}) {
+		return types.DefaultToolAutoAsyncConfig(), nil
+	}
+	return f.toolAutoAsync, nil
+}
+
+func (f *fakeRuntimeStorage) SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.toolAutoAsync = types.NormalizeToolAutoAsyncConfig(config)
+	return f.toolAutoAsync, nil
 }
 
 func (f *fakeRuntimeStorage) LoadContextCompressionConfig(ctx context.Context) (types.ContextCompressionConfig, error) {
@@ -4180,10 +4201,13 @@ type fakeRuntimeTools struct {
 	executeDelay        time.Duration
 	executeDelays       map[string]time.Duration
 	executeBlock        <-chan struct{}
+	executeBlocks       map[string]<-chan struct{}
 	executeResult       types.ToolResult
+	executeResults      map[string]types.ToolResult
 	executeCancelResult types.ToolResult
 	executeErr          error
 	outputUpdates       []types.ToolOutputUpdate
+	outputUpdatesByCall map[string][]types.ToolOutputUpdate
 	toolSummaries       []types.ToolSummary
 	loadToolErrors      map[string]error
 	loadedToolIDs       []string
@@ -4248,8 +4272,8 @@ func (f *fakeRuntimeTools) ExecuteWithOutputUpdate(ctx context.Context, plan typ
 func (f *fakeRuntimeTools) executeWith(ctx context.Context, plan types.ToolRunPlan, onUpdate func(update types.ToolOutputUpdate)) (types.ToolResult, error) {
 	f.mu.Lock()
 	f.executeCount++
-	if onUpdate != nil && len(f.outputUpdates) > 0 {
-		updates := append([]types.ToolOutputUpdate(nil), f.outputUpdates...)
+	updates := f.outputUpdatesForLocked(plan)
+	if onUpdate != nil && len(updates) > 0 {
 		f.mu.Unlock()
 		for _, update := range updates {
 			onUpdate(update)
@@ -4258,6 +4282,22 @@ func (f *fakeRuntimeTools) executeWith(ctx context.Context, plan types.ToolRunPl
 	}
 	f.mu.Unlock()
 	return f.finishExecute(ctx, plan)
+}
+
+// outputUpdatesForLocked 返回这次调用要推送的实时输出：按调用配置优先，其次全局。
+func (f *fakeRuntimeTools) outputUpdatesForLocked(plan types.ToolRunPlan) []types.ToolOutputUpdate {
+	if configured, ok := f.outputUpdatesByCall[plan.Action.ID]; ok {
+		return append([]types.ToolOutputUpdate(nil), configured...)
+	}
+	return append([]types.ToolOutputUpdate(nil), f.outputUpdates...)
+}
+
+// executeBlockForLocked 返回这次调用要等的放行信号：按调用配置优先，其次全局。
+func (f *fakeRuntimeTools) executeBlockForLocked(plan types.ToolRunPlan) <-chan struct{} {
+	if configured, ok := f.executeBlocks[plan.Action.ID]; ok {
+		return configured
+	}
+	return f.executeBlock
 }
 
 func (f *fakeRuntimeTools) finishExecute(ctx context.Context, plan types.ToolRunPlan) (types.ToolResult, error) {
@@ -4272,10 +4312,11 @@ func (f *fakeRuntimeTools) finishExecute(ctx context.Context, plan types.ToolRun
 			delay = configured
 		}
 	}
+	block := f.executeBlockForLocked(plan)
 	f.mu.Unlock()
-	if f.executeBlock != nil {
+	if block != nil {
 		select {
-		case <-f.executeBlock:
+		case <-block:
 		case <-ctx.Done():
 			f.mu.Lock()
 			f.activeExecutions--
@@ -4307,9 +4348,15 @@ func (f *fakeRuntimeTools) finishExecute(ctx context.Context, plan types.ToolRun
 	}
 	f.mu.Lock()
 	f.activeExecutions--
+	configured, hasConfigured := f.executeResults[plan.Action.ID]
+	result := f.executeResult
 	f.mu.Unlock()
-	if f.executeResult.ID != "" {
-		result := f.executeResult
+	if hasConfigured {
+		configured.ActionID = plan.Action.ID
+		configured.ToolName = plan.Action.ToolName
+		return configured, nil
+	}
+	if result.ID != "" {
 		result.ActionID = plan.Action.ID
 		result.ToolName = plan.Action.ToolName
 		return result, nil
@@ -4354,6 +4401,13 @@ func (f *fakeRuntimeTools) executeCountSnapshot() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.executeCount
+}
+
+// activeExecutionCount 返回此刻仍在执行的工具数量；与 waitExecuteIdle 同源。
+func (f *fakeRuntimeTools) activeExecutionCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.activeExecutions
 }
 
 func (f *fakeRuntimeTools) loadedToolIDSnapshot() []string {

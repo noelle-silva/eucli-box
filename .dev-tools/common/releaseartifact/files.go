@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"devtools/common/releaseasset"
+	"devtools/common/releaseops"
 	"eucli-box/pkg/release"
 	"eucli-box/pkg/types"
 	"eucli-box/pkg/workspace"
@@ -215,7 +216,7 @@ func validatePackageBoundary(directory string, identity types.ReleaseArtifactIde
 	if err := validatePackageFiles(directory, externalAssetRoots); err != nil {
 		return err
 	}
-	for _, name := range []string{"README.md", "CHANGELOG.md", "release-product.json"} {
+	for _, name := range []string{"README.md", releaseops.ChangelogFileName, "release-product.json"} {
 		if err := requireRegularFile(directory, name); err != nil {
 			return err
 		}

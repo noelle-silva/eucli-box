@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -210,30 +209,28 @@ func ensureJSONEOF(decoder *json.Decoder) error {
 }
 
 func prependChangelogVersion(path string, version string, message string) (fileChange, error) {
-	payload, mode, err := readChangeSource(path)
+	info, err := os.Stat(path)
+	if err != nil {
+		return fileChange{}, fmt.Errorf("读取 %s 失败：%w", path, err)
+	}
+	doc, err := LoadChangelog(path)
 	if err != nil {
 		return fileChange{}, err
 	}
-	source := string(payload)
-	lineEnding := "\n"
-	if strings.Contains(source, "\r\n") {
-		lineEnding = "\r\n"
-	}
-	normalized := strings.ReplaceAll(source, "\r\n", "\n")
-	heading := regexp.MustCompile(`(?m)^##\s+` + regexp.QuoteMeta(version) + `(?:\s|$)`)
-	if heading.MatchString(normalized) {
+	if doc.HasVersion(version) {
 		return fileChange{}, fmt.Errorf("%s 已存在版本 %s 的更新记录", path, version)
 	}
-	firstLineEnd := strings.IndexByte(normalized, '\n')
-	if firstLineEnd < 0 || !strings.HasPrefix(strings.TrimSpace(normalized[:firstLineEnd]), "# ") {
-		return fileChange{}, fmt.Errorf("%s 的 CHANGELOG 必须以一级标题开始", path)
+	entry := ChangelogEntry{
+		Version: version,
+		Date:    time.Now().Format("2006-01-02"),
+		Changes: []string{message},
 	}
-	entry := fmt.Sprintf("\n\n## %s - %s\n\n- %s", version, time.Now().Format("2006-01-02"), message)
-	updated := normalized[:firstLineEnd] + entry + normalized[firstLineEnd:]
-	if lineEnding == "\r\n" {
-		updated = strings.ReplaceAll(updated, "\n", "\r\n")
+	doc.Entries = append([]ChangelogEntry{entry}, doc.Entries...)
+	updated, err := EncodeChangelog(doc)
+	if err != nil {
+		return fileChange{}, err
 	}
-	return fileChange{path: path, payload: []byte(updated), mode: mode}, nil
+	return fileChange{path: path, payload: updated, mode: info.Mode()}, nil
 }
 
 func readChangeSource(path string) ([]byte, os.FileMode, error) {

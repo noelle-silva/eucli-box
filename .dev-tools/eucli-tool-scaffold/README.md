@@ -2,7 +2,7 @@
 
 # eucli-tool-scaffold：新 AI 工具脚手架生成器
 
-基于 `tools/_tool_template` 复制并渲染占位符，快速创建结构合规的新 AI 工具目录（含 `tool.json`、`README.md`、`CHANGELOG.md` 等）。
+基于 `tools/_tool_template` 复制并渲染占位符，快速创建结构合规的新 AI 工具目录（含 `tool.json`、`README.md`、`changelog.json` 等）。
 
 ## 核心调用方式
 

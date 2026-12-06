@@ -161,7 +161,7 @@ func (f *toolOperationFixture) makeToolCandidateFromSource(id string, version st
 		"definition.json": definitionPayload,
 		binaryPath:        binaryPayload,
 		"README.md":       []byte("# " + id + "\n"),
-		"CHANGELOG.md":    []byte("## " + version + "\n"),
+		"changelog.json":  []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"" + version + "\",\"changes\":[\"测试版本。\"]}]}\n"),
 	}
 	for name, payload := range files {
 		path := filepath.Join(contentDir, filepath.FromSlash(name))

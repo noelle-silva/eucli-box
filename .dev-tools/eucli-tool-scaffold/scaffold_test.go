@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"devtools/common/releaseops"
 	"devtools/common/toolruntime"
 )
 
@@ -78,7 +79,7 @@ func TestScaffoldGeneratesToolWithRewrittenIdentity(t *testing.T) {
 		filepath.Join(target, "toolpack.json"),
 		filepath.Join(target, "config.json"),
 		filepath.Join(target, "README.md"),
-		filepath.Join(target, "CHANGELOG.md"),
+		filepath.Join(target, releaseops.ChangelogFileName),
 	} {
 		if _, err := os.Stat(expected); err != nil {
 			t.Fatalf("generated file missing %s: %v", expected, err)
@@ -155,12 +156,12 @@ func TestScaffoldRewritesDocuments(t *testing.T) {
 	if !strings.Contains(string(readme), "# demo_tool") || !strings.Contains(string(readme), input.Description) {
 		t.Fatalf("README.md = %s", readme)
 	}
-	changelog, err := os.ReadFile(filepath.Join(root, "tools", "demo_tool", "CHANGELOG.md"))
+	doc, err := releaseops.LoadChangelog(filepath.Join(root, "tools", "demo_tool", releaseops.ChangelogFileName))
 	if err != nil {
-		t.Fatalf("read CHANGELOG.md: %v", err)
+		t.Fatalf("LoadChangelog(): %v", err)
 	}
-	if !strings.Contains(string(changelog), "## "+input.Version) || !strings.Contains(string(changelog), "demo_tool") {
-		t.Fatalf("CHANGELOG.md = %s", changelog)
+	if len(doc.Entries) != 1 || doc.Entries[0].Version != input.Version || len(doc.Entries[0].Changes) == 0 || !strings.Contains(doc.Entries[0].Changes[0], "demo_tool") {
+		t.Fatalf("changelog.json = %#v", doc)
 	}
 }
 

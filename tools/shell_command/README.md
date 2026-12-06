@@ -1,4 +1,4 @@
-> 归属：[AI 工具区](../README.md) · [命令提供方](providers/README.md) · [变更记录](CHANGELOG.md)
+> 归属：[AI 工具区](../README.md) · [命令提供方](providers/README.md)
 
 # shell_command
 

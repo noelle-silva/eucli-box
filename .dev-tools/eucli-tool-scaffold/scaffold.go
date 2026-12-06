@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"devtools/common/releaseops"
 )
 
 // templateDirectoryName 是 AI 工具基础模板在工具目录中的固定位置。
@@ -135,7 +137,7 @@ func rewriteIdentity(targetDirectory string, input scaffoldInput) error {
 			return rewriteGoSource(path, input)
 		case filepath.Base(path) == "README.md":
 			return writeReadme(path, input)
-		case filepath.Base(path) == "CHANGELOG.md":
+		case filepath.Base(path) == releaseops.ChangelogFileName:
 			return writeChangelog(path, input)
 		}
 		return nil
@@ -261,8 +263,21 @@ func writeReadme(path string, input scaffoldInput) error {
 	return os.WriteFile(path, []byte(content), 0o644)
 }
 
-// writeChangelog 为新工具写入更新记录首版：登记建立事实与初始版本。
+// writeChangelog 为新工具写入结构化更新记录首版：登记建立事实与初始版本。
 func writeChangelog(path string, input scaffoldInput) error {
-	content := fmt.Sprintf("# 更新记录\n\n## %s - %s\n\n- 从 AI 工具模板建立 %s。\n", input.Version, time.Now().Format("2006-01-02"), input.ID)
-	return os.WriteFile(path, []byte(content), 0o644)
+	doc := releaseops.Changelog{
+		SchemaVersion: releaseops.ChangelogSchemaVersion,
+		Entries: []releaseops.ChangelogEntry{
+			{
+				Version: input.Version,
+				Date:    time.Now().Format("2006-01-02"),
+				Changes: []string{fmt.Sprintf("从 AI 工具模板建立 %s。", input.ID)},
+			},
+		},
+	}
+	payload, err := releaseops.EncodeChangelog(doc)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, payload, 0o644)
 }

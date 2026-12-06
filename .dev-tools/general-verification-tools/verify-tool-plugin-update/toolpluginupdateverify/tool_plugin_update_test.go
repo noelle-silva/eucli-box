@@ -298,7 +298,7 @@ func makeToolCandidateWithSleep(t *testing.T, server *toolPluginUpdateServer, id
 	}
 	payload["definition.json"] = definitionJSON
 	payload["README.md"] = []byte("# " + id + "\n")
-	payload["CHANGELOG.md"] = []byte("## " + version + "\n")
+	payload["changelog.json"] = []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"" + version + "\",\"changes\":[\"测试版本。\"]}]}\n")
 	payload = addProductRecord(t, payload, types.ReleaseArtifactKindTool, id, version, &compatibility)
 	archiveBytes := zipPayload(t, payload)
 	manifest := toolManifest(id, version, archiveBytes, &compatibility)
@@ -341,7 +341,7 @@ func makeBrokenToolCandidate(t *testing.T, server *toolPluginUpdateServer, id st
 		filepath.ToSlash(filepath.Join("binary", "windows-amd64", id+".exe")): executable,
 		"definition.json": definitionJSON,
 		"README.md":       []byte("# " + id + "\n"),
-		"CHANGELOG.md":    []byte("## " + version + "\n"),
+		"changelog.json":  []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"" + version + "\",\"changes\":[\"测试版本。\"]}]}\n"),
 	}
 	payload = addProductRecord(t, payload, types.ReleaseArtifactKindTool, id, version, &compatibility)
 	var archiveBytes []byte
@@ -422,8 +422,8 @@ func makePluginCandidate(t *testing.T, server *toolPluginUpdateServer, id string
 		"manifest.json": manifestJSON,
 		binaryPath:      executable,
 		"config.json":   []byte("{}\n"),
-		"README.md":     []byte("# " + id + "\n"),
-		"CHANGELOG.md":  []byte("## " + version + "\n"),
+		"README.md":      []byte("# " + id + "\n"),
+		"changelog.json": []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"" + version + "\",\"changes\":[\"测试版本。\"]}]}\n"),
 	}
 	payload = addProductRecord(t, payload, types.ReleaseArtifactKindPlugin, id, version, &compatibility)
 	archiveBytes := zipPayload(t, payload)

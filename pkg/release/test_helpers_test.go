@@ -39,7 +39,7 @@ func buildTestToolContents(t *testing.T, id string, version string) (string, []t
 		"definition.json": definitionPayload,
 		binaryPath:        []byte("tool-binary"),
 		"README.md":       []byte("# " + id + "\n"),
-		"CHANGELOG.md":    []byte("## " + version + "\n"),
+		"changelog.json":  []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"" + version + "\",\"changes\":[\"测试版本。\"]}]}\n"),
 	}
 	for name, payload := range contents {
 		path := filepath.Join(root, filepath.FromSlash(name))

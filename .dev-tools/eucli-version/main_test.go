@@ -81,9 +81,12 @@ func TestRunBumpsEucliBoxVersionByLevel(t *testing.T) {
 		if !strings.Contains(metadata, `"version": "`+test.wantVersion+`"`) {
 			t.Fatalf("release.json = %s", metadata)
 		}
-		changelog := readVersionTestFile(t, filepath.Join(root, "CHANGELOG.md"))
-		if !strings.Contains(changelog, "## "+test.wantVersion) || !strings.Contains(changelog, "例行版本递增") {
-			t.Fatalf("CHANGELOG.md = %s", changelog)
+		doc, err := releaseops.LoadChangelog(filepath.Join(root, releaseops.ChangelogFileName))
+		if err != nil {
+			t.Fatalf("LoadChangelog() error = %v", err)
+		}
+		if len(doc.Entries) < 2 || doc.Entries[0].Version != test.wantVersion || len(doc.Entries[0].Changes) != 1 || doc.Entries[0].Changes[0] != "例行版本递增" {
+			t.Fatalf("changelog.json = %#v", doc)
 		}
 	}
 }
@@ -97,7 +100,7 @@ func writeEucliBoxFixture(t *testing.T) string {
 	}
 	writeVersionTestFile(t, filepath.Join(metadataDirectory, "release.json"), "{\n  \"version\": \"0.1.2\",\n  \"dataVersion\": \"1.0.0\"\n}\n")
 	writeVersionTestFile(t, filepath.Join(root, "README.md"), "# eucli-box\n\n这是用于档位递增验证的中文说明文档。\n")
-	writeVersionTestFile(t, filepath.Join(root, "CHANGELOG.md"), "# 更新记录\n\n## 0.1.2 - 2026-08-22\n\n- 建立测试。\n")
+	writeVersionTestFile(t, filepath.Join(root, releaseops.ChangelogFileName), "{\n  \"schemaVersion\": 1,\n  \"entries\": [\n    {\n      \"version\": \"0.1.2\",\n      \"date\": \"2026-08-22\",\n      \"changes\": [\"建立测试。\"]\n    }\n  ]\n}\n")
 	return root
 }
 

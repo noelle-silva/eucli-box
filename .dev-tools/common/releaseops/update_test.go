@@ -60,7 +60,7 @@ func TestSetVersionUpdatesOneToolAndChangelog(t *testing.T) {
 }
 `)
 	writeTestFile(t, filepath.Join(directory, "README.md"), "# 演示工具\n\n这是用于版本调整验证的中文工具说明。\n")
-	writeTestFile(t, filepath.Join(directory, "CHANGELOG.md"), "# 更新记录\n\n## 0.1.0\n\n- 建立工具。\n")
+	writeTestFile(t, filepath.Join(directory, ChangelogFileName), "{\n  \"schemaVersion\": 1,\n  \"entries\": [\n    {\n      \"version\": \"0.1.0\",\n      \"date\": \"2026-08-22\",\n      \"changes\": [\"建立工具。\"]\n    }\n  ]\n}\n")
 
 	result, err := SetVersion(root, "tool:demo", "0.1.1", "补充版本调整验证")
 	if err != nil {
@@ -73,17 +73,40 @@ func TestSetVersionUpdatesOneToolAndChangelog(t *testing.T) {
 	if !strings.Contains(toolJSON, `"version": "0.1.1"`) {
 		t.Fatalf("tool.json = %s", toolJSON)
 	}
-	changelog := readTestFile(t, filepath.Join(directory, "CHANGELOG.md"))
-	if !strings.Contains(changelog, "## 0.1.1") || !strings.Contains(changelog, "补充版本调整验证") {
-		t.Fatalf("CHANGELOG.md = %s", changelog)
+	doc, err := LoadChangelog(filepath.Join(directory, ChangelogFileName))
+	if err != nil {
+		t.Fatalf("LoadChangelog() error = %v", err)
+	}
+	if len(doc.Entries) != 2 || doc.Entries[0].Version != "0.1.1" || len(doc.Entries[0].Changes) != 1 || doc.Entries[0].Changes[0] != "补充版本调整验证" {
+		t.Fatalf("changelog.json = %#v", doc)
 	}
 }
 
 func TestPrependChangelogVersionRejectsDuplicateVersion(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "CHANGELOG.md")
-	writeTestFile(t, path, "# 更新记录\n\n## 0.1.1\n\n- 已有记录。\n")
+	path := filepath.Join(t.TempDir(), ChangelogFileName)
+	writeTestFile(t, path, "{\n  \"schemaVersion\": 1,\n  \"entries\": [\n    {\n      \"version\": \"0.1.1\",\n      \"date\": \"2026-08-22\",\n      \"changes\": [\"已有记录。\"]\n    }\n  ]\n}\n")
 	if _, err := prependChangelogVersion(path, "0.1.1", "重复记录"); err == nil {
 		t.Fatal("prependChangelogVersion() should reject duplicate versions")
+	}
+}
+
+func TestFormatReleaseNotesRendersMatchingVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), ChangelogFileName)
+	writeTestFile(t, path, "{\n  \"schemaVersion\": 1,\n  \"entries\": [\n    {\n      \"version\": \"0.2.0\",\n      \"date\": \"2026-12-06\",\n      \"changes\": [\"新增结构化变更记录。\", \"支持脚本直接读取。\"]\n    }\n  ]\n}\n")
+	notes, err := FormatReleaseNotes(path, "0.2.0", false)
+	if err != nil {
+		t.Fatalf("FormatReleaseNotes() error = %v", err)
+	}
+	want := "## 0.2.0 - 2026-12-06\n\n- 新增结构化变更记录。\n- 支持脚本直接读取。\n"
+	if notes != want {
+		t.Fatalf("notes = %q, want %q", notes, want)
+	}
+	devNotes, err := FormatReleaseNotes(path, "0.2.0.1", true)
+	if err != nil {
+		t.Fatalf("FormatReleaseNotes(allowMissing) error = %v", err)
+	}
+	if !strings.Contains(devNotes, "开发构建 0.2.0.1") {
+		t.Fatalf("devNotes = %q", devNotes)
 	}
 }
 

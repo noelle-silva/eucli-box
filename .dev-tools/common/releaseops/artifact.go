@@ -106,7 +106,7 @@ func Resolve(root string, target string) (Artifact, error) {
 	if err != nil {
 		return Artifact{}, fmt.Errorf("%s：%w", artifact.Target(), err)
 	}
-	artifact.ChangelogPath, err = findDocument(artifact.Directory, "CHANGELOG.md")
+	artifact.ChangelogPath, err = findDocument(artifact.Directory, ChangelogFileName)
 	if err != nil {
 		return Artifact{}, fmt.Errorf("%s：%w", artifact.Target(), err)
 	}
@@ -196,7 +196,7 @@ func findDocument(directory string, name string) (string, error) {
 		}
 	}
 	if len(matches) == 0 {
-		return "", fmt.Errorf("缺少中文 %s", name)
+		return "", fmt.Errorf("缺少 %s", name)
 	}
 	if len(matches) > 1 {
 		return "", fmt.Errorf("存在多份 %s", name)

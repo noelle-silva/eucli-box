@@ -58,7 +58,7 @@ func installManagedTool(t *testing.T, programRoot string, id string, version str
 		"definition.json": definitionPayload,
 		binaryPath:        []byte("tool-binary"),
 		"README.md":       []byte("# demo\n"),
-		"CHANGELOG.md":    []byte("## v1\n"),
+		"changelog.json":  []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"0.1.0\",\"changes\":[\"测试版本。\"]}]}\n"),
 	}
 	for name, payload := range files {
 		path := filepath.Join(contentDir, filepath.FromSlash(name))

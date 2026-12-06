@@ -131,8 +131,8 @@ func (f *pluginOperationFixture) makePluginCandidate(id string, version string, 
 		"stub.json":     behaviorPayload,
 		binaryPath:      binaryPayload,
 		"config.json":   []byte("{}\n"),
-		"README.md":     []byte("# " + id + "\n"),
-		"CHANGELOG.md":  []byte("## " + version + "\n"),
+		"README.md":      []byte("# " + id + "\n"),
+		"changelog.json": []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"" + version + "\",\"changes\":[\"测试版本。\"]}]}\n"),
 	}
 	for name, payload := range files {
 		path := filepath.Join(contentDir, filepath.FromSlash(name))

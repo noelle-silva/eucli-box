@@ -175,7 +175,7 @@ func Build(ctx context.Context, options BuildOptions) (BuildResult, error) {
 	if err := copyFile(artifact.READMEPath, filepath.Join(assembledDir, "README.md")); err != nil {
 		return result, err
 	}
-	if err := copyFile(artifact.ChangelogPath, filepath.Join(assembledDir, "CHANGELOG.md")); err != nil {
+	if err := copyFile(artifact.ChangelogPath, filepath.Join(assembledDir, releaseops.ChangelogFileName)); err != nil {
 		return result, err
 	}
 	if err := writeJSON(filepath.Join(assembledDir, "release-product.json"), product); err != nil {
@@ -218,7 +218,7 @@ func Build(ctx context.Context, options BuildOptions) (BuildResult, error) {
 	if err := writeJSON(manifestPath, manifest); err != nil {
 		return result, err
 	}
-	notes, err := releaseNotes(artifact.ChangelogPath, artifactVersion, devBuild)
+	notes, err := releaseops.FormatReleaseNotes(artifact.ChangelogPath, artifactVersion, devBuild)
 	if err != nil {
 		return result, err
 	}
@@ -447,36 +447,6 @@ func resolveRoots(workRootValue string, outputRootValue string) (string, string,
 		return "", "", fmt.Errorf("制作工作区和成品输出区必须彼此分开")
 	}
 	return workRoot, outputRoot, nil
-}
-
-func releaseNotes(path string, version string, allowMissing bool) (string, error) {
-	payload, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("读取更新说明失败：%w", err)
-	}
-	lines := strings.Split(strings.ReplaceAll(string(payload), "\r\n", "\n"), "\n")
-	start := -1
-	for index, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "## "+version) {
-			start = index
-			break
-		}
-	}
-	if start < 0 {
-		if allowMissing {
-			return fmt.Sprintf("开发构建 %s：无独立发行说明。\n", version), nil
-		}
-		return "", fmt.Errorf("更新记录缺少版本 %s", version)
-	}
-	end := len(lines)
-	for index := start + 1; index < len(lines); index++ {
-		if strings.HasPrefix(strings.TrimSpace(lines[index]), "## ") {
-			end = index
-			break
-		}
-	}
-	notes := strings.TrimSpace(strings.Join(lines[start:end], "\n")) + "\n"
-	return notes, nil
 }
 
 func writeJSON(path string, value any) error {

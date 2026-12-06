@@ -3,7 +3,6 @@ package releaseops
 import (
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 	"unicode"
 )
@@ -32,35 +31,24 @@ func Check(artifact Artifact) error {
 	if err := checkChineseDocument(artifact.READMEPath, "README"); err != nil {
 		return fmt.Errorf("%s：%w", artifact.Target(), err)
 	}
-	if err := checkChineseDocument(artifact.ChangelogPath, "CHANGELOG"); err != nil {
+	changelog, err := LoadChangelog(artifact.ChangelogPath)
+	if err != nil {
 		return fmt.Errorf("%s：%w", artifact.Target(), err)
 	}
-	if err := checkChangelogEntry(artifact); err != nil {
-		return fmt.Errorf("%s：%w", artifact.Target(), err)
+	if !changelog.HasVersion(artifact.Version) {
+		return fmt.Errorf("%s：%s 缺少当前版本 %s 的记录", artifact.Target(), ChangelogFileName, artifact.Version)
 	}
 	return nil
 }
 
 // CheckDevelopment 是开发构建使用的发布物检查：保留文档与版本事实检查，
-// 但不要求 CHANGELOG 存在当前开发版本条目（开发版本不在源码记录中撰写）。
+// 但不要求 changelog.json 存在当前开发版本条目（开发版本不在源码记录中撰写）。
 func CheckDevelopment(artifact Artifact) error {
 	if err := checkChineseDocument(artifact.READMEPath, "README"); err != nil {
 		return fmt.Errorf("%s：%w", artifact.Target(), err)
 	}
-	if err := checkChineseDocument(artifact.ChangelogPath, "CHANGELOG"); err != nil {
+	if _, err := LoadChangelog(artifact.ChangelogPath); err != nil {
 		return fmt.Errorf("%s：%w", artifact.Target(), err)
-	}
-	return nil
-}
-
-func checkChangelogEntry(artifact Artifact) error {
-	payload, err := os.ReadFile(artifact.ChangelogPath)
-	if err != nil {
-		return fmt.Errorf("读取 CHANGELOG 失败：%w", err)
-	}
-	heading := regexp.MustCompile(`(?m)^##\s+` + regexp.QuoteMeta(artifact.Version) + `(?:\s|$)`)
-	if !heading.Match(payload) {
-		return fmt.Errorf("CHANGELOG 缺少当前版本 %s 的记录", artifact.Version)
 	}
 	return nil
 }
@@ -70,7 +58,11 @@ func checkChineseDocument(path string, label string) error {
 	if err != nil {
 		return fmt.Errorf("读取 %s 失败：%w", label, err)
 	}
-	content := strings.TrimSpace(string(payload))
+	return checkChineseText(string(payload), label)
+}
+
+func checkChineseText(text string, label string) error {
+	content := strings.TrimSpace(text)
 	if content == "" {
 		return fmt.Errorf("%s 不能为空", label)
 	}

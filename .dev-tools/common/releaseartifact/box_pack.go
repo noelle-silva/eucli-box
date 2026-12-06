@@ -60,7 +60,7 @@ func PackBox(ctx context.Context, options PackBoxOptions) (BuildResult, error) {
 	if err := copyFile(artifact.READMEPath, filepath.Join(assembledDir, "README.md")); err != nil {
 		return BuildResult{}, err
 	}
-	if err := copyFile(artifact.ChangelogPath, filepath.Join(assembledDir, "CHANGELOG.md")); err != nil {
+	if err := copyFile(artifact.ChangelogPath, filepath.Join(assembledDir, releaseops.ChangelogFileName)); err != nil {
 		return BuildResult{}, err
 	}
 	if err := validatePackageFiles(assembledDir, nil); err != nil {

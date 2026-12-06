@@ -1,4 +1,4 @@
-> 归属：[AI 工具区](../README.md) · [变更记录](CHANGELOG.md)
+> 归属：[AI 工具区](../README.md)
 
 # hypercortex_reader
 

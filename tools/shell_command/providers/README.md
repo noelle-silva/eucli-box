@@ -1,3 +1,5 @@
+> 归属：[shell_command](../README.md)
+
 # shell_command Provider Assets
 
 Provider binaries are not source code. Put bundled provider assets here before running the tool build command.

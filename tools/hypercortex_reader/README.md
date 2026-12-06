@@ -1,3 +1,5 @@
+> 归属：[AI 工具区](../README.md) · [变更记录](CHANGELOG.md)
+
 # hypercortex_reader
 
 `hypercortex_reader` 是 HyperCortex 知识库的只读访问工具。它通过 HyperCortex 应用开放的外部访问入口，完成搜索笔记与附件、读取笔记内容与引用关系、查看收藏夹、附件、版本快照与回收站清单。

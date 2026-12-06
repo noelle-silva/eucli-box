@@ -1,3 +1,5 @@
+> 归属：[仓库总入口](../README.md)
+
 # launch：启动配置
 
 让同一个服务端在一台机器上同时跑多份、互不干扰。
@@ -22,3 +24,5 @@
 - 服务端启动时只读可执行文件旁边的 `launch.local.json`，与从哪个工作目录启动无关。
 - 开发装配脚本 `.dev-tools/dev-box/prepare-dev-box.ps1` 会把 `launch/launch.local.json` 同步到开发运行目录的程序旁边；本地没有这份文件时，会清掉旧副本。
 - 正式发版打包绝不包含这份文件。
+
+<!-- edm-dep: launch/launch.example.json @ ab341e5d3178 -->

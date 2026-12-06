@@ -1,3 +1,5 @@
+> 归属：[AI 工具区](../README.md) · [变更记录](CHANGELOG.md)
+
 # session_image
 
 会话图片读取工具：传入会话图片 ID，把该图片引用进当前会话。

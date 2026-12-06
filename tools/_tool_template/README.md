@@ -1,3 +1,5 @@
+> 归属：[AI 工具区](../README.md) · [变更记录](CHANGELOG.md)
+
 # _tool_template
 
 `_tool_template` 是 AI 工具基础模板：不含任何业务功能，具备 AI 工具的全部公共底座。

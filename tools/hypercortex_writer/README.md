@@ -1,3 +1,5 @@
+> 归属：[AI 工具区](../README.md) · [变更记录](CHANGELOG.md)
+
 # hypercortex_writer
 
 `hypercortex_writer` 是 HyperCortex 知识库的写入工具。它通过 HyperCortex 应用开放的外部访问入口，完成新建与编辑笔记、调整面与元数据、上传附件、管理收藏夹内容。

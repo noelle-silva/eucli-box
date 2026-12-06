@@ -1,3 +1,5 @@
+> 归属：[AI 工具区](../README.md) · [变更记录](CHANGELOG.md)
+
 # web_search
 
 `web_search` 是 e-b 工具调用系统使用的统一网络搜索工具。

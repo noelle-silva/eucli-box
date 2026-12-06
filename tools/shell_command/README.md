@@ -1,3 +1,5 @@
+> 归属：[AI 工具区](../README.md) · [命令提供方](providers/README.md) · [变更记录](CHANGELOG.md)
+
 # shell_command
 
 `shell_command` 是 e-b 工具调用系统使用的本地一次性命令执行工具。

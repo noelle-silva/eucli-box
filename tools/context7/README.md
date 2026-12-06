@@ -1,3 +1,5 @@
+> 归属：[AI 工具区](../README.md) · [变更记录](CHANGELOG.md)
+
 # context7
 
 `context7` 是 e-b 工具调用系统使用的 Context7 文档查询工具。

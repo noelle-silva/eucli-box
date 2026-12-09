@@ -27,3 +27,22 @@ render_root = "temp"
 [profile.verify.protect]
 paths = ["data"]
 git_clean = true
+
+[profile.background_access]
+render_root = "temp"
+extra_ports = ["long_term"]
+
+[profile.background_access.protect]
+paths = ["data"]
+git_clean = true
+
+[profile.plugin_update]
+render_root = "temp"
+
+[profile.plugin_update.env]
+EUCLI_BOX_RELEASE_INDEX_BASE = "{{var.release_base}}"
+EUCLI_BOX_RELEASE_DOWNLOAD_BASE = "{{var.release_base}}"
+
+[profile.plugin_update.protect]
+paths = ["data"]
+git_clean = true

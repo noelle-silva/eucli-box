@@ -6,9 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"devtools/common/instclient"
 )
 
 const defaultKey = "devbox-verify-key"
@@ -34,24 +35,22 @@ func run(args []string) int {
 		return 1
 	}
 
-	stagingParent := filepath.Join(opts.root, ".dev-workspace", ".dev-runtime", "eucli-inst-bin")
-	if err := os.MkdirAll(stagingParent, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "创建临时构建目录失败：%v\n", err)
-		return 1
-	}
-	tempBinDir, err := os.MkdirTemp(stagingParent, "verify-dev-box-*")
+	boxExe, cleanup, err := instclient.BuildTempBox(opts.root, "verify-dev-box")
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "创建临时构建目录失败：%v\n", err)
-		return 1
-	}
-	defer os.RemoveAll(tempBinDir)
-
-	boxExe := filepath.Join(tempBinDir, "eucli-box.exe")
-	if err := buildBox(opts.root, boxExe); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
-	return runManaged(opts, boxExe)
+	defer cleanup()
+
+	return instclient.Run(instclient.RunOptions{
+		InstBin:  opts.instBin,
+		RepoRoot: opts.root,
+		Profile:  "verify",
+		Vars:     map[string]string{"box_exe": boxExe, "key": opts.key},
+		ExtraEnv: []string{"EUCLI_DEV_BOX_KEY=" + opts.key},
+		JSON:     opts.json,
+		Command:  managedCommand(opts.root),
+	})
 }
 
 func parseOptions(args []string) (options, error) {
@@ -65,18 +64,11 @@ func parseOptions(args []string) (options, error) {
 		return options{}, err
 	}
 
-	root, err := filepath.Abs(strings.TrimSpace(*rootValue))
+	root, err := instclient.FindRepoRoot(*rootValue)
 	if err != nil {
-		return options{}, fmt.Errorf("解析仓库根目录失败：%w", err)
+		return options{}, err
 	}
-	for _, relative := range []string{"go.mod", filepath.Join("launch", "eucli-inst.toml")} {
-		info, statErr := os.Stat(filepath.Join(root, relative))
-		if statErr != nil || info.IsDir() {
-			return options{}, fmt.Errorf("仓库根目录 %s 缺少 %s", root, filepath.ToSlash(relative))
-		}
-	}
-
-	instBin, err := resolveInstBin(strings.TrimSpace(*instBinValue))
+	instBin, err := instclient.ResolveBin(*instBinValue)
 	if err != nil {
 		return options{}, err
 	}
@@ -87,81 +79,15 @@ func parseOptions(args []string) (options, error) {
 	return options{root: root, instBin: instBin, key: key, json: *jsonValue}, nil
 }
 
-// resolveInstBin 按 -inst-bin、EUCLI_INST_BIN、PATH 的优先级定位 eucli-inst，不内置任何本机绝对路径。
-func resolveInstBin(explicit string) (string, error) {
-	candidate := strings.TrimSpace(explicit)
-	if candidate == "" {
-		candidate = strings.TrimSpace(os.Getenv("EUCLI_INST_BIN"))
-	}
-	if candidate != "" {
-		absolute, err := filepath.Abs(candidate)
-		if err != nil {
-			return "", fmt.Errorf("解析 eucli-inst 路径失败：%w", err)
-		}
-		info, err := os.Stat(absolute)
-		if err != nil || info.IsDir() {
-			return "", fmt.Errorf("eucli-inst 可执行文件 %s 不存在", absolute)
-		}
-		return absolute, nil
-	}
-	if path, err := exec.LookPath("eucli-inst"); err == nil {
-		return path, nil
-	}
-	return "", fmt.Errorf("未找到 eucli-inst，请将 eucli-inst 加入 PATH，或通过 -inst-bin / EUCLI_INST_BIN 指定可执行文件路径")
-}
-
-func buildBox(root string, boxExe string) error {
-	cmd := exec.Command("go", "build", "-trimpath", "-o", boxExe, "./cmd/eucli-box")
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
-	cmd.Stdout = os.Stderr
-	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("编译 eucli-box 失败：%w", err)
-	}
-	return nil
-}
-
-// runManaged 原样透传 eucli-inst run 的退出码，绝不吞并成固定值。
-func runManaged(opts options, boxExe string) int {
-	cmd := exec.Command(opts.instBin, buildRunArgs(opts, boxExe)...)
-	cmd.Dir = opts.root
-	cmd.Env = append(os.Environ(), "EUCLI_DEV_BOX_KEY="+opts.key)
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	err := cmd.Run()
-	if err == nil {
-		return 0
-	}
-	var exitErr *exec.ExitError
-	if errors.As(err, &exitErr) {
-		if code := exitErr.ExitCode(); code >= 0 {
-			return code
-		}
-	}
-	fmt.Fprintf(os.Stderr, "调用 eucli-inst run 失败：%v\n", err)
-	return 1
-}
-
-func buildRunArgs(opts options, boxExe string) []string {
-	args := make([]string, 0, 24)
-	if opts.json {
-		args = append(args, "--json")
-	}
-	args = append(args,
-		"run",
-		"--repo", opts.root,
-		"--profile", "verify",
-		"--var", "box_exe="+boxExe,
-		"--var", "key="+opts.key,
-		"--",
-		"go", "-C", filepath.Join(opts.root, ".dev-tools"),
+// managedCommand 返回在托管实例内执行的开发态验收命令。
+func managedCommand(root string) []string {
+	return []string{
+		"go", "-C", filepath.Join(root, ".dev-tools"),
 		"test",
 		"-tags", "eucli_devbox",
 		"-run", "^TestDevBox$",
 		"-count=1",
 		"-v",
 		"./general-verification-tools/verify-dev-box/devboxverify",
-	)
-	return args
+	}
 }

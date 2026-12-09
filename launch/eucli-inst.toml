@@ -1,0 +1,29 @@
+version = 1
+app = "eucli-box"
+
+[resources]
+ports = ["api"]
+dirs = ["data", "temp", "logs", "evidence"]
+
+[[render]]
+template = "launch/service-profile.tpl.json"
+target = "{{dir.data}}/service-profile.json"
+
+[env]
+EUCLI_BOX_DATA_DIR = "{{dir.data}}"
+
+[[process]]
+name = "box"
+cmd = ["{{var.box_exe}}"]
+ready = { log_regex = "is ready", timeout_ms = 60000 }
+
+[protect]
+paths = ["data"]
+git_clean = true
+
+[profile.verify]
+render_root = "temp"
+
+[profile.verify.protect]
+paths = ["data"]
+git_clean = true

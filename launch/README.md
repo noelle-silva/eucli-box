@@ -25,4 +25,11 @@
 - 开发装配脚本 `.dev-tools/dev-box/prepare-dev-box.ps1` 会把 `launch/launch.local.json` 同步到开发运行目录的程序旁边；本地没有这份文件时，会清掉旧副本。
 - 正式发版打包绝不包含这份文件。
 
+## 隔离实例托管
+
+- `eucli-inst.toml`：`eucli-inst` 的声明式接入清单。由服务端统一分配 `api` 端口与隔离目录（`data`、`temp`、`logs`、`evidence`），拉起 `box` 进程并等待标准日志出现 `is ready`；实例退出后按 `[protect]` 核验 `data` 目录与 Git 工作区零污染。
+- `service-profile.tpl.json`：创建隔离实例时渲染到 `<隔离 data 目录>/service-profile.json` 的模板，把分配到的端口与访问钥匙交给 `eucli-box` 读取。
+- 使用前注入两个变量：`--var box_exe=<可执行程序路径>` 与 `--var key=<访问钥匙>`。编译归本仓负责，`eucli-inst` 只做托管。
+- 离线校验：`eucli-inst validate --repo . --json`；画像校验追加 `--profile verify`。
+
 <!-- edm-dep: launch/launch.example.json @ ab341e5d3178 -->

@@ -1,0 +1,4 @@
+{
+  "port": {{port.api}},
+  "key": "{{var.key}}"
+}

@@ -27,7 +27,7 @@ go -C .dev-tools test ./...
 .dev-tools\dev-box\run-dev-box.cmd
 
 # 校验版本号一致性
-go run devtools/eucli-version -root . -target eucli-box
+go -C .dev-tools run ./eucli-version -root .. -target eucli-box
 
 # 制作 eucli-box 本体发布成品
 go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
@@ -35,4 +35,4 @@ go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
 
 <!-- edm-dep: go.work @ ca1004519327 -->
 <!-- edm-dep: fw-app.json @ 6228316dbe9c -->
-<!-- edm-dep: eucli-run.json @ e9caec07b35a -->
+<!-- edm-dep: eucli-run.json @ 81ce9f5569e2 -->

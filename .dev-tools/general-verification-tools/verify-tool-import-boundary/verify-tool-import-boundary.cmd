@@ -1,4 +1,4 @@
 @echo off
 setlocal EnableExtensions
-powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0..\..\common\verification-runtime\invoke-verification.ps1" -Tool "verify-tool-import-boundary" -Mode "default"
+go -C "%~dp0..\.." run ./general-verification-tools/verify-tool-import-boundary -root "%~dp0..\..\.." %*
 exit /b %ERRORLEVEL%

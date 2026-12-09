@@ -17,19 +17,20 @@ func main() {
 	}
 }
 
+// run 解析入口参数。本工具是只读静态扫描原子，-root 缺省为当前目录；
+// 旧外壳传入的 -run-root 与 -mode 仅为兼容而接受，不再参与运行。
 func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("verify-tool-import-boundary", flag.ContinueOnError)
-	rootValue := flags.String("root", "", "repository root")
-	runRootValue := flags.String("run-root", "", "isolated verification run root")
-	modeValue := flags.String("mode", "", "verification mode")
+	flags.SetOutput(os.Stderr)
+	rootValue := flags.String("root", ".", "仓库根目录")
+	flags.String("run-root", "", "兼容旧入口的隔离运行目录，已忽略")
+	flags.String("mode", "", "兼容旧入口的验证模式，已忽略")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*rootValue) == "" {
-		return fmt.Errorf("必须指定 -root")
+	root := strings.TrimSpace(*rootValue)
+	if root == "" {
+		return fmt.Errorf("仓库根目录不能为空")
 	}
-	if strings.TrimSpace(*runRootValue) == "" {
-		return fmt.Errorf("必须指定 -run-root")
-	}
-	return verify.Run(ctx, *rootValue, *runRootValue, *modeValue)
+	return verify.Run(ctx, root)
 }

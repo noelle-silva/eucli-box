@@ -1,6 +1,4 @@
 @echo off
 setlocal EnableExtensions
-set "MODE=%~1"
-if "%MODE%"=="" set "MODE=default"
-powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0..\..\common\verification-runtime\invoke-verification.ps1" -Tool "verify-command-execution-limit-protection" -Mode "%MODE%"
+go -C "%~dp0..\.." run ./general-verification-tools/verify-command-execution-limit-protection -root "%~dp0..\..\.." %*
 exit /b %ERRORLEVEL%

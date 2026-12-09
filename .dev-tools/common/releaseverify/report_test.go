@@ -89,7 +89,7 @@ func newRunPathsForTest(t *testing.T) runPaths {
 	t.Helper()
 	repositoryRoot := t.TempDir()
 	runRoot := filepath.Join(workspace.VerificationToolRoot(repositoryRoot, "verify-release-build"), "run-test")
-	// temp 与 cache 由正式入口（invoke-verification.ps1）预建；测试夹具模拟入口行为。
+	// temp 与 cache 属于运行区允许的预备目录；测试夹具验证既有预备目录被正确接受。
 	if err := os.MkdirAll(filepath.Join(runRoot, "temp"), 0o755); err != nil {
 		t.Fatalf("create temp directory: %v", err)
 	}

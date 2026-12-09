@@ -14,18 +14,11 @@ import (
 )
 
 func runCommand(ctx context.Context, paths runPaths, name string, workdir string, command string, args ...string) error {
-	return runCommandWithEnvironment(ctx, paths, name, workdir, command, nil, args...)
-}
-
-func runCommandWithEnvironment(ctx context.Context, paths runPaths, name string, workdir string, command string, extra map[string]string, args ...string) error {
 	started := time.Now()
 	fmt.Printf("[验证] 开始：%s\n", name)
 	cmd := exec.CommandContext(ctx, command, args...)
 	cmd.Dir = workdir
 	cmd.Env = verificationEnvironment(os.Environ(), paths)
-	for key, value := range extra {
-		cmd.Env = append(cmd.Env, key+"="+value)
-	}
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	cmd.Stdout = &stdout

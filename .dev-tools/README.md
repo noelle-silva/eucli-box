@@ -21,7 +21,7 @@
 | [eucli-release](eucli-release/README.md) | 正式发布成品构建与远端目录管理（`build / publish / remote / list / delist`） | 制作正式发布包或维护远端发布目录时 |
 | [eucli-release-assets](eucli-release-assets/README.md) | 准备发布所需的随包资产 | 更新随包资产清单或排查随包文件时 |
 | [common](common/README.md) | 工具族私有共享模块与随包通知文本资产 | 修改多工具共用的辅助代码或随包模板时 |
-| [general-verification-tools](general-verification-tools/README.md) | 8 个长期自动化验证工具专区 | 运行端到端专项验证或新增长期验证工具时 |
+| [general-verification-tools](general-verification-tools/README.md) | 长期自动化验证工具专区 | 运行端到端专项验证或新增长期验证工具时 |
 
 <!-- edm-dep: .dev-tools/adapter.toml @ ab341e5d3178 -->
 <!-- edm-dep: .dev-tools/go.mod @ ca1004519327 -->

@@ -302,7 +302,8 @@ func callJSON(instBin string, args []string, target any) error {
 	cmd := exec.Command(instBin, args...)
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
-	return decodeJSONCall(stdout.Bytes(), stderr.Bytes(), cmd.Run(), target)
+	runErr := cmd.Run()
+	return decodeJSONCall(stdout.Bytes(), stderr.Bytes(), runErr, target)
 }
 
 // decodeJSONCall 解析稳定 JSON 信封；失败时透传 error.code、error.message 与原始输出片段。

@@ -7,7 +7,9 @@
 ## 共享包概览
 
 - `toolkit/`：通用运行路径、命令与文件辅助
-- `artifactdiscovery/`、`releaseartifact/`、`releaseasset/`、`releasecredentials/`、`releaseops/`、`releasepublish/`、`releaseverify/`：打包、资产准备、校验与发布链路共用模块
+- `instclient/`：全仓实例验证调用 `eucli-inst` 薄 CLI 的共享底座，统一负责定位可执行文件、编译当前源码业务端、构造托管运行参数并解析 JSON 信封
+- `artifactdiscovery/`、`releaseartifact/`、`releaseasset/`、`releasecredentials/`、`releaseops/`、`releasepublish/`：打包、资产准备、凭据与发布链路共用模块
+- `releaseverify/`：仅服务发布构建与复核，提供 `VerifyReleaseBuild` 与 `VerifyReleasePublish` 的 `preflight` / `remote` 模式
 
 ## 随包终端说明模板（`releaseasset/notices/`）
 

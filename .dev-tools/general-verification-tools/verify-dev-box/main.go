@@ -11,10 +11,7 @@ import (
 	"strings"
 )
 
-const (
-	defaultKey      = "devbox-verify-key"
-	fallbackInstBin = `E:\dev\tools\eucli-inst\eucli-inst.exe`
-)
+const defaultKey = "devbox-verify-key"
 
 type options struct {
 	root    string
@@ -61,7 +58,7 @@ func parseOptions(args []string) (options, error) {
 	flags := flag.NewFlagSet("verify-dev-box", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	rootValue := flags.String("root", ".", "仓库根目录")
-	instBinValue := flags.String("inst-bin", "", "eucli-inst 可执行文件路径（缺省自动查找）")
+	instBinValue := flags.String("inst-bin", "", "eucli-inst 可执行文件路径（缺省依次读取 EUCLI_INST_BIN 与 PATH）")
 	keyValue := flags.String("key", defaultKey, "传给实例的测试访问钥匙")
 	jsonValue := flags.Bool("json", false, "向 eucli-inst run 透传 --json")
 	if err := flags.Parse(args); err != nil {
@@ -90,10 +87,14 @@ func parseOptions(args []string) (options, error) {
 	return options{root: root, instBin: instBin, key: key, json: *jsonValue}, nil
 }
 
-// resolveInstBin 优先使用显式路径，其次查 PATH，最后回退本机固定安装位置。
+// resolveInstBin 按 -inst-bin、EUCLI_INST_BIN、PATH 的优先级定位 eucli-inst，不内置任何本机绝对路径。
 func resolveInstBin(explicit string) (string, error) {
-	if explicit != "" {
-		absolute, err := filepath.Abs(explicit)
+	candidate := strings.TrimSpace(explicit)
+	if candidate == "" {
+		candidate = strings.TrimSpace(os.Getenv("EUCLI_INST_BIN"))
+	}
+	if candidate != "" {
+		absolute, err := filepath.Abs(candidate)
 		if err != nil {
 			return "", fmt.Errorf("解析 eucli-inst 路径失败：%w", err)
 		}
@@ -106,10 +107,7 @@ func resolveInstBin(explicit string) (string, error) {
 	if path, err := exec.LookPath("eucli-inst"); err == nil {
 		return path, nil
 	}
-	if info, err := os.Stat(fallbackInstBin); err == nil && !info.IsDir() {
-		return fallbackInstBin, nil
-	}
-	return "", fmt.Errorf("未找到 eucli-inst，请先安装 eucli-inst 并确保其位于 PATH 中，或通过 -inst-bin 指定可执行文件路径")
+	return "", fmt.Errorf("未找到 eucli-inst，请将 eucli-inst 加入 PATH，或通过 -inst-bin / EUCLI_INST_BIN 指定可执行文件路径")
 }
 
 func buildBox(root string, boxExe string) error {

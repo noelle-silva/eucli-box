@@ -21,4 +21,4 @@ go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
 go -C .dev-tools build ./eucli-release
 ```
 
-端到端验证见 [general-verification-tools](../general-verification-tools/README.md) 中的 `verify-release-build` 与 `verify-release-publish`。
+端到端验证见 [general-verification-tools](../general-verification-tools/README.md) 中的 `verify-release-build`、`verify-release-preflight` 与 `verify-release-remote`。

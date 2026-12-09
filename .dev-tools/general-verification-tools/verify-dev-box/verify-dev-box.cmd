@@ -1,4 +1,4 @@
 @echo off
 setlocal EnableExtensions
-powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "%~dp0..\..\common\verification-runtime\invoke-verification.ps1" -Tool "verify-dev-box" -Mode "default"
+go -C "%~dp0..\.." run ./general-verification-tools/verify-dev-box -root "%~dp0..\..\.." %*
 exit /b %ERRORLEVEL%

@@ -2,11 +2,13 @@ package migrationverify
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"testing"
 
-	"devtools/common/toolkit"
 	"eucli-box/pkg/datapaths"
 )
 
@@ -59,15 +61,10 @@ func TestReadMigrationStatusParsesRecord(t *testing.T) {
 	}
 }
 
-func TestReadDataVersionParsesRecord(t *testing.T) {
+func TestWriteAndReadDataVersion(t *testing.T) {
 	dataDir := t.TempDir()
-	metaDir := datapaths.MetaDir(dataDir)
-	if err := os.MkdirAll(metaDir, 0o755); err != nil {
-		t.Fatalf("mkdir: %v", err)
-	}
-	payload := "{\n  \"version\": \"1.2.0\",\n  \"createdAt\": \"2026-08-13T10:00:00Z\",\n  \"updatedAt\": \"2026-08-13T10:00:00Z\"\n}\n"
-	if err := os.WriteFile(datapaths.VersionFile(dataDir), []byte(payload), 0o644); err != nil {
-		t.Fatalf("write: %v", err)
+	if err := writeDataVersion(dataDir, "1.2.0"); err != nil {
+		t.Fatalf("writeDataVersion() error = %v", err)
 	}
 	version, err := readDataVersion(dataDir)
 	if err != nil {
@@ -76,61 +73,58 @@ func TestReadDataVersionParsesRecord(t *testing.T) {
 	if version != "1.2.0" {
 		t.Fatalf("version = %q", version)
 	}
+	payload, err := os.ReadFile(datapaths.VersionFile(dataDir))
+	if err != nil {
+		t.Fatalf("read version file: %v", err)
+	}
+	var record map[string]any
+	if err := json.Unmarshal(payload, &record); err != nil {
+		t.Fatalf("unmarshal version file: %v", err)
+	}
+	if record["version"] != "1.2.0" {
+		t.Fatalf("version record = %#v", record)
+	}
 }
 
 func TestContainsReadyMark(t *testing.T) {
-	if containsReadyMark("eucli-box v0.1.1 is ready — listening on http://127.0.0.1:1") {
-		return
+	if !containsReadyMark("eucli-box v0.1.1 is ready — listening on http://127.0.0.1:1") {
+		t.Fatalf("ready mark not detected")
 	}
-	t.Fatalf("ready mark not detected")
+	if containsReadyMark("数据迁移准备失败：数据版本过高") {
+		t.Fatalf("failure output wrongly treated as ready")
+	}
 }
 
-func TestVerificationReportFitsFinalizeProtocol(t *testing.T) {
-	runRoot := t.TempDir()
-	evidenceDir := filepath.Join(runRoot, "evidence")
-	disposable := make([]string, 0, 6)
-	for _, name := range []string{"inputs", "workspace", "environment", "work", "temp", "cache"} {
-		dir := filepath.Join(runRoot, name)
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("mkdir: %v", err)
-		}
-		disposable = append(disposable, dir)
+func TestCheckSummaryAggregatesFailures(t *testing.T) {
+	summary := &checkSummary{}
+	summary.pass("通过项", "断言成立")
+	if err := summary.finish(); err != nil {
+		t.Fatalf("finish() error = %v", err)
 	}
-	recorder := toolkit.NewVerificationRecorder(toolName, defaultMode, runRoot)
-	recorder.Pass("场景断言", "通过")
-	if err := recorder.Finish(evidenceDir, disposable); err != nil {
-		t.Fatalf("Finish() error = %v", err)
+	summary.fail("失败项", errors.New("断言不成立"))
+	err := summary.finish()
+	if err == nil || !strings.Contains(err.Error(), "失败项：断言不成立") {
+		t.Fatalf("finish() error = %v", err)
 	}
-	payload, err := os.ReadFile(filepath.Join(evidenceDir, "report.json"))
-	if err != nil {
-		t.Fatalf("read report: %v", err)
+}
+
+func TestLeaseOptionsCarriesProfileAndVars(t *testing.T) {
+	opts := leaseOptions("repo-root", "eucli-inst", "mig-example", "box-exe")
+	if opts.InstBin != "eucli-inst" || opts.RepoRoot != "repo-root" || opts.Profile != verifyProfile || opts.Name != "mig-example" {
+		t.Fatalf("lease options = %#v", opts)
 	}
-	var report map[string]any
-	if err := json.Unmarshal(payload, &report); err != nil {
-		t.Fatalf("unmarshal report: %v", err)
+	if opts.Vars["box_exe"] != "box-exe" || opts.Vars["key"] != migrationKey {
+		t.Fatalf("lease vars = %#v", opts.Vars)
 	}
-	if report["tool"] != toolName || report["mode"] != defaultMode || report["runRoot"] != runRoot {
-		t.Fatalf("report identity = %#v", report)
+}
+
+func TestNewLeaseNameIsTaggedAndNumeric(t *testing.T) {
+	name := newLeaseName("initial")
+	prefix := "mig-initial-"
+	if !strings.HasPrefix(name, prefix) {
+		t.Fatalf("lease name = %q, want prefix %q", name, prefix)
 	}
-	if report["status"] != "cleanup_pending" {
-		t.Fatalf("status = %#v", report["status"])
-	}
-	cleanup, ok := report["cleanup"].(map[string]any)
-	if !ok || cleanup["status"] != "pending" {
-		t.Fatalf("cleanup = %#v", report["cleanup"])
-	}
-	completed, ok := cleanup["completedDirectories"].([]any)
-	if !ok || len(completed) != 0 {
-		t.Fatalf("completedDirectories = %#v", cleanup["completedDirectories"])
-	}
-	pending, ok := cleanup["pendingDirectories"].([]any)
-	if !ok || len(pending) != 6 {
-		t.Fatalf("pendingDirectories = %#v", cleanup["pendingDirectories"])
-	}
-	expected := []string{"inputs", "workspace", "environment", "work", "temp", "cache"}
-	for index, name := range expected {
-		if pending[index] != name {
-			t.Fatalf("pendingDirectories[%d] = %#v, want %s", index, pending[index], name)
-		}
+	if _, err := strconv.ParseInt(strings.TrimPrefix(name, prefix), 10, 64); err != nil {
+		t.Fatalf("lease name suffix is not numeric: %v", err)
 	}
 }

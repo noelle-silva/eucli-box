@@ -7,154 +7,172 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
 
+	"devtools/common/instclient"
 	"devtools/common/toolkit"
 	"eucli-box/pkg/datapaths"
 )
 
 const (
 	toolName            = "verify-data-migration"
-	defaultMode         = "default"
 	boxReadyMark        = "is ready"
+	verifyProfile       = "verify"
+	migrationKey        = "migration-verify-key"
 	harnessTarget       = "1.2.0"
-	boxStartupTimeout   = 120 * time.Second
-	boxReadyPollPeriod  = 300 * time.Millisecond
-	harnessTimeout      = 60 * time.Second
-	statusOutcomeField  = "outcome"
+	harnessPackage      = "devtools/general-verification-tools/verify-data-migration/migrationverify/migrationharness"
 	processFileName     = "process.json"
 	backupDirectoryName = "backup"
 )
 
 var statusVocabulary = []string{"data-unchanged", "migrated", "recovered", "recovery-failed"}
 
-// Run 执行阶段六数据迁移验证：场景编排、逐项检查、证据报告。
-func Run(ctx context.Context, repositoryRoot string, runRoot string, mode string) error {
-	mode = strings.TrimSpace(mode)
-	if mode == "" {
-		mode = defaultMode
+// checkSummary 逐项记录验证结果并输出简短摘要。
+type checkSummary struct {
+	passed   int
+	failures []error
+}
+
+// pass 记录一项通过。
+func (s *checkSummary) pass(name string, summary string) {
+	s.passed++
+	fmt.Printf("[检查] 通过：%s（%s）\n", name, summary)
+}
+
+// fail 记录一项失败。
+func (s *checkSummary) fail(name string, err error) {
+	if err == nil {
+		err = errors.New("未知失败")
 	}
-	if mode != defaultMode {
-		return fmt.Errorf("数据迁移验证模式只接受 %s", defaultMode)
+	s.failures = append(s.failures, fmt.Errorf("%s：%w", name, err))
+	fmt.Printf("[检查] 失败：%s（%v）\n", name, err)
+}
+
+// finish 输出汇总并返回全部失败；全部通过时返回 nil。
+func (s *checkSummary) finish() error {
+	if len(s.failures) == 0 {
+		fmt.Printf("[汇总] 全部 %d 项检查通过。\n", s.passed)
+		return nil
 	}
-	run, err := toolkit.PrepareVerificationRun(repositoryRoot, runRoot, toolName)
+	fmt.Printf("[汇总] %d 项通过，%d 项失败。\n", s.passed, len(s.failures))
+	return errors.Join(s.failures...)
+}
+
+// Run 执行阶段六数据迁移验证：场景编排、逐项检查、结果摘要。
+func Run(ctx context.Context, repositoryRoot string, instBin string) error {
+	root, err := filepath.Abs(strings.TrimSpace(repositoryRoot))
 	if err != nil {
-		return err
+		return fmt.Errorf("解析仓库根目录失败：%w", err)
 	}
-	root := run.RepositoryRoot
-	recorder := toolkit.NewVerificationRecorder(toolName, mode, run.Root)
-	fmt.Printf("数据迁移验证目录：%s\n", run.Root)
+	workDir, err := os.MkdirTemp("", "eucli-box-migration-*")
+	if err != nil {
+		return fmt.Errorf("创建迁移验证临时目录失败：%w", err)
+	}
+	defer os.RemoveAll(workDir)
+	fmt.Printf("数据迁移验证临时目录：%s\n", workDir)
+
+	summary := &checkSummary{}
 
 	dataBefore, dataErr := toolkit.DirectorySnapshot(filepath.Join(root, "data"))
 	if dataErr != nil {
-		recorder.Fail("记录真实数据初始状态", dataErr)
+		summary.fail("记录真实数据初始状态", dataErr)
 	} else {
-		recorder.Pass("记录真实数据初始状态", "已建立只读完整性快照")
+		summary.pass("记录真实数据初始状态", "已建立只读完整性快照")
 	}
-	gitBefore, gitErr := captureGitStatus(root, run)
+	gitBefore, gitErr := captureGitStatus(root)
 	if gitErr != nil {
-		recorder.Fail("记录源码初始状态", gitErr)
+		summary.fail("记录源码初始状态", gitErr)
 	} else {
-		recorder.Pass("记录源码初始状态", "已记录当前工作区状态")
+		summary.pass("记录源码初始状态", "已记录当前工作区状态")
 	}
 
 	targetVersion, targetErr := readTargetDataVersion(root)
 	if targetErr != nil {
-		recorder.Fail("读取业务端目标数据版本", targetErr)
+		summary.fail("读取业务端目标数据版本", targetErr)
 	} else {
-		recorder.Pass("读取业务端目标数据版本", "目标数据版本 "+targetVersion)
-	}
-
-	boxPath := filepath.Join(run.Work, "eucli-box.exe")
-	harnessPath := filepath.Join(run.Work, "migrationharness.exe")
-	buildErr := buildBinaries(ctx, root, run, boxPath, harnessPath)
-	if buildErr != nil {
-		recorder.Fail("构建准备", buildErr)
-	} else {
-		recorder.Pass("构建准备", "业务端与迁移替身程序已编译")
-		runScenarios(ctx, root, run, recorder, boxPath, harnessPath, targetVersion)
+		summary.pass("读取业务端目标数据版本", "目标数据版本 "+targetVersion)
+		runVerifiedScenarios(ctx, root, instBin, workDir, summary, targetVersion)
 	}
 
 	if dataErr == nil {
 		dataAfter, snapshotErr := toolkit.DirectorySnapshot(filepath.Join(root, "data"))
 		if snapshotErr != nil {
-			recorder.Fail("确认真实数据未改变", snapshotErr)
+			summary.fail("确认真实数据未改变", snapshotErr)
 		} else if err := toolkit.CompareSnapshots("真实 data 目录", dataBefore, dataAfter); err != nil {
-			recorder.Fail("确认真实数据未改变", err)
+			summary.fail("确认真实数据未改变", err)
 		} else {
-			recorder.Pass("确认真实数据未改变", "数据迁移验证未写入真实 data 目录")
+			summary.pass("确认真实数据未改变", "数据迁移验证未写入真实 data 目录")
 		}
 	}
 	if gitErr == nil {
-		gitAfter, snapshotErr := captureGitStatus(root, run)
+		gitAfter, snapshotErr := captureGitStatus(root)
 		if snapshotErr != nil {
-			recorder.Fail("确认源码未被验证改写", snapshotErr)
+			summary.fail("确认源码未被验证改写", snapshotErr)
 		} else if err := toolkit.CompareSnapshots("源码工作区", gitBefore, gitAfter); err != nil {
-			recorder.Fail("确认源码未被验证改写", err)
+			summary.fail("确认源码未被验证改写", err)
 		} else {
-			recorder.Pass("确认源码未被验证改写", "数据迁移验证只在本次隔离目录产生运行内容")
+			summary.pass("确认源码未被验证改写", "数据迁移验证只在本次隔离目录产生运行内容")
 		}
 	}
-	return recorder.Finish(run.Evidence, run.DisposableDirectories())
+	return summary.finish()
 }
 
-// runScenarios 依次执行全部迁移场景；每个场景是逐项检查中的一项。
-func runScenarios(ctx context.Context, root string, run *toolkit.VerificationRun, recorder *toolkit.VerificationRecorder, boxPath string, harnessPath string, targetVersion string) {
-	scenarios := []struct {
-		name string
-		run  func() error
-	}{
-		{"首装", func() error { return scenarioInitialInstall(ctx, run, boxPath, targetVersion) }},
-		{"无迁移", func() error { return scenarioNoMigration(ctx, run, boxPath, targetVersion) }},
-		{"连续迁移", func() error { return scenarioContinuousMigration(ctx, run, harnessPath) }},
-		{"缺少步骤", func() error { return scenarioMissingStep(ctx, run, harnessPath) }},
-		{"步骤执行失败", func() error { return scenarioStepFailure(ctx, run, harnessPath) }},
-		{"步骤核对失败", func() error { return scenarioVerifyFailure(ctx, run, harnessPath) }},
-		{"中断恢复", func() error { return scenarioCrashRecovery(ctx, run, harnessPath) }},
-		{"恢复失败", func() error { return scenarioRecoveryFailure(ctx, run, harnessPath) }},
-		{"版本过高", func() error { return scenarioVersionTooHigh(ctx, run, boxPath, targetVersion) }},
-		{"边界检查", func() error { return scenarioBoundaryChecks(run) }},
-	}
-	for _, scenario := range scenarios {
-		if err := scenario.run(); err != nil {
-			recorder.Fail(scenario.name, err)
-		} else {
-			recorder.Pass(scenario.name, "场景断言全部成立")
-		}
-	}
-}
-
-// ---------- 构建与公共运行 ----------
-
-func buildBinaries(ctx context.Context, root string, run *toolkit.VerificationRun, boxPath string, harnessPath string) error {
-	if err := toolkit.RunCommand(ctx, "构建隔离业务端", run.Work, run.Evidence, run.Temp, nil, "go", "build", "-o", boxPath, "eucli-box/cmd/eucli-box"); err != nil {
-		return err
-	}
-	if err := toolkit.RunCommand(ctx, "构建迁移替身程序", run.Work, run.Evidence, run.Temp, nil, "go", "build", "-o", harnessPath, "devtools/general-verification-tools/verify-data-migration/migrationverify/migrationharness"); err != nil {
-		return err
-	}
-	if info, err := os.Stat(boxPath); err != nil || info.IsDir() {
-		return fmt.Errorf("业务端可执行文件无效")
-	}
-	if info, err := os.Stat(harnessPath); err != nil || info.IsDir() {
-		return fmt.Errorf("迁移替身程序可执行文件无效")
-	}
-	return nil
-}
-
-func captureGitStatus(root string, run *toolkit.VerificationRun) (string, error) {
-	output, err := toolkit.RunCommandCapture(context.Background(), "git-status", root, run.Evidence, run.Temp, nil, "git", "status", "--porcelain=v1", "--untracked-files=all")
+// runVerifiedScenarios 编译业务端与迁移替身程序，编译成功后执行全部场景。
+func runVerifiedScenarios(ctx context.Context, root string, instBin string, workDir string, summary *checkSummary, targetVersion string) {
+	boxExe, cleanupBox, err := instclient.BuildTempBox(root, toolName)
 	if err != nil {
-		return "", fmt.Errorf("读取源码状态失败：%w", err)
+		summary.fail("构建准备", err)
+		return
 	}
-	return strings.ReplaceAll(output, "\r\n", "\n"), nil
+	defer cleanupBox()
+
+	harnessPath, err := buildHarness(ctx, root, workDir)
+	if err != nil {
+		summary.fail("构建准备", err)
+		return
+	}
+	summary.pass("构建准备", "业务端与迁移替身程序已编译")
+	runScenarios(ctx, root, instBin, workDir, summary, boxExe, harnessPath, targetVersion)
 }
 
+// buildHarness 把迁移替身程序编译到本次专属临时目录。
+func buildHarness(ctx context.Context, root string, workDir string) (string, error) {
+	harnessPath := filepath.Join(workDir, "migrationharness.exe")
+	command := exec.CommandContext(ctx, "go", "build", "-o", harnessPath, harnessPackage)
+	command.Dir = root
+	command.Env = os.Environ()
+	var stderr bytes.Buffer
+	command.Stdout = &stderr
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		return "", fmt.Errorf("编译迁移替身程序失败：%w（%s）", err, strings.TrimSpace(stderr.String()))
+	}
+	info, err := os.Stat(harnessPath)
+	if err != nil || info.IsDir() {
+		return "", fmt.Errorf("迁移替身程序可执行文件无效")
+	}
+	return harnessPath, nil
+}
+
+// captureGitStatus 读取源码工作区的完整状态。
+func captureGitStatus(root string) (string, error) {
+	command := exec.Command("git", "status", "--porcelain=v1", "--untracked-files=all")
+	command.Dir = root
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	command.Stdout = &stdout
+	command.Stderr = &stderr
+	if err := command.Run(); err != nil {
+		return "", fmt.Errorf("读取源码状态失败：%w（%s）", err, strings.TrimSpace(stderr.String()))
+	}
+	return strings.ReplaceAll(stdout.String(), "\r\n", "\n"), nil
+}
+
+// readTargetDataVersion 读取业务端发布资料声明的目标数据版本。
 func readTargetDataVersion(root string) (string, error) {
 	payload, err := os.ReadFile(filepath.Join(root, "internal", "boxrelease", "release.json"))
 	if err != nil {
@@ -172,139 +190,194 @@ func readTargetDataVersion(root string) (string, error) {
 	return release.DataVersion, nil
 }
 
-// ---------- 真实业务端运行 ----------
-
-type boxProcess struct {
-	cmd      *exec.Cmd
-	logPath  string
-	exitCh   chan error
-	exited   bool
-	exitErr  error
-}
-
-func startBox(ctx context.Context, run *toolkit.VerificationRun, boxPath string, dataDir string, logName string) (*boxProcess, error) {
-	if err := os.MkdirAll(dataDir, 0o755); err != nil {
-		return nil, fmt.Errorf("建立隔离数据目录失败：%w", err)
+// runScenarios 依次执行全部迁移场景；每个场景是逐项检查中的一项。
+func runScenarios(ctx context.Context, root string, instBin string, workDir string, summary *checkSummary, boxExe string, harnessPath string, targetVersion string) {
+	scenarios := []struct {
+		name string
+		run  func() error
+	}{
+		{"首装", func() error { return scenarioInitialInstall(root, instBin, boxExe, targetVersion) }},
+		{"无迁移", func() error { return scenarioNoMigration(root, instBin, boxExe, targetVersion) }},
+		{"连续迁移", func() error { return scenarioContinuousMigration(ctx, workDir, harnessPath) }},
+		{"缺少步骤", func() error { return scenarioMissingStep(ctx, workDir, harnessPath) }},
+		{"步骤执行失败", func() error { return scenarioStepFailure(ctx, workDir, harnessPath) }},
+		{"步骤核对失败", func() error { return scenarioVerifyFailure(ctx, workDir, harnessPath) }},
+		{"中断恢复", func() error { return scenarioCrashRecovery(ctx, workDir, harnessPath) }},
+		{"恢复失败", func() error { return scenarioRecoveryFailure(ctx, workDir, harnessPath) }},
+		{"版本过高", func() error { return scenarioVersionTooHigh(root, instBin, boxExe) }},
+		{"边界检查", func() error { return scenarioBoundaryChecks(workDir) }},
 	}
-	if err := writeServiceProfile(dataDir); err != nil {
-		return nil, fmt.Errorf("写入启动配置画像失败：%w", err)
-	}
-	logPath := filepath.Join(run.Evidence, logName)
-	logFile, err := os.Create(logPath)
-	if err != nil {
-		return nil, fmt.Errorf("建立业务端日志失败：%w", err)
-	}
-	command := exec.Command(boxPath)
-	command.Dir = run.Environment
-	command.Env = toolkit.CommandEnvironment(run.Temp, map[string]string{
-		"EUCLI_BOX_DATA_DIR": dataDir,
-	})
-	command.Stdout = logFile
-	command.Stderr = logFile
-	if err := command.Start(); err != nil {
-		_ = logFile.Close()
-		return nil, fmt.Errorf("启动业务端失败：%w", err)
-	}
-	process := &boxProcess{cmd: command, logPath: logPath, exitCh: make(chan error, 1)}
-	go func() {
-		process.exitCh <- command.Wait()
-		_ = logFile.Close()
-	}()
-	return process, nil
-}
-
-// writeServiceProfile 预置启动配置画像，模拟平台侧按固定读法写入端口与钥匙。
-func writeServiceProfile(dataDir string) error {
-	port, err := freePort()
-	if err != nil {
-		return err
-	}
-	payload, err := json.Marshal(map[string]any{"port": port, "key": "data-migration-verify-key"})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(datapaths.ServiceProfileFile(dataDir), append(payload, '\n'), 0o600)
-}
-
-func freePort() (int, error) {
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = listener.Close()
-	return port, nil
-}
-
-func (b *boxProcess) waitReady(ctx context.Context) error {
-	ticker := time.NewTicker(boxReadyPollPeriod)
-	defer ticker.Stop()
-	timeout := time.NewTimer(boxStartupTimeout)
-	defer timeout.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-timeout.C:
-			return fmt.Errorf("等待业务端 ready 超时")
-		case exitErr := <-b.exitCh:
-			b.exited = true
-			b.exitErr = exitErr
-			return fmt.Errorf("业务端在 ready 前退出：%v", exitErr)
-		case <-ticker.C:
-			payload, err := os.ReadFile(b.logPath)
-			if err == nil && containsReadyMark(string(payload)) {
-				return nil
-			}
+	for _, scenario := range scenarios {
+		if err := scenario.run(); err != nil {
+			summary.fail(scenario.name, err)
+		} else {
+			summary.pass(scenario.name, "场景断言全部成立")
 		}
 	}
 }
 
-// containsReadyMark 判断业务端日志是否已经进入 ready。
+// ---------- 真实业务端场景 ----------
+
+// leaseOptions 构造命名租约的申请与启动参数，保证两阶段使用一致的画像与变量。
+func leaseOptions(root string, instBin string, leaseName string, boxExe string) instclient.UpOptions {
+	return instclient.UpOptions{
+		InstBin:  instBin,
+		RepoRoot: root,
+		Profile:  verifyProfile,
+		Name:     leaseName,
+		Vars: map[string]string{
+			"box_exe": boxExe,
+			"key":     migrationKey,
+		},
+	}
+}
+
+// newLeaseName 生成带场景标记的唯一租约名。
+func newLeaseName(tag string) string {
+	return fmt.Sprintf("mig-%s-%d", tag, time.Now().UnixNano())
+}
+
+// runWithNamedLease 申请命名租约，执行场景回调，并保证结束后无条件释放租约；
+// 释放失败与场景失败一并上报。
+func runWithNamedLease(root string, instBin string, tag string, boxExe string, scenario func(leaseName string, lease instclient.LeaseRecord) error) (err error) {
+	leaseName := newLeaseName(tag)
+	lease, err := instclient.LeaseAcquire(leaseOptions(root, instBin, leaseName, boxExe))
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if releaseErr := instclient.LeaseRelease(instBin, leaseName, false); releaseErr != nil {
+			err = errors.Join(err, releaseErr)
+		}
+	}()
+	return scenario(leaseName, lease)
+}
+
+// upLease 用同一命名租约启动业务端并等待 ready。
+func upLease(root string, instBin string, leaseName string, boxExe string) error {
+	_, err := instclient.Up(leaseOptions(root, instBin, leaseName, boxExe))
+	return err
+}
+
+// downLease 停止业务端并要求零污染报告为 clean；命名租约的数据目录保留供断言。
+func downLease(instBin string, leaseName string) error {
+	result, err := instclient.Down(instBin, leaseName, false)
+	if err != nil {
+		return err
+	}
+	if result.ProtectReport == nil || !result.ProtectReport.Clean {
+		return fmt.Errorf("停止实例 %s 后未取得零污染报告", leaseName)
+	}
+	return nil
+}
+
+// scenarioInitialInstall 首装：命名租约启动、停机、保留数据目录后断言首装结果。
+func scenarioInitialInstall(root string, instBin string, boxExe string, targetVersion string) error {
+	return runWithNamedLease(root, instBin, "initial", boxExe, func(leaseName string, lease instclient.LeaseRecord) error {
+		if err := upLease(root, instBin, leaseName, boxExe); err != nil {
+			return err
+		}
+		if err := downLease(instBin, leaseName); err != nil {
+			return err
+		}
+		version, err := readDataVersion(lease.Dirs.Data)
+		if err != nil {
+			return err
+		}
+		if version != targetVersion {
+			return fmt.Errorf("首装后数据版本 = %s，期望 %s", version, targetVersion)
+		}
+		status, err := readMigrationStatus(lease.Dirs.Data)
+		if err != nil {
+			return err
+		}
+		if status.Outcome != "data-unchanged" || !status.Completed {
+			return fmt.Errorf("首装状态记录 = %#v", status)
+		}
+		return nil
+	})
+}
+
+// scenarioNoMigration 无迁移：预置目标版本与样例文件，断言启动停机后原样保留。
+func scenarioNoMigration(root string, instBin string, boxExe string, targetVersion string) error {
+	return runWithNamedLease(root, instBin, "no-migration", boxExe, func(leaseName string, lease instclient.LeaseRecord) error {
+		dataDir := lease.Dirs.Data
+		if err := writeDataVersion(dataDir, targetVersion); err != nil {
+			return err
+		}
+		sample := filepath.Join(dataDir, "sessions", "keep.json")
+		if err := os.MkdirAll(filepath.Dir(sample), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(sample, []byte(`{"keep":true}`+"\n"), 0o644); err != nil {
+			return err
+		}
+		versionBefore, err := os.ReadFile(datapaths.VersionFile(dataDir))
+		if err != nil {
+			return err
+		}
+		if err := upLease(root, instBin, leaseName, boxExe); err != nil {
+			return err
+		}
+		if err := downLease(instBin, leaseName); err != nil {
+			return err
+		}
+		versionAfter, err := os.ReadFile(datapaths.VersionFile(dataDir))
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(versionBefore, versionAfter) {
+			return fmt.Errorf("无迁移场景中 version.json 被改写")
+		}
+		sampleAfter, err := os.ReadFile(sample)
+		if err != nil {
+			return err
+		}
+		if string(sampleAfter) != `{"keep":true}`+"\n" {
+			return fmt.Errorf("无迁移场景中样例文件被改写")
+		}
+		status, err := readMigrationStatus(dataDir)
+		if err != nil {
+			return err
+		}
+		if status.Outcome != "data-unchanged" || !status.Completed {
+			return fmt.Errorf("无迁移状态记录 = %#v", status)
+		}
+		return nil
+	})
+}
+
+// scenarioVersionTooHigh 版本过高：启动必须明确失败，且不写迁移状态记录。
+func scenarioVersionTooHigh(root string, instBin string, boxExe string) error {
+	return runWithNamedLease(root, instBin, "too-high", boxExe, func(leaseName string, lease instclient.LeaseRecord) error {
+		dataDir := lease.Dirs.Data
+		if err := writeDataVersion(dataDir, "2.0.0"); err != nil {
+			return err
+		}
+		_, upErr := instclient.Up(leaseOptions(root, instBin, leaseName, boxExe))
+		if upErr == nil {
+			return fmt.Errorf("版本过高场景业务端正常启动，期望明确拒绝")
+		}
+		if !strings.Contains(upErr.Error(), "数据迁移准备失败") {
+			return fmt.Errorf("版本过高场景错误缺少明确拒绝信息：%v", upErr)
+		}
+		if containsReadyMark(upErr.Error()) {
+			return fmt.Errorf("版本过高场景业务端进入了 ready")
+		}
+		statusPath := filepath.Join(filepath.Dir(dataDir), "data.migration", "status.json")
+		if _, err := os.Stat(statusPath); !os.IsNotExist(err) {
+			return fmt.Errorf("版本过高场景不应写状态记录")
+		}
+		return nil
+	})
+}
+
+// containsReadyMark 判断业务端日志摘要是否已经进入 ready。
 func containsReadyMark(content string) bool {
 	return strings.Contains(content, boxReadyMark)
 }
 
-func (b *boxProcess) waitExit() error {
-	select {
-	case exitErr := <-b.exitCh:
-		b.exited = true
-		b.exitErr = exitErr
-		return nil
-	}
-}
-
-func (b *boxProcess) stop() {
-	if b.exited {
-		return
-	}
-	if b.cmd.Process != nil {
-		_ = b.cmd.Process.Kill()
-	}
-	b.exitErr = <-b.exitCh
-	b.exited = true
-}
-
-func (b *boxProcess) logContent() string {
-	payload, err := os.ReadFile(b.logPath)
-	if err != nil {
-		return ""
-	}
-	return string(payload)
-}
-
-func (b *boxProcess) exitCode() int {
-	if b.exitErr == nil {
-		return 0
-	}
-	var exitErr *exec.ExitError
-	if errors.As(b.exitErr, &exitErr) {
-		return exitErr.ExitCode()
-	}
-	return -1
-}
-
-// ---------- 迁移替身运行 ----------
+// ---------- 迁移替身场景 ----------
 
 type harnessResult struct {
 	stdout   string
@@ -312,11 +385,16 @@ type harnessResult struct {
 	exitCode int
 }
 
-func runHarness(ctx context.Context, run *toolkit.VerificationRun, harnessPath string, dataDir string, logName string, extraArgs ...string) (harnessResult, error) {
+// caseDataDir 返回替身场景在本次临时工作目录内的数据目录。
+func caseDataDir(workDir string, caseName string) string {
+	return filepath.Join(workDir, "cases", caseName, "data")
+}
+
+func runHarness(ctx context.Context, workDir string, harnessPath string, dataDir string, extraArgs ...string) (harnessResult, error) {
 	args := append([]string{"-data-dir", dataDir, "-target", harnessTarget}, extraArgs...)
-	command := exec.Command(harnessPath, args...)
-	command.Dir = run.Work
-	command.Env = toolkit.CommandEnvironment(run.Temp, nil)
+	command := exec.CommandContext(ctx, harnessPath, args...)
+	command.Dir = workDir
+	command.Env = os.Environ()
 	var stdout bytes.Buffer
 	var stderr bytes.Buffer
 	command.Stdout = &stdout
@@ -331,109 +409,15 @@ func runHarness(ctx context.Context, run *toolkit.VerificationRun, harnessPath s
 			return result, fmt.Errorf("运行迁移替身失败：%w", runErr)
 		}
 	}
-	if err := os.MkdirAll(run.Evidence, 0o755); err != nil {
-		return result, err
-	}
-	payload := append([]byte("stdout:\n"), stdout.Bytes()...)
-	payload = append(payload, []byte("\nstderr:\n")...)
-	payload = append(payload, stderr.Bytes()...)
-	if err := os.WriteFile(filepath.Join(run.Evidence, logName), payload, 0o644); err != nil {
-		return result, err
-	}
 	return result, nil
 }
 
-// ---------- 场景 ----------
-
-func scenarioInitialInstall(ctx context.Context, run *toolkit.VerificationRun, boxPath string, targetVersion string) error {
-	dataDir := filepath.Join(run.Environment, "case-initial", "data")
-	process, err := startBox(ctx, run, boxPath, dataDir, "case-initial-box.log")
-	if err != nil {
-		return err
-	}
-	defer process.stop()
-	if err := process.waitReady(ctx); err != nil {
-		return err
-	}
-	process.stop()
-	version, err := readDataVersion(dataDir)
-	if err != nil {
-		return err
-	}
-	if version != targetVersion {
-		return fmt.Errorf("首装后数据版本 = %s，期望 %s", version, targetVersion)
-	}
-	status, err := readMigrationStatus(dataDir)
-	if err != nil {
-		return err
-	}
-	if status.Outcome != "data-unchanged" || !status.Completed {
-		return fmt.Errorf("首装状态记录 = %#v", status)
-	}
-	return nil
-}
-
-func scenarioNoMigration(ctx context.Context, run *toolkit.VerificationRun, boxPath string, targetVersion string) error {
-	dataDir := filepath.Join(run.Environment, "case-no-migration", "data")
-	metaDir := datapaths.MetaDir(dataDir)
-	if err := os.MkdirAll(metaDir, 0o755); err != nil {
-		return err
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	versionPayload := fmt.Sprintf("{\n  \"version\": %q,\n  \"createdAt\": %q,\n  \"updatedAt\": %q\n}\n", targetVersion, now, now)
-	if err := os.WriteFile(datapaths.VersionFile(dataDir), []byte(versionPayload), 0o644); err != nil {
-		return err
-	}
-	sample := filepath.Join(dataDir, "sessions", "keep.json")
-	if err := os.MkdirAll(filepath.Dir(sample), 0o755); err != nil {
-		return err
-	}
-	if err := os.WriteFile(sample, []byte(`{"keep":true}`+"\n"), 0o644); err != nil {
-		return err
-	}
-	versionBefore, err := os.ReadFile(datapaths.VersionFile(dataDir))
-	if err != nil {
-		return err
-	}
-	process, err := startBox(ctx, run, boxPath, dataDir, "case-no-migration-box.log")
-	if err != nil {
-		return err
-	}
-	defer process.stop()
-	if err := process.waitReady(ctx); err != nil {
-		return err
-	}
-	process.stop()
-	versionAfter, err := os.ReadFile(datapaths.VersionFile(dataDir))
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(versionBefore, versionAfter) {
-		return fmt.Errorf("无迁移场景中 version.json 被改写")
-	}
-	sampleAfter, err := os.ReadFile(sample)
-	if err != nil {
-		return err
-	}
-	if string(sampleAfter) != `{"keep":true}`+"\n" {
-		return fmt.Errorf("无迁移场景中样例文件被改写")
-	}
-	status, err := readMigrationStatus(dataDir)
-	if err != nil {
-		return err
-	}
-	if status.Outcome != "data-unchanged" || !status.Completed {
-		return fmt.Errorf("无迁移状态记录 = %#v", status)
-	}
-	return nil
-}
-
-func scenarioContinuousMigration(ctx context.Context, run *toolkit.VerificationRun, harnessPath string) error {
-	dataDir := filepath.Join(run.Environment, "case-migrate", "data")
+func scenarioContinuousMigration(ctx context.Context, workDir string, harnessPath string) error {
+	dataDir := caseDataDir(workDir, "case-migrate")
 	if err := seedHarnessData(dataDir, "1.0.0"); err != nil {
 		return err
 	}
-	result, err := runHarness(ctx, run, harnessPath, dataDir, "case-migrate-harness.log", "-chain", "ok")
+	result, err := runHarness(ctx, workDir, harnessPath, dataDir, "-chain", "ok")
 	if err != nil {
 		return err
 	}
@@ -475,8 +459,8 @@ func scenarioContinuousMigration(ctx context.Context, run *toolkit.VerificationR
 	return nil
 }
 
-func scenarioMissingStep(ctx context.Context, run *toolkit.VerificationRun, harnessPath string) error {
-	dataDir := filepath.Join(run.Environment, "case-gap", "data")
+func scenarioMissingStep(ctx context.Context, workDir string, harnessPath string) error {
+	dataDir := caseDataDir(workDir, "case-gap")
 	if err := seedHarnessData(dataDir, "1.0.0"); err != nil {
 		return err
 	}
@@ -484,7 +468,7 @@ func scenarioMissingStep(ctx context.Context, run *toolkit.VerificationRun, harn
 	if err != nil {
 		return err
 	}
-	result, err := runHarness(ctx, run, harnessPath, dataDir, "case-gap-harness.log", "-chain", "gap")
+	result, err := runHarness(ctx, workDir, harnessPath, dataDir, "-chain", "gap")
 	if err != nil {
 		return err
 	}
@@ -504,16 +488,16 @@ func scenarioMissingStep(ctx context.Context, run *toolkit.VerificationRun, harn
 	return nil
 }
 
-func scenarioStepFailure(ctx context.Context, run *toolkit.VerificationRun, harnessPath string) error {
-	return runRecoveredScenario(ctx, run, harnessPath, "case-step-failure", "case-step-failure-harness.log", "-chain", "ok", "-fail-at", "2")
+func scenarioStepFailure(ctx context.Context, workDir string, harnessPath string) error {
+	return runRecoveredScenario(ctx, workDir, harnessPath, "case-step-failure", "-chain", "ok", "-fail-at", "2")
 }
 
-func scenarioVerifyFailure(ctx context.Context, run *toolkit.VerificationRun, harnessPath string) error {
-	return runRecoveredScenario(ctx, run, harnessPath, "case-verify-failure", "case-verify-failure-harness.log", "-chain", "ok", "-verify-fail-at", "2")
+func scenarioVerifyFailure(ctx context.Context, workDir string, harnessPath string) error {
+	return runRecoveredScenario(ctx, workDir, harnessPath, "case-verify-failure", "-chain", "ok", "-verify-fail-at", "2")
 }
 
-func runRecoveredScenario(ctx context.Context, run *toolkit.VerificationRun, harnessPath string, caseName string, logName string, args ...string) error {
-	dataDir := filepath.Join(run.Environment, caseName, "data")
+func runRecoveredScenario(ctx context.Context, workDir string, harnessPath string, caseName string, args ...string) error {
+	dataDir := caseDataDir(workDir, caseName)
 	if err := seedHarnessData(dataDir, "1.0.0"); err != nil {
 		return err
 	}
@@ -521,7 +505,7 @@ func runRecoveredScenario(ctx context.Context, run *toolkit.VerificationRun, har
 	if err != nil {
 		return err
 	}
-	result, err := runHarness(ctx, run, harnessPath, dataDir, logName, args...)
+	result, err := runHarness(ctx, workDir, harnessPath, dataDir, args...)
 	if err != nil {
 		return err
 	}
@@ -555,8 +539,8 @@ func runRecoveredScenario(ctx context.Context, run *toolkit.VerificationRun, har
 	return nil
 }
 
-func scenarioCrashRecovery(ctx context.Context, run *toolkit.VerificationRun, harnessPath string) error {
-	dataDir := filepath.Join(run.Environment, "case-crash", "data")
+func scenarioCrashRecovery(ctx context.Context, workDir string, harnessPath string) error {
+	dataDir := caseDataDir(workDir, "case-crash")
 	if err := seedHarnessData(dataDir, "1.0.0"); err != nil {
 		return err
 	}
@@ -564,7 +548,7 @@ func scenarioCrashRecovery(ctx context.Context, run *toolkit.VerificationRun, ha
 	if err != nil {
 		return err
 	}
-	crashResult, err := runHarness(ctx, run, harnessPath, dataDir, "case-crash-harness.log", "-chain", "ok", "-crash-at", "2")
+	crashResult, err := runHarness(ctx, workDir, harnessPath, dataDir, "-chain", "ok", "-crash-at", "2")
 	if err != nil {
 		return err
 	}
@@ -575,7 +559,7 @@ func scenarioCrashRecovery(ctx context.Context, run *toolkit.VerificationRun, ha
 	if _, err := os.Stat(filepath.Join(workspaceDir, processFileName)); err != nil {
 		return fmt.Errorf("中断后 process.json 缺失：%v", err)
 	}
-	rerunResult, err := runHarness(ctx, run, harnessPath, dataDir, "case-crash-rerun-harness.log", "-chain", "ok")
+	rerunResult, err := runHarness(ctx, workDir, harnessPath, dataDir, "-chain", "ok")
 	if err != nil {
 		return err
 	}
@@ -609,12 +593,12 @@ func scenarioCrashRecovery(ctx context.Context, run *toolkit.VerificationRun, ha
 	return nil
 }
 
-func scenarioRecoveryFailure(ctx context.Context, run *toolkit.VerificationRun, harnessPath string) error {
-	dataDir := filepath.Join(run.Environment, "case-recovery-failure", "data")
+func scenarioRecoveryFailure(ctx context.Context, workDir string, harnessPath string) error {
+	dataDir := caseDataDir(workDir, "case-recovery-failure")
 	if err := seedHarnessData(dataDir, "1.0.0"); err != nil {
 		return err
 	}
-	result, err := runHarness(ctx, run, harnessPath, dataDir, "case-recovery-failure-harness.log", "-chain", "ok", "-fail-at", "2", "-corrupt-backup")
+	result, err := runHarness(ctx, workDir, harnessPath, dataDir, "-chain", "ok", "-fail-at", "2", "-corrupt-backup")
 	if err != nil {
 		return err
 	}
@@ -648,43 +632,9 @@ func scenarioRecoveryFailure(ctx context.Context, run *toolkit.VerificationRun, 
 	return nil
 }
 
-func scenarioVersionTooHigh(ctx context.Context, run *toolkit.VerificationRun, boxPath string, targetVersion string) error {
-	dataDir := filepath.Join(run.Environment, "case-too-high", "data")
-	metaDir := datapaths.MetaDir(dataDir)
-	if err := os.MkdirAll(metaDir, 0o755); err != nil {
-		return err
-	}
-	now := time.Now().UTC().Format(time.RFC3339Nano)
-	versionPayload := fmt.Sprintf("{\n  \"version\": \"2.0.0\",\n  \"createdAt\": %q,\n  \"updatedAt\": %q\n}\n", now, now)
-	if err := os.WriteFile(datapaths.VersionFile(dataDir), []byte(versionPayload), 0o644); err != nil {
-		return err
-	}
-	process, err := startBox(ctx, run, boxPath, dataDir, "case-too-high-box.log")
-	if err != nil {
-		return err
-	}
-	defer process.stop()
-	if err := process.waitExit(); err != nil {
-		return err
-	}
-	if process.exitCode() == 0 {
-		return fmt.Errorf("版本过高场景业务端正常退出，期望非零退出")
-	}
-	if !strings.Contains(process.logContent(), "数据迁移准备失败") {
-		return fmt.Errorf("版本过高场景日志缺少明确拒绝信息")
-	}
-	if strings.Contains(process.logContent(), boxReadyMark) {
-		return fmt.Errorf("版本过高场景业务端进入了 ready")
-	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(dataDir), "data.migration", "status.json")); !os.IsNotExist(err) {
-		return fmt.Errorf("版本过高场景不应写状态记录")
-	}
-	return nil
-}
-
-func scenarioBoundaryChecks(run *toolkit.VerificationRun) error {
+func scenarioBoundaryChecks(workDir string) error {
 	for _, caseName := range []string{"case-migrate", "case-step-failure", "case-verify-failure", "case-crash", "case-recovery-failure"} {
-		dataDir := filepath.Join(run.Environment, caseName, "data")
+		dataDir := caseDataDir(workDir, caseName)
 		workspaceDir := filepath.Join(filepath.Dir(dataDir), "data.migration")
 		if filepath.Dir(workspaceDir) != filepath.Dir(dataDir) || filepath.Base(workspaceDir) != "data.migration" {
 			return fmt.Errorf("替身工作区不是数据目录兄弟目录：%s", workspaceDir)
@@ -692,7 +642,7 @@ func scenarioBoundaryChecks(run *toolkit.VerificationRun) error {
 		if toolkit.PathWithin(dataDir, workspaceDir) {
 			return fmt.Errorf("替身工作区进入了活动数据目录内部：%s", workspaceDir)
 		}
-		if !toolkit.PathWithin(run.Environment, workspaceDir) {
+		if !toolkit.PathWithin(workDir, workspaceDir) {
 			return fmt.Errorf("替身工作区越过验证运行目录：%s", workspaceDir)
 		}
 		status, err := readMigrationStatus(dataDir)
@@ -743,21 +693,23 @@ func readDataVersion(dataDir string) (string, error) {
 	return version.Version, nil
 }
 
-func seedHarnessData(dataDir string, version string) error {
+// writeDataVersion 预置数据版本事实文件。
+func writeDataVersion(dataDir string, version string) error {
 	metaDir := datapaths.MetaDir(dataDir)
 	if err := os.MkdirAll(metaDir, 0o755); err != nil {
 		return err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	versionPayload := fmt.Sprintf("{\n  \"version\": %q,\n  \"createdAt\": %q,\n  \"updatedAt\": %q\n}\n", version, now, now)
-	if err := os.WriteFile(datapaths.VersionFile(dataDir), []byte(versionPayload), 0o644); err != nil {
+	return os.WriteFile(datapaths.VersionFile(dataDir), []byte(versionPayload), 0o644)
+}
+
+func seedHarnessData(dataDir string, version string) error {
+	if err := writeDataVersion(dataDir, version); err != nil {
 		return err
 	}
 	counterPayload := "{\n  \"count\": 0\n}\n"
-	if err := os.WriteFile(filepath.Join(metaDir, "counter.json"), []byte(counterPayload), 0o644); err != nil {
-		return err
-	}
-	return nil
+	return os.WriteFile(filepath.Join(datapaths.MetaDir(dataDir), "counter.json"), []byte(counterPayload), 0o644)
 }
 
 func readCounter(dataDir string) (int, error) {

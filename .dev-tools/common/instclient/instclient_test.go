@@ -2,6 +2,7 @@ package instclient
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -9,6 +10,47 @@ import (
 	"strings"
 	"testing"
 )
+
+const (
+	// instclientHelperEnv 是 callJSON 子进程回归夹具的模式开关环境变量。
+	instclientHelperEnv = "INSTCLIENT_TEST_HELPER_MODE"
+	// helperModeSuccess 让夹具输出成功信封并正常退出。
+	helperModeSuccess = "success"
+	// helperModeErrorEnvelope 让夹具输出失败信封与 stderr，并以非零码退出。
+	helperModeErrorEnvelope = "error-envelope"
+	// helperRunArg 在子进程中只运行夹具测试函数。
+	helperRunArg = "-test.run=^TestCallJSONHelperProcess$"
+)
+
+// TestCallJSONHelperProcess 是 callJSON 子进程回归测试的夹具函数：
+// 未被父测试唤起时直接返回；被唤起时输出 JSON 信封并立即退出，
+// 避免测试框架的 PASS 输出混入 stdout 信封。
+func TestCallJSONHelperProcess(t *testing.T) {
+	switch mode := os.Getenv(instclientHelperEnv); mode {
+	case "":
+		return
+	case helperModeSuccess:
+		os.Stdout.WriteString(`{"ok":true,"data":{"leaseId":"lease-a1b2c3","app":"eucli-box","instance":"eucli-box-a1b2c3","ports":{"api":42001,"long_term":42002},"dirs":{"root":"root","data":"data","temp":"temp","logs":"logs","userData":"user","evidence":"evidence"},"state":"running"}}`)
+		os.Exit(0)
+	case helperModeErrorEnvelope:
+		os.Stdout.WriteString(`{"ok":false,"error":{"code":"PROCESS_FAILED","message":"process 'box' exited before becoming ready; log tail:\nboom"}}`)
+		fmt.Fprint(os.Stderr, "warning: heartbeat failed")
+		os.Exit(1)
+	default:
+		fmt.Fprintf(os.Stderr, "未知的夹具模式 %q", mode)
+		os.Exit(2)
+	}
+}
+
+// callJSONHelperBin 返回当前测试二进制路径，供子进程夹具复用。
+func callJSONHelperBin(t *testing.T) string {
+	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("定位测试二进制失败：%v", err)
+	}
+	return exe
+}
 
 // writeStub 在目录内写一个可执行桩文件，Windows 下自动补 .exe 后缀。
 func writeStub(t *testing.T, dir string, name string) string {
@@ -244,4 +286,43 @@ func TestDecodeJSONCallRejectsMalformedOutput(t *testing.T) {
 			t.Fatalf("错误信息缺少 %q：%v", want, runErr)
 		}
 	}
+}
+
+// TestCallJSONReadsRealSubprocessOutput 以本测试二进制为夹具子进程，
+// 真正走 exec.Command 执行 callJSON，锁死 stdout/stderr 读取必须在子进程结束后进行。
+func TestCallJSONReadsRealSubprocessOutput(t *testing.T) {
+	helper := callJSONHelperBin(t)
+
+	t.Run("成功信封解码", func(t *testing.T) {
+		t.Setenv(instclientHelperEnv, helperModeSuccess)
+		var lease LeaseRecord
+		if err := callJSON(helper, []string{helperRunArg}, &lease); err != nil {
+			t.Fatalf("callJSON() 失败：%v", err)
+		}
+		if lease.LeaseID != "lease-a1b2c3" || lease.Instance != "eucli-box-a1b2c3" {
+			t.Fatalf("租约字段解析错误：%+v", lease)
+		}
+		if lease.Ports["api"] != 42001 || lease.Ports["long_term"] != 42002 {
+			t.Fatalf("端口解析错误：%+v", lease.Ports)
+		}
+		if lease.Dirs.UserData != "user" || lease.Dirs.Evidence != "evidence" {
+			t.Fatalf("目录解析错误：%+v", lease.Dirs)
+		}
+		if lease.State != "running" {
+			t.Fatalf("状态解析错误：%+v", lease)
+		}
+	})
+
+	t.Run("失败信封透传错误码与 stderr", func(t *testing.T) {
+		t.Setenv(instclientHelperEnv, helperModeErrorEnvelope)
+		err := callJSON(helper, []string{helperRunArg}, &LeaseRecord{})
+		if err == nil {
+			t.Fatal("期望失败信封返回错误")
+		}
+		for _, want := range []string{"PROCESS_FAILED", "exited before becoming ready", "boom", "stderr: warning: heartbeat failed"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("错误信息缺少 %q：%v", want, err)
+			}
+		}
+	})
 }

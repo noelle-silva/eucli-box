@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -18,12 +17,12 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"devtools/common/instclient"
 	"eucli-box/pkg/datapaths"
 	"eucli-box/pkg/release"
 	"eucli-box/pkg/releasecatalog"
@@ -36,7 +35,7 @@ import (
 
 const boxVersion = "0.1.1"
 
-// 真实活动时长必须超过业务端默认更新等待超时，才能观察到活动阻止。
+// longActivitySleep 必须超过业务端默认更新等待超时，才能观察到活动阻止。
 const longActivitySleep = 35 * time.Second
 
 // ---------- 候选构造 ----------
@@ -250,10 +249,14 @@ func (f *toolPluginUpdateServer) latestCandidateFor(identity types.ReleaseArtifa
 		DataVersion:      best.manifest.DataVersion,
 		Compatibility:    best.manifest.Compatibility,
 		ReleaseNotes:     "release notes " + best.version,
-		OfficialSource:   best.manifest.OfficialSource,
-		ArchiveURL:       f.server.URL + "/" + owner + "/" + name + "/releases/download/" + tag + "/" + fileName,
-		SizeBytes:        best.manifest.Archive.Size,
-		SHA256:           best.manifest.Archive.SHA256,
+		Source: types.ReleaseSourceRef{
+			Name:       types.ReleaseSourceOfficialName,
+			Kind:       types.ReleaseSourceKindGithub,
+			Repository: best.manifest.OfficialSource,
+		},
+		ArchiveURL: f.server.URL + "/" + owner + "/" + name + "/releases/download/" + tag + "/" + fileName,
+		SizeBytes:  best.manifest.Archive.Size,
+		SHA256:     best.manifest.Archive.SHA256,
 	}
 }
 
@@ -317,7 +320,8 @@ func makeToolCandidateWithSleep(t *testing.T, server *toolPluginUpdateServer, id
 	})
 }
 
-// makeBrokenToolCandidate 构造四种损坏样例：损坏 ZIP、缺少身份文件、身份不一致、越界路径。
+// makeBrokenToolCandidate 构造四种损坏样例：损坏 ZIP、缺少身份定义、身份定义不一致、越界路径。
+// 业务端包核验只认包内定义文件（definition.json），损坏样例必须以它为攻击面。
 func makeBrokenToolCandidate(t *testing.T, server *toolPluginUpdateServer, id string, version string, brokenKind string) {
 	t.Helper()
 	executable := buildProbeTool(t, "tool")
@@ -353,11 +357,17 @@ func makeBrokenToolCandidate(t *testing.T, server *toolPluginUpdateServer, id st
 		archiveBytes = full[:len(full)/2]
 		manifest = toolManifestWithFiles(id, version, archiveBytes, &compatibility, files)
 	case "missing-identity":
-		delete(payload, "release-product.json")
+		delete(payload, "definition.json")
 		archiveBytes = zipPayload(t, payload)
 		manifest = toolManifest(id, version, archiveBytes, &compatibility)
 	case "identity-mismatch":
-		payload = addProductRecord(t, payload, types.ReleaseArtifactKindTool, "other-identity", version, &compatibility)
+		mismatched := definition
+		mismatched.ID = "other-identity"
+		mismatchedJSON, marshalErr := json.MarshalIndent(mismatched, "", "  ")
+		if marshalErr != nil {
+			t.Fatalf("marshal definition: %v", marshalErr)
+		}
+		payload["definition.json"] = mismatchedJSON
 		archiveBytes = zipPayload(t, payload)
 		manifest = toolManifest(id, version, archiveBytes, &compatibility)
 	case "path-escape":
@@ -419,9 +429,9 @@ func makePluginCandidate(t *testing.T, server *toolPluginUpdateServer, id string
 		t.Fatalf("marshal plugin manifest: %v", err)
 	}
 	payload := map[string][]byte{
-		"manifest.json": manifestJSON,
-		binaryPath:      executable,
-		"config.json":   []byte("{}\n"),
+		"manifest.json":  manifestJSON,
+		binaryPath:       executable,
+		"config.json":    []byte("{}\n"),
 		"README.md":      []byte("# " + id + "\n"),
 		"changelog.json": []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"" + version + "\",\"changes\":[\"测试版本。\"]}]}\n"),
 	}
@@ -772,116 +782,73 @@ func admitControl() (func(), error) {
 `
 }
 
-// ---------- 业务端进程 ----------
+// ---------- 业务端实例 ----------
 
+// boxProcess 是通过 eucli-inst 托管的业务端实例句柄：
+// 端口、数据目录与租约都由 eucli-inst 分配，测试只负责发起 HTTP 调用与停机。
 type boxProcess struct {
 	t       *testing.T
-	cmd     *exec.Cmd
-	baseURL string
 	client  *http.Client
-	logFile *os.File
-	boxData string
+	baseURL string
+	dataDir string
 	key     string
+	leaseID string
+	instBin string
+	stopped bool
 }
 
-func startBox(t *testing.T, boxPath string, envDir string, serverURL string) *boxProcess {
+// startBox 通过 eucli-inst up 拉起 plugin_update 画像的托管实例，并等待业务端就绪。
+func startBox(t *testing.T, repoRoot string, instBin string, boxPath string, key string, serverURL string) *boxProcess {
 	t.Helper()
-	port := freePort(t)
-	const boxKey = "tool-plugin-update-verify-key"
-	boxData := filepath.Join(envDir, "box-data")
-	tempDir := filepath.Join(envDir, "temp")
-	for _, dir := range []string{boxData, tempDir} {
-		if err := os.MkdirAll(dir, 0o755); err != nil {
-			t.Fatalf("mkdir %s: %v", dir, err)
-		}
-	}
-	if err := writeServiceProfile(boxData, port, boxKey); err != nil {
-		t.Fatalf("写入启动配置画像失败：%v", err)
-	}
-	logFile, err := os.Create(filepath.Join(envDir, "box.log"))
-	if err != nil {
-		t.Fatalf("create box log: %v", err)
-	}
-	cmd := exec.Command(boxPath)
-	cmd.Env = append(os.Environ(),
-		"EUCLI_BOX_DATA_DIR="+boxData,
-		"EUCLI_BOX_RELEASE_INDEX_BASE="+serverURL,
-		"EUCLI_BOX_RELEASE_DOWNLOAD_BASE="+serverURL,
-		"TEMP="+tempDir,
-		"TMP="+tempDir,
-	)
-	cmd.Stdout = logFile
-	cmd.Stderr = logFile
-	if err := cmd.Start(); err != nil {
-		t.Fatalf("start box: %v", err)
-	}
-	box := &boxProcess{t: t, cmd: cmd, baseURL: "http://127.0.0.1:" + strconv.Itoa(port), client: &http.Client{Timeout: 60 * time.Second}, logFile: logFile, boxData: boxData, key: boxKey}
-	t.Cleanup(func() {
-		box.stop()
+	lease, err := instclient.Up(instclient.UpOptions{
+		InstBin:  instBin,
+		RepoRoot: repoRoot,
+		Profile:  "plugin_update",
+		Vars: map[string]string{
+			"box_exe":      boxPath,
+			"key":          key,
+			"release_base": serverURL,
+		},
 	})
-	box.waitReady(t)
+	if err != nil {
+		t.Fatalf("启动托管业务端失败：%v", err)
+	}
+	box := &boxProcess{
+		t:       t,
+		client:  &http.Client{Timeout: 60 * time.Second},
+		baseURL: fmt.Sprintf("http://127.0.0.1:%d", lease.Ports["api"]),
+		dataDir: lease.Dirs.Data,
+		key:     key,
+		leaseID: lease.LeaseID,
+		instBin: instBin,
+	}
+	t.Cleanup(box.stop)
 	return box
 }
 
-func freePort(t *testing.T) int {
-	t.Helper()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatalf("free port: %v", err)
-	}
-	port := listener.Addr().(*net.TCPAddr).Port
-	_ = listener.Close()
-	return port
-}
-
-func (b *boxProcess) waitReady(t *testing.T) {
-	t.Helper()
-	deadline := time.Now().Add(60 * time.Second)
-	for time.Now().Before(deadline) {
-		status, _ := b.call(http.MethodGet, "/api/release", "")
-		if status >= 200 && status < 300 {
-			return
-		}
-		time.Sleep(300 * time.Millisecond)
-	}
-	t.Fatalf("业务端未在期限内就绪，日志：\n%s", b.logText())
-}
-
-// writeServiceProfile 预置启动配置画像，模拟平台侧按固定读法写入端口与钥匙。
-func writeServiceProfile(boxData string, port int, key string) error {
-	payload, err := json.Marshal(map[string]any{"port": port, "key": key})
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(datapaths.ServiceProfileFile(boxData), append(payload, '\n'), 0o600)
-}
-
+// stop 幂等地通过 eucli-inst down 停止托管实例，并要求零污染检查通过。
 func (b *boxProcess) stop() {
-	if b.cmd == nil || b.cmd.Process == nil {
+	if b.stopped || b.leaseID == "" {
 		return
 	}
-	// Windows 上使用进程树终止，确保业务端派生的工具/插件进程一并结束。
-	_ = exec.Command("taskkill", "/F", "/T", "/PID", fmt.Sprintf("%d", b.cmd.Process.Pid)).Run()
-	done := make(chan struct{})
-	go func() {
-		_ = b.cmd.Wait()
-		close(done)
-	}()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
+	b.stopped = true
+	result, err := instclient.Down(b.instBin, b.leaseID, false)
+	if err != nil {
+		b.t.Errorf("停止托管业务端失败：%v", err)
+		return
+	}
+	if result.ProtectReport == nil || !result.ProtectReport.Clean {
+		b.t.Errorf("停止托管业务端后零污染检查未通过：%+v", result.ProtectReport)
 	}
 }
 
+// logText 读取托管实例的日志尾部；读取失败时返回空串，由调用方决定如何报告。
 func (b *boxProcess) logText() string {
-	if b.logFile == nil {
-		return ""
-	}
-	payload, err := os.ReadFile(b.logFile.Name())
+	text, err := instclient.Logs(b.instBin, b.leaseID, 200)
 	if err != nil {
 		return ""
 	}
-	return string(payload)
+	return text
 }
 
 func (b *boxProcess) call(method string, path string, body string) (int, []byte) {
@@ -1067,17 +1034,17 @@ func (f *fakePermission) ApplyConfirmation(ctx context.Context, decision types.P
 }
 
 // newComponentToolSystem 构造与业务端共享同一数据目录和程序根目录的工具系统组件。
-func newComponentToolSystem(t *testing.T, envDir string, programRoot string, server *toolPluginUpdateServer) toolcalling.System {
+func newComponentToolSystem(t *testing.T, boxData string, programRoot string, server *toolPluginUpdateServer) toolcalling.System {
 	t.Helper()
 	toolProgramRoot := filepath.Join(programRoot, "ai-tools")
-	storage, err := datastorage.NewSystem(datastorage.Config{RootDir: filepath.Join(envDir, "box-data"), ToolBodiesRoot: toolProgramRoot})
+	storage, err := datastorage.NewSystem(datastorage.Config{RootDir: boxData, ToolBodiesRoot: toolProgramRoot})
 	if err != nil {
 		t.Fatalf("datastorage.NewSystem() error = %v", err)
 	}
 	system, err := toolcalling.NewSystem(toolcalling.Config{
 		BoxVersion:  boxVersion,
 		ProgramRoot: toolProgramRoot,
-		DataRoot:    filepath.Join(envDir, "box-data"),
+		DataRoot:    boxData,
 		Candidates:  &serverCandidateReader{server: server},
 		HTTPClient:  server.client(),
 	}, &fakePermission{}, storage)
@@ -1128,23 +1095,42 @@ func executeToolSleep(t *testing.T, system toolcalling.System, toolID string) {
 	executeTool(t, system, toolID, true)
 }
 
+// ---------- 托管上下文 ----------
+
+// verificationContext 是验证入口通过环境变量提供的托管上下文：
+// 仓库根、eucli-inst、业务端可执行文件与访问钥匙。
+type verificationContext struct {
+	repoRoot string
+	instBin  string
+	boxPath  string
+	key      string
+}
+
+// loadVerificationContext 读取并校验入口注入的托管上下文；缺失时快速失败。
+func loadVerificationContext(t *testing.T) verificationContext {
+	t.Helper()
+	ctx := verificationContext{
+		repoRoot: strings.TrimSpace(os.Getenv("EUCLI_TOOL_PLUGIN_UPDATE_REPO")),
+		instBin:  strings.TrimSpace(os.Getenv("EUCLI_INST_BIN")),
+		boxPath:  strings.TrimSpace(os.Getenv("EUCLI_TOOL_PLUGIN_UPDATE_BOX")),
+		key:      strings.TrimSpace(os.Getenv("EUCLI_TOOL_PLUGIN_UPDATE_KEY")),
+	}
+	if ctx.repoRoot == "" || ctx.instBin == "" || ctx.boxPath == "" || ctx.key == "" {
+		t.Fatal("工具插件更新验证缺少仓库根、eucli-inst、业务端可执行文件或访问钥匙")
+	}
+	return ctx
+}
+
+// programRoot 返回业务端按其可执行文件同级相对位置建立的程序区根目录。
+func (c verificationContext) programRoot() string {
+	return filepath.Join(filepath.Dir(c.boxPath), "programs")
+}
+
 // ---------- 步骤执行 ----------
 
 func TestToolPluginUpdate(t *testing.T) {
-	runRoot := os.Getenv("eucli_tool_plugin_update_RUN_ROOT")
-	boxPath := os.Getenv("eucli_tool_plugin_update_BOX")
-	if runRoot == "" || boxPath == "" {
-		t.Fatal("工具插件更新验证缺少运行目录或业务端可执行文件")
-	}
-	envDir := filepath.Join(runRoot, "environment")
-	for _, name := range []string{"inputs", "workspace", "environment", "temp", "cache", "evidence"} {
-		info, err := os.Stat(filepath.Join(runRoot, name))
-		if err != nil || !info.IsDir() {
-			t.Fatalf("工具插件更新运行目录缺少 %s", name)
-		}
-	}
-	programRoot := filepath.Join(envDir, "runtime", "programs")
-	boxData := filepath.Join(envDir, "box-data")
+	ctx := loadVerificationContext(t)
+	programRoot := ctx.programRoot()
 
 	// 步骤 3：隔离官方来源服务器，准备一个工具和一个插件的正式候选。
 	server := newToolPluginUpdateServer(t)
@@ -1154,7 +1140,8 @@ func TestToolPluginUpdate(t *testing.T) {
 	makeToolCandidate(t, server, "web_search", "0.1.0", false, false)
 	makePluginCandidate(t, server, "weather-plugin", "0.1.0", residentPluginHosting(), false, false)
 
-	box := startBox(t, boxPath, envDir, server.url())
+	box := startBox(t, ctx.repoRoot, ctx.instBin, ctx.boxPath, ctx.key, server.url())
+	boxData := box.dataDir
 
 	// 步骤 4：全新程序根目录确认工具和插件均为 not_installed，且发行检查显示可安装。
 	status, payload := box.call(http.MethodGet, "/api/tools/context7/install-state", "")
@@ -1294,7 +1281,7 @@ func TestToolPluginUpdate(t *testing.T) {
 	}
 
 	// 步骤 11：启动长时间工具进程，尝试更新同一工具，确认 TOOL_ACTIVE 且下载没有开始。
-	component := newComponentToolSystem(t, envDir, programRoot, server)
+	component := newComponentToolSystem(t, boxData, programRoot, server)
 	makeToolCandidateWithSleep(t, server, "shell_command", "0.1.0", false, false, longActivitySleep)
 	installState, err := component.InstallTool(context.Background(), "shell_command")
 	if err != nil {
@@ -1341,7 +1328,7 @@ func TestToolPluginUpdate(t *testing.T) {
 	verifyPluginPersistentActivity(t, box, server)
 	verifyPluginResidentActivity(t, box, boxData, server)
 
-	// 步骤 13：损坏摘要、损坏 ZIP、缺少身份文件、身份不一致和越界路径样例，当前版本不变且无半成品。
+	// 步骤 13：损坏摘要、损坏 ZIP、缺少身份定义、身份定义不一致和越界路径样例，当前版本不变且无半成品。
 	verifyBrokenCandidates(t, box, programRoot, server)
 
 	// 步骤 14：新版基础交接失败，current.json 恢复上一版、上一版可重新运行、长期数据不变。
@@ -1373,7 +1360,7 @@ func TestToolPluginUpdate(t *testing.T) {
 	compareDirSnapshots(t, "交接失败恢复后工具长期数据", dataBeforeRestore, dataAfterRestore)
 
 	// 步骤 15：切换中断和未完成 operation.json，重启系统按阶段恢复；未知当前版本不启用任何版本。
-	box = verifyInterruptedSwitchRecovery(t, boxPath, envDir, programRoot, box, server.url())
+	box = verifyInterruptedSwitchRecovery(t, ctx, programRoot, box, server.url())
 
 	// 步骤 16：单个工具/插件失败不改变业务端、其他工具、其他插件和其他占位符结果。
 	status, payload = box.call(http.MethodGet, "/api/system-plugins/time-plugin/install-state", "")
@@ -1561,7 +1548,7 @@ func verifyRosterFreeInstall(t *testing.T, box *boxProcess, programRoot string, 
 	}
 }
 
-// verifyBrokenCandidates 提供损坏摘要、损坏 ZIP、缺少身份文件、身份不一致和越界路径样例。
+// verifyBrokenCandidates 提供损坏摘要、损坏 ZIP、缺少身份定义、身份定义不一致和越界路径样例。
 func verifyBrokenCandidates(t *testing.T, box *boxProcess, programRoot string, server *toolPluginUpdateServer) {
 	t.Helper()
 	identity := types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "web_search"}
@@ -1581,8 +1568,8 @@ func verifyBrokenCandidates(t *testing.T, box *boxProcess, programRoot string, s
 }
 
 // verifyInterruptedSwitchRecovery 制造切换中断和未完成 operation.json，重启后按阶段恢复。
-// 返回最后一次重启后的业务端进程。
-func verifyInterruptedSwitchRecovery(t *testing.T, boxPath string, envDir string, programRoot string, box *boxProcess, serverURL string) *boxProcess {
+// 返回最后一次重启后的托管实例。
+func verifyInterruptedSwitchRecovery(t *testing.T, ctx verificationContext, programRoot string, box *boxProcess, serverURL string) *boxProcess {
 	t.Helper()
 	// 制造中断现场：current.json 指向 0.1.2，operation.json 为 running/switch，currentVersion=0.1.1。
 	record := map[string]any{
@@ -1622,9 +1609,9 @@ func verifyInterruptedSwitchRecovery(t *testing.T, boxPath string, envDir string
 	if err := os.WriteFile(filepath.Join(programRoot, "ai-tools", "context7", "current.json"), currentJSON, 0o644); err != nil {
 		t.Fatalf("写 current.json：%v", err)
 	}
-	// 重启业务端。
+	// 重启业务端：程序区随可执行文件稳定保留，数据区由 eucli-inst 重新分配。
 	box.stop()
-	box = startBox(t, boxPath, envDir, serverURL)
+	box = startBox(t, ctx.repoRoot, ctx.instBin, ctx.boxPath, ctx.key, serverURL)
 	status, payload := box.call(http.MethodGet, "/api/tools/context7/install-state", "")
 	state := box.dataJSON(status, payload)
 	if state["status"] != types.ArtifactStatusActive || state["currentVersion"] != "0.1.1" {
@@ -1639,7 +1626,7 @@ func verifyInterruptedSwitchRecovery(t *testing.T, boxPath string, envDir string
 		t.Fatalf("损坏 current.json：%v", err)
 	}
 	box.stop()
-	box = startBox(t, boxPath, envDir, serverURL)
+	box = startBox(t, ctx.repoRoot, ctx.instBin, ctx.boxPath, ctx.key, serverURL)
 	status, payload = box.call(http.MethodGet, "/api/tools/context7/install-state", "")
 	state = box.dataJSON(status, payload)
 	if state["status"] != types.ArtifactStatusFailed {
@@ -1674,18 +1661,12 @@ func findReleaseResults(t *testing.T, payload []byte) map[string]map[string]any 
 
 // TestToolPluginUpdateExperience 体验模式：一次安装动作和一次更新动作的最小链路。
 func TestToolPluginUpdateExperience(t *testing.T) {
-	runRoot := os.Getenv("eucli_tool_plugin_update_RUN_ROOT")
-	boxPath := os.Getenv("eucli_tool_plugin_update_BOX")
-	if runRoot == "" || boxPath == "" {
-		t.Fatal("工具插件更新体验验证缺少运行目录或业务端可执行文件")
-	}
-	envDir := filepath.Join(runRoot, "environment")
-	boxData := filepath.Join(envDir, "box-data")
-
+	ctx := loadVerificationContext(t)
 	server := newToolPluginUpdateServer(t)
 	makeToolCandidate(t, server, "context7", "0.1.0", false, false)
 
-	box := startBox(t, boxPath, envDir, server.url())
+	box := startBox(t, ctx.repoRoot, ctx.instBin, ctx.boxPath, ctx.key, server.url())
+	boxData := box.dataDir
 
 	// 用户点击一次"安装"：不需要填写地址、下载地址或版本号。
 	status, payload := box.call(http.MethodPost, "/api/tools/context7/install", "{}")

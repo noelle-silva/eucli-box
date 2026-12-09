@@ -1,5 +1,5 @@
 {
-  "$comment": "eucli-box 动作清单（eucli-run.json）；打包直接调用仓库自带的 eucli-release 本体打包。",
+  "$comment": "eucli-box 动作清单（eucli-run.json）：底层原子可单独直调，上层薄封装只按动作名引用编排；打包直接调用仓库自带的 eucli-release 本体构建。",
   "actions": {
     "package": {
       "command": "go -C .dev-tools run ./eucli-release build -root .. -target eucli-box",
@@ -10,6 +10,27 @@
       }
     },
     "test": "go test ./pkg/... ./src/... ./cmd/...",
-    "version-check": "go run devtools/eucli-version -root . -target eucli-box"
+    "version-check": "go -C .dev-tools run ./eucli-version -root .. -target eucli-box",
+    "atom-static-lint": "go -C .dev-tools run ./general-verification-tools/verify-static-lint -root ..",
+    "atom-import-isolation": "go -C .dev-tools run ./general-verification-tools/verify-tool-import-boundary -root ..",
+    "atom-version-check": "go -C .dev-tools run ./eucli-version -root .. -target eucli-box",
+    "atom-test-core": "go test ./pkg/... ./src/... ./cmd/... ./internal/...",
+    "atom-test-tools": "go test ./tools/... ./system-plugins/...",
+    "atom-test-devtools": "go -C .dev-tools test ./common/instclient/... ./common/releaseverify/... ./eucli-version/... ./eucli-tool-scaffold/... ./general-verification-tools/...",
+    "atom-rust-analyzer": "go -C .dev-tools run ./general-verification-tools/verify-rust-analyzer -root ..",
+    "atom-command-limit": "go -C .dev-tools run ./general-verification-tools/verify-command-execution-limit-protection -root ..",
+    "atom-inst-dev-box": "go -C .dev-tools run ./general-verification-tools/verify-dev-box -root ..",
+    "atom-inst-bg-access": "go -C .dev-tools run ./general-verification-tools/verify-background-access -root ..",
+    "atom-inst-plugin-update": "go -C .dev-tools run ./general-verification-tools/verify-tool-plugin-update -root ..",
+    "atom-inst-data-migration": "go -C .dev-tools run ./general-verification-tools/verify-data-migration -root ..",
+    "atom-release-preflight": "go -C .dev-tools run ./general-verification-tools/verify-release-preflight -root ..",
+    "atom-release-repro": "go -C .dev-tools run ./general-verification-tools/verify-reproducibility -root ..",
+    "atom-release-build": "go -C .dev-tools run ./general-verification-tools/verify-release-build -root ..",
+    "atom-release-remote": "go -C .dev-tools run ./general-verification-tools/verify-release-remote -root ..",
+    "verify-static": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('atom-static-lint','atom-import-isolation','atom-version-check')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; Invoke-Expression $c; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }\"",
+    "verify-unit": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('atom-test-core','atom-test-tools','atom-rust-analyzer','atom-test-devtools')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; Invoke-Expression $c; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }\"",
+    "verify-instances": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('atom-inst-dev-box','atom-inst-bg-access','atom-inst-plugin-update','atom-inst-data-migration')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; Invoke-Expression $c; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }\"",
+    "verify-fast": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('atom-static-lint','atom-import-isolation','atom-version-check','atom-rust-analyzer','atom-inst-dev-box')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; Invoke-Expression $c; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }\"",
+    "verify-all": "pwsh -NoProfile -NonInteractive -Command \"$m = Get-Content -Raw eucli-run.json | ConvertFrom-Json; foreach ($n in @('verify-static','verify-unit','atom-command-limit','verify-instances','atom-release-preflight')) { $s = $m.actions.$n; if (-not $s) { Write-Error ('unknown action: ' + $n); exit 1 }; $c = if ($s -is [string]) { $s } else { $s.command }; Invoke-Expression $c; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE } }\""
   }
 }

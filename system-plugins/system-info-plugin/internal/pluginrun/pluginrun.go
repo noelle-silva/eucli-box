@@ -5,7 +5,9 @@ package pluginrun
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"sync"
@@ -85,7 +87,10 @@ func Serve(options Options) error {
 	for {
 		message, err := systemplugin.Read(decoder)
 		if err != nil {
-			return nil
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return fmt.Errorf("读取宿主消息失败：%w", err)
 		}
 		switch message.Type {
 		case systemplugin.MessageInvoke:
@@ -99,7 +104,7 @@ func Serve(options Options) error {
 			instance.notifyConfigure()
 		case systemplugin.MessagePing:
 			if err := instance.write(systemplugin.Message{Type: systemplugin.MessagePong, Sequence: message.Sequence}); err != nil {
-				return nil
+				return fmt.Errorf("应答宿主心跳失败：%w", err)
 			}
 		case systemplugin.MessageStop:
 			instance.cancelAll()

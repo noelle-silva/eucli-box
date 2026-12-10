@@ -51,9 +51,9 @@ func formatContent(searchType string, apiMessage string, items []normalizedItem,
 	} else {
 		builder.WriteString("## Zhihu Search Results\n\n")
 	}
-	builder.WriteString(fmt.Sprintf("Query: `%s`  \n", request.Query))
-	builder.WriteString(fmt.Sprintf("Status: `%s`  \n", apiMessage))
-	builder.WriteString(fmt.Sprintf("Results: `%d`\n\n", len(items)))
+	fmt.Fprintf(&builder, "Query: `%s`  \n", request.Query)
+	fmt.Fprintf(&builder, "Status: `%s`  \n", apiMessage)
+	fmt.Fprintf(&builder, "Results: `%d`\n\n", len(items))
 	if len(items) == 0 {
 		builder.WriteString("No Zhihu results returned.\n")
 		return truncateWithState(builder.String(), request.MaxOutputChars)
@@ -61,18 +61,18 @@ func formatContent(searchType string, apiMessage string, items []normalizedItem,
 	for index, item := range items {
 		title := firstNonEmpty(item.Title, item.URL, "Untitled")
 		if item.URL != "" {
-			builder.WriteString(fmt.Sprintf("%d. [%s](%s)\n", index+1, escapeMarkdownLinkText(title), item.URL))
+			fmt.Fprintf(&builder, "%d. [%s](%s)\n", index+1, escapeMarkdownLinkText(title), item.URL)
 		} else {
-			builder.WriteString(fmt.Sprintf("%d. %s\n", index+1, title))
+			fmt.Fprintf(&builder, "%d. %s\n", index+1, title)
 		}
 		if item.AuthorName != "" {
-			builder.WriteString(fmt.Sprintf("   Author: %s\n", item.AuthorName))
+			fmt.Fprintf(&builder, "   Author: %s\n", item.AuthorName)
 		}
 		if searchType == searchTypeZhihu {
-			builder.WriteString(fmt.Sprintf("   Votes/Comments: %d / %d\n", item.VoteUpCount, item.CommentCount))
+			fmt.Fprintf(&builder, "   Votes/Comments: %d / %d\n", item.VoteUpCount, item.CommentCount)
 		}
 		if editTimeText := editTimeString(item.EditTime); editTimeText != "" {
-			builder.WriteString(fmt.Sprintf("   Edit time: %s\n", editTimeText))
+			fmt.Fprintf(&builder, "   Edit time: %s\n", editTimeText)
 		}
 		if strings.TrimSpace(item.Summary) != "" {
 			builder.WriteString("   ")

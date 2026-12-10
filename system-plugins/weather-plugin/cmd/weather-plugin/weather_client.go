@@ -288,7 +288,7 @@ func (c weatherClient) getJSON(ctx context.Context, endpoint string, out any) er
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return fmt.Errorf("天气服务请求失败：HTTP %d", response.StatusCode)
 	}

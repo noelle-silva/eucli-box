@@ -29,7 +29,7 @@ func runDataMigration(ctx context.Context, input types.ToolExecutionInput) types
 		return toolcontrol.ControlFailedOutput(err)
 	}
 	if client != nil {
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 		go func() { _ = client.Serve(ctx) }()
 	}
 	session, err := datamigration.Prepare(ctx, dataDir, dataVersion)

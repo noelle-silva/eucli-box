@@ -42,7 +42,7 @@ func run() types.ToolExecutionOutput {
 		return toolcontrol.ControlFailedOutput(err)
 	}
 	if client != nil {
-		defer client.Close()
+		defer func() { _ = client.Close() }()
 		go func() { _ = client.Serve(executionCtx) }()
 	}
 	return hypercortexreader.Execute(executionCtx, input)

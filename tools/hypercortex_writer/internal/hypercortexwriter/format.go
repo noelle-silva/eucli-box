@@ -5,7 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // resultFact is one model-visible fact appended to a tool result.
@@ -144,17 +143,6 @@ func displaySize(bytes int64) string {
 	return fmt.Sprintf("%.1f PB", value/1024)
 }
 
-// joinNonEmpty 连接非空文本，用中文顿号分隔。
-func joinNonEmpty(values []string) string {
-	parts := make([]string, 0, len(values))
-	for _, value := range values {
-		if trimmed := strings.TrimSpace(value); trimmed != "" {
-			parts = append(parts, trimmed)
-		}
-	}
-	return strings.Join(parts, "、")
-}
-
 // firstNonEmpty 返回第一个非空文本。
 func firstNonEmpty(values ...string) string {
 	for _, value := range values {
@@ -168,9 +156,4 @@ func firstNonEmpty(values ...string) string {
 // oneLine 把多行文本压成单行（连续空白折叠为一个空格），用于列表中的简介与摘要。
 func oneLine(text string) string {
 	return strings.Join(strings.Fields(text), " ")
-}
-
-// runeCount 返回文本的字符数。
-func runeCount(text string) int {
-	return utf8.RuneCountInString(text)
 }

@@ -94,14 +94,14 @@ func runProviderCommand(ctx context.Context, provider selectedProvider, request 
 	case waitErr = <-waitCh:
 	case <-commandTimeout:
 		if ctx.Err() != nil {
-			waitErr, terminationError = terminateAndWait(cmd, waitCh)
+			terminationError, waitErr = terminateAndWait(cmd, waitCh)
 			break
 		}
 		timedOut = true
 		failureKind = "command_timeout"
-		waitErr, terminationError = terminateAndWait(cmd, waitCh)
+		terminationError, waitErr = terminateAndWait(cmd, waitCh)
 	case <-ctx.Done():
-		waitErr, terminationError = terminateAndWait(cmd, waitCh)
+		terminationError, waitErr = terminateAndWait(cmd, waitCh)
 	}
 	_ = waitPipeDrained(stdoutDone, stderrDone, outputDrainTimeout)
 	exitCode := 0
@@ -156,7 +156,7 @@ func runProviderCommand(ctx context.Context, provider selectedProvider, request 
 
 // terminateAndWait kills the provider process tree and waits for its exit.
 // Both timeout and external cancellation share this single exit.
-func terminateAndWait(cmd *exec.Cmd, waitCh <-chan error) (error, string) {
+func terminateAndWait(cmd *exec.Cmd, waitCh <-chan error) (string, error) {
 	terminationError := ""
 	if cmd.Process != nil {
 		if err := terminateProcessTree(cmd.Process.Pid); err != nil {
@@ -165,12 +165,12 @@ func terminateAndWait(cmd *exec.Cmd, waitCh <-chan error) (error, string) {
 	}
 	select {
 	case waitErr := <-waitCh:
-		return waitErr, ""
+		return "", waitErr
 	case <-time.After(providerTerminationWait):
 		if terminationError == "" {
 			terminationError = "process did not exit after termination"
 		}
-		return fmt.Errorf("%s", terminationError), terminationError
+		return terminationError, fmt.Errorf("%s", terminationError)
 	}
 }
 

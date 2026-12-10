@@ -27,7 +27,7 @@ func availableBytes(path string) (uint64, error) {
 		uintptr(unsafe.Pointer(new(uint64))),
 	)
 	if result == 0 {
-		return 0, fmt.Errorf("GetDiskFreeSpaceExW failed: %v", callErr)
+		return 0, fmt.Errorf("GetDiskFreeSpaceExW failed: %w", callErr)
 	}
 	return freeBytesAvailable, nil
 }

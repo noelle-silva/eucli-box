@@ -275,7 +275,7 @@ func renderFavoriteWrite(heading string, result favoriteWriteResult) string {
 	if result.Changed != nil && !*result.Changed {
 		builder.WriteString("- 结果：与提交值一致，未发生变化\n")
 	}
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(result.Version)))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(result.Version))
 	return builder.String()
 }
 
@@ -288,7 +288,7 @@ func renderFavoriteItemWrite(heading string, result favoriteWriteResult, kind st
 	if result.RefID != "" {
 		fmt.Fprintf(&builder, "- 条目 id：%s\n", result.RefID)
 	}
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(result.Version)))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(result.Version))
 	return builder.String()
 }
 
@@ -299,6 +299,6 @@ func renderFavoriteMove(result favoriteWriteResult, kind string, targetID string
 	fmt.Fprintf(&builder, "- 来源收藏夹：%s\n", result.FromFolderID)
 	fmt.Fprintf(&builder, "- 目标收藏夹：%s\n", result.ToFolderID)
 	fmt.Fprintf(&builder, "- 条目：%s %s\n", kind, targetID)
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(result.Version)))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(result.Version))
 	return builder.String()
 }

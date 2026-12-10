@@ -60,15 +60,6 @@ func boolArg(input types.ToolExecutionInput, key string) (bool, error) {
 	return typed, nil
 }
 
-// intArg 读取整数参数；缺省为 0。
-func intArg(input types.ToolExecutionInput, key string) (int, error) {
-	value, ok := argumentValue(input, key)
-	if !ok {
-		return 0, nil
-	}
-	return intValue(value, key)
-}
-
 // numberArg 读取数值参数（毫秒时间戳等）；缺省为 0。
 func numberArg(input types.ToolExecutionInput, key string) (float64, error) {
 	value, ok := argumentValue(input, key)
@@ -223,16 +214,10 @@ func stringListValue(value any, key string) ([]string, error) {
 	}
 }
 
-// setString / setInt / setNumber / setStringList 按「有值才带」的原则装配请求参数，
+// setString / setNumber / setStringList 按「有值才带」的原则装配请求参数，
 // 缺省值语义全部交给 HyperCortex 接口自身处理，工具不私自兜底。
 func setString(params map[string]any, key string, value string) {
 	if strings.TrimSpace(value) != "" {
-		params[key] = value
-	}
-}
-
-func setInt(params map[string]any, key string, value int) {
-	if value != 0 {
 		params[key] = value
 	}
 }

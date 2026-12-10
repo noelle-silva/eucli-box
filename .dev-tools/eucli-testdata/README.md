@@ -1,17 +1,20 @@
 # eucli-testdata：eucli-box 测试数据生成器
 
-在指定目录铺设一套真实可用的 eucli-box 测试数据：数据版本事实、最小供应商、模型组、角色与长期访问 Key，并按主题扩展受控测试数据。生成结果完全由 `--seed` 决定（访问 Key 除外：它必须是真实随机凭据）。
+在指定目录铺设一套真实可用的 eucli-box 测试数据：数据版本事实、最小供应商、模型组、角色与长期访问 Key，并按主题原子扩展受控测试数据。生成结果完全由 `--seed` 决定（访问 Key 除外：它必须是真实随机凭据）。
 
 ## 快速开始
 
 ```powershell
-# 生成最小可启动基底（自动定位仓库根）
+# 生成 minimal 封装（自动定位仓库根）
 go -C .dev-tools run ./eucli-testdata generate --out "$env:TEMP\eucli-data" --json
 
-# 增量追加第二批
-go -C .dev-tools run ./eucli-testdata generate --out "$env:TEMP\eucli-data" --append --json
+# 使用日常开发全景封装
+go -C .dev-tools run ./eucli-testdata generate --out "$env:TEMP\eucli-data" --preset dev-rich --json
 
-# 列出预设与主题
+# 增量追加第二批（幂等复用既有基底与访问 Key）
+go -C .dev-tools run ./eucli-testdata generate --out "$env:TEMP\eucli-data" --append --topics custom-inject --custom-json '{"sessions":[{"title":"定向会话","messages":[{"type":"user","content":"复现输入"}]}]}' --json
+
+# 列出全部预设与主题
 go -C .dev-tools run ./eucli-testdata list --json
 
 # 安全清理（仅删除含本工具批次清单的目录）
@@ -26,14 +29,14 @@ go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 | --- | --- |
 | `--out <dir>` | 输出目录（必填） |
 | `--root <repoRoot>` | eucli-box 仓库根；默认从当前目录向上定位含 `internal/boxrelease/release.json` 的目录 |
-| `--preset <name>` | 预设名称；未指定主题时默认 `minimal` |
+| `--preset <name>` | 自由叠层封装名称；未指定主题时默认 `minimal` |
 | `--topics <a,b,c>` | 逗号分隔的主题名，可与 `--preset` 叠加去重 |
 | `--seed <int64>` | 确定性随机种子，默认 `20261211` |
 | `--scale <int>` | 规模参数，默认 `1`，供压测主题消费 |
 | `--reset` | 清空生成器目录后重建 |
 | `--append` | 在既有批次清单上增量追加 |
-| `--custom-file <path>` | 定向注入 JSON 文件（预留给 custom 主题） |
-| `--custom-json <json>` | 定向注入内联 JSON（预留给 custom 主题） |
+| `--custom-file <path>` | 定向注入 JSON 文件（`custom-inject` 与 `legacy-migration` 消费） |
+| `--custom-json <json>` | 定向注入内联 JSON（与 `--custom-file` 互斥） |
 | `--json` | 输出稳定结构化 JSON |
 
 写入模式规则：
@@ -43,7 +46,7 @@ go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 - `--append`：要求既有合法清单且 `dataVersion` 与当前仓库一致；`batchIndex` 顺延，`base` 幂等复用既有实体与访问 Key。
 - 任何常规主题都会自动先执行 `base`；`StandaloneRaw` 主题不可与常规主题混跑，且跳过基底初始化。
 
-安全守卫：输出目录不能是文件系统根、用户主目录、当前工作目录、仓库根及其内部或上级目录。外部临时目录正常放行。
+安全守卫：输出目录不能是文件系统根、用户主目录、当前工作目录、仓库根及其内部或上级目录；外部临时目录正常放行。
 
 ### `list`
 
@@ -53,17 +56,97 @@ go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 
 仅当目标目录存在 `.testdata-manifest.json` 且 `tool == "eucli-testdata"` 时删除整个目录，否则明确拒绝。
 
+## 自由叠层封装（presets）
+
+封装是主题的命名组合，可用 `--topics` 随时覆盖或叠加；`base` 由引擎自动前置，无需写入封装。
+
+| 封装 | 主题组合 | 用途 |
+| --- | --- | --- |
+| `minimal` | 仅基底（由引擎预注册） | 最小可启动态 |
+| `dev-rich` | `catalog`、`rich-render`、`prompts-and-knowledge` | 日常开发全景 |
+| `stress` | `catalog`、`bulk-sessions` | 压测与吞吐 |
+| `studio-showcase` | `catalog`、`rich-render`、`bulk-sessions`、`prompts-and-knowledge` | 演示橱窗 |
+
+## 主题原子（topics）
+
+| 主题 | 类别 | 职责 |
+| --- | --- | --- |
+| `base` | base | 必备基底：数据版本、供应商、模型组、角色与长期访问 Key |
+| `catalog` | curated | 实体骨架：多协议供应商、模型组、角色、群组、工作区与桌面组织 |
+| `rich-render` | curated | 高质量渲染全集：复杂 Markdown、数学公式与 Mermaid 图表、思考/工具/多模态、分支消息树 |
+| `prompts-and-knowledge` | curated | 提示词与配置生态：提示词库、Hook 预设、占位符、任务树、贴纸与请求记录 |
+| `bulk-sessions` | synthetic | 受控随机压测集：固定种子批量生成多角色/群组/工作区会话、长对话与分支树 |
+| `custom-inject` | custom | 参数化定向注入：按 JSON 规格向指定隔离目录写入定制会话、消息与分支 |
+| `legacy-migration` | legacy | 冻结历史迁移样本：1.0.0 干净数据区、损坏版本文件与中断的损坏备份现场 |
+
+`legacy-migration` 是原始落盘主题（`StandaloneRaw`）：直接写出冻结的历史磁盘结构，不初始化基底，也不支持 `--append`；样本落在 `<out>/v1-clean/`、`<out>/corrupt-version/` 与 `<out>/corrupt-backup/`。
+
+`custom-inject` 规格示例：
+
+```json
+{
+  "sessions": [
+    {
+      "title": "排障复现会话",
+      "messages": [
+        { "type": "user", "content": "复现输入" },
+        { "type": "assistant", "content": "复现回复", "reasoning": "可选思考内容" }
+      ]
+    }
+  ]
+}
+```
+
+`roleId` 可省略（缺省使用基底角色）；`parentIndex` 指向更早的消息，`branchId` 显式声明独立分支，`errorMessage` 生成错误样本。
+
+## 与 eucli-inst 配合
+
+真机端到端验收由 [verify-testdata](../general-verification-tools/verify-testdata/README.md) 全自动编排：申请 `profile=verify` 命名租约、清空租约渲染画像、向 `lease.Dirs.Data` 灌入 `dev-rich` 与增量批次、用生成器 `accessKey` 拉起真实业务端并逐项核验 HTTP 接口：
+
+```powershell
+go -C .dev-tools run ./general-verification-tools/verify-testdata -root ..
+```
+
+手工联调时沿用同一流程：
+
+```powershell
+# 1. 申请命名租约（模板变量必须齐全）
+eucli-inst --json lease acquire --repo . --profile verify --name testdata-demo `
+  --var box_exe=<eucli-box.exe> --var key=<占位钥匙> | ConvertFrom-Json
+
+# 2. 把生成器数据写入租约的 dirs.data（先移除该目录中平台渲染的 service-profile.json）
+go -C .dev-tools run ./eucli-testdata generate --out <dirs.data> --preset dev-rich --json
+
+# 3. 用生成器输出的 accessKey 启动业务端（Up 会重新渲染启动画像）
+eucli-inst --json up --repo . --profile verify --name testdata-demo `
+  --var box_exe=<eucli-box.exe> --var key=<accessKey>
+
+# 4. 收尾
+eucli-inst --json down testdata-demo
+eucli-inst --json lease release testdata-demo
+```
+
 ## 目录结构
 
 ```
 eucli-testdata/
   main.go                 CLI 入口（generate / list / clean）
+  presets.go              自由叠层封装注册
   engine/                 核心引擎：注册表、计划解析、路径守卫、清单、确定性 PRNG、批次执行
-  topics/base/            必备基底主题：数据版本、供应商、模型组、角色、长期访问 Key
+  topics/base/            必备基底主题
+  topics/catalog/         实体骨架主题
+  topics/richrender/      高质量渲染主题
+  topics/prompts/         提示词与配置生态主题
+  topics/bulksessions/    受控随机压测主题
+  topics/custominject/    参数化定向注入主题
+  topics/legacymigration/ 冻结历史迁移样本主题
 ```
 
 批次清单落在 `<outDir>/.testdata-manifest.json`，记录批次序号、模式、种子、主题、计数与 `baseEntities`。同一批次内的主题通过 `BatchContext.State` 共享权威实体 ID。
 
-## 扩展新主题（阶段二）
+## 扩展机制
 
-在 `topics/<name>/` 新建包，实现 `engine.Topic` 并在 `init` 中调用 `engine.RegisterTopic`，随后在 `main.go` 以 blank import 引入即可。主题按 `Name + Category + StandaloneRaw` 声明职责与落盘模式，通过 `BatchContext` 使用真实存储、访问控制与占位符系统；每个主题拿到的是由 `Seed + BatchIndex + TopicName` 确定性派生的独立随机源。
+- **新增主题**：在 `topics/<name>/` 新建包，实现 `engine.Topic` 并在 `init` 中调用 `engine.RegisterTopic`，随后在 `main.go` 以 blank import 引入。
+- **新增封装**：在 `presets.go` 的 `init` 中调用 `engine.RegisterPreset`；`minimal` 已由引擎预注册，不得重复注册（重复会直接 panic）。
+
+主题按 `Name + Category + StandaloneRaw` 声明职责与落盘模式，通过 `BatchContext` 使用真实存储、访问控制与占位符系统；每个主题拿到的是由 `Seed + BatchIndex + TopicName` 确定性派生的独立随机源。

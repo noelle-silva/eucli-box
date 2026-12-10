@@ -15,6 +15,7 @@
 - `verify-background-access`：后台运行与业务端访问设置验证。
 - `verify-data-migration`：数据迁移验证。
 - `verify-dev-box`：开发态业务端链路验证。
+- `verify-testdata`：eucli-testdata 真机端到端验证：租约隔离目录灌入、真实 HTTP 接口逐项核验与零污染回收。
 - `verify-tool-plugin-update`：工具与插件首次安装和手动更新验证。
 
 ### 非实例轻量原子（直接独立运行）

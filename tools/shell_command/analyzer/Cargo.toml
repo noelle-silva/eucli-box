@@ -21,3 +21,9 @@ url = "2"
 once_cell = "1"
 base64 = "0.22"
 which = "7"
+
+[lints.clippy]
+cognitive_complexity = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"

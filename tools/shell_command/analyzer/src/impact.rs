@@ -83,208 +83,15 @@ fn parse_pattern_command(args: &[String], flags_with_args: &[&str], defaults: &[
 /// Claude's PATH_EXTRACTORS: extract filesystem paths from a command's args.
 pub fn extract_paths(command: &str, args: &[String]) -> Vec<String> {
     match command {
-        "cd" => {
-            if args.is_empty() {
-                vec![home_dir()]
-            } else {
-                vec![args.join(" ")]
-            }
-        }
-        "ls" => {
-            let paths = filter_out_flags(args);
-            if paths.is_empty() {
-                vec![".".into()]
-            } else {
-                paths
-            }
-        }
-        "find" => {
-            let mut paths = Vec::new();
-            let path_flags = [
-                "-newer", "-anewer", "-cnewer", "-mnewer", "-samefile", "-path", "-wholename",
-                "-ilname", "-lname", "-ipath", "-iwholename",
-            ];
-            let newer_pattern = Regex::new(r"^-newer[acmBt][acmtB]$").unwrap();
-            let mut found_non_global = false;
-            let mut after_double_dash = false;
-            let mut i = 0;
-            while i < args.len() {
-                let arg = args[i].clone();
-                if arg.is_empty() {
-                    i += 1;
-                    continue;
-                }
-                if after_double_dash {
-                    paths.push(arg);
-                    i += 1;
-                    continue;
-                }
-                if arg == "--" {
-                    after_double_dash = true;
-                    i += 1;
-                    continue;
-                }
-                if arg.starts_with('-') {
-                    if matches!(arg.as_str(), "-H" | "-L" | "-P") {
-                        i += 1;
-                        continue;
-                    }
-                    found_non_global = true;
-                    if (path_flags.contains(&arg.as_str()) || newer_pattern.is_match(&arg))
-                        && i + 1 < args.len()
-                    {
-                        paths.push(args[i + 1].clone());
-                        i += 1;
-                    }
-                    i += 1;
-                    continue;
-                }
-                if !found_non_global {
-                    paths.push(arg);
-                }
-                i += 1;
-            }
-            if paths.is_empty() {
-                vec![".".into()]
-            } else {
-                paths
-            }
-        }
-        "tr" => {
-            let has_delete = args.iter().any(|a| {
-                a == "-d"
-                    || a == "--delete"
-                    || (a.starts_with('-') && a.contains('d'))
-            });
-            let non_flags = filter_out_flags(args);
-            let skip = if has_delete { 1 } else { 2 };
-            if non_flags.len() > skip {
-                non_flags[skip..].to_vec()
-            } else {
-                Vec::new()
-            }
-        }
-        "grep" => {
-            let flags = [
-                "-e", "--regexp", "-f", "--file", "--exclude", "--include", "--exclude-dir",
-                "--include-dir", "-m", "--max-count", "-A", "--after-context", "-B",
-                "--before-context", "-C", "--context",
-            ];
-            let paths = parse_pattern_command(args, &flags, &[]);
-            if paths.is_empty()
-                && args.iter().any(|a| matches!(a.as_str(), "-r" | "-R" | "--recursive"))
-            {
-                vec![".".into()]
-            } else {
-                paths
-            }
-        }
-        "rg" => {
-            let flags = [
-                "-e", "--regexp", "-f", "--file", "-t", "--type", "-T", "--type-not", "-g",
-                "--glob", "-m", "--max-count", "--max-depth", "-r", "--replace", "-A",
-                "--after-context", "-B", "--before-context", "-C", "--context",
-            ];
-            parse_pattern_command(args, &flags, &["."])
-        }
-        "sed" => {
-            let mut paths = Vec::new();
-            let mut skip_next = false;
-            let mut script_found = false;
-            let mut after_double_dash = false;
-            let mut i = 0;
-            while i < args.len() {
-                if skip_next {
-                    skip_next = false;
-                    i += 1;
-                    continue;
-                }
-                let arg = args[i].clone();
-                if arg.is_empty() {
-                    i += 1;
-                    continue;
-                }
-                if !after_double_dash && arg == "--" {
-                    after_double_dash = true;
-                    i += 1;
-                    continue;
-                }
-                if !after_double_dash && arg.starts_with('-') {
-                    if matches!(arg.as_str(), "-f" | "--file") {
-                        if i + 1 < args.len() {
-                            paths.push(args[i + 1].clone());
-                            skip_next = true;
-                        }
-                        script_found = true;
-                    } else if matches!(arg.as_str(), "-e" | "--expression") {
-                        skip_next = true;
-                        script_found = true;
-                    } else if arg.contains('e') || arg.contains('f') {
-                        script_found = true;
-                    }
-                    i += 1;
-                    continue;
-                }
-                if !script_found {
-                    script_found = true;
-                    i += 1;
-                    continue;
-                }
-                paths.push(arg);
-                i += 1;
-            }
-            paths
-        }
-        "jq" => {
-            let flags_with_args = [
-                "-e", "--expression", "-f", "--from-file", "--arg", "--argjson", "--slurpfile",
-                "--rawfile", "--args", "--jsonargs", "-L", "--library-path", "--indent", "--tab",
-            ];
-            let mut paths = Vec::new();
-            let mut filter_found = false;
-            let mut after_double_dash = false;
-            let mut i = 0;
-            while i < args.len() {
-                let arg = args[i].clone();
-                if arg.is_empty() {
-                    i += 1;
-                    continue;
-                }
-                if !after_double_dash && arg == "--" {
-                    after_double_dash = true;
-                    i += 1;
-                    continue;
-                }
-                if !after_double_dash && arg.starts_with('-') {
-                    let flag = arg.split('=').next().unwrap_or("");
-                    if matches!(flag, "-e" | "--expression") {
-                        filter_found = true;
-                    }
-                    if flags_with_args.contains(&flag) && !arg.contains('=') {
-                        i += 1;
-                    }
-                    i += 1;
-                    continue;
-                }
-                if !filter_found {
-                    filter_found = true;
-                    i += 1;
-                    continue;
-                }
-                paths.push(arg);
-                i += 1;
-            }
-            paths
-        }
-        "git" => {
-            if args.first().map(String::as_str) == Some("diff")
-                && args.contains(&"--no-index".to_string())
-            {
-                let file_paths = filter_out_flags(&args[1..]);
-                return file_paths.into_iter().take(2).collect();
-            }
-            Vec::new()
-        }
+        "cd" => extract_cd_paths(args),
+        "ls" => extract_ls_paths(args),
+        "find" => extract_find_paths(args),
+        "tr" => extract_tr_paths(args),
+        "grep" => extract_grep_paths(args),
+        "rg" => extract_rg_paths(args),
+        "sed" => extract_sed_paths(args),
+        "jq" => extract_jq_paths(args),
+        "git" => extract_git_paths(args),
         "mkdir" | "touch" | "rm" | "rmdir" | "mv" | "cp" | "cat" | "head" | "tail" | "sort"
         | "uniq" | "wc" | "cut" | "paste" | "column" | "file" | "stat" | "diff" | "awk"
         | "strings" | "hexdump" | "od" | "base64" | "nl" | "sha256sum" | "sha1sum" | "md5sum" => {
@@ -292,6 +99,226 @@ pub fn extract_paths(command: &str, args: &[String]) -> Vec<String> {
         }
         _ => Vec::new(),
     }
+}
+
+/// `cd`: no args means the home directory; otherwise the single joined path.
+fn extract_cd_paths(args: &[String]) -> Vec<String> {
+    if args.is_empty() {
+        vec![home_dir()]
+    } else {
+        vec![args.join(" ")]
+    }
+}
+
+/// `ls`: positional args, defaulting to the current directory.
+fn extract_ls_paths(args: &[String]) -> Vec<String> {
+    let paths = filter_out_flags(args);
+    if paths.is_empty() {
+        vec![".".into()]
+    } else {
+        paths
+    }
+}
+
+/// `find`: leading search roots plus operands of path-valued flags.
+fn extract_find_paths(args: &[String]) -> Vec<String> {
+    let mut paths = Vec::new();
+    let path_flags = [
+        "-newer", "-anewer", "-cnewer", "-mnewer", "-samefile", "-path", "-wholename",
+        "-ilname", "-lname", "-ipath", "-iwholename",
+    ];
+    let newer_pattern = Regex::new(r"^-newer[acmBt][acmtB]$").unwrap();
+    let mut found_non_global = false;
+    let mut after_double_dash = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].clone();
+        if arg.is_empty() {
+            i += 1;
+            continue;
+        }
+        if after_double_dash {
+            paths.push(arg);
+            i += 1;
+            continue;
+        }
+        if arg == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+        if arg.starts_with('-') {
+            if matches!(arg.as_str(), "-H" | "-L" | "-P") {
+                i += 1;
+                continue;
+            }
+            found_non_global = true;
+            if (path_flags.contains(&arg.as_str()) || newer_pattern.is_match(&arg))
+                && i + 1 < args.len()
+            {
+                paths.push(args[i + 1].clone());
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if !found_non_global {
+            paths.push(arg);
+        }
+        i += 1;
+    }
+    if paths.is_empty() {
+        vec![".".into()]
+    } else {
+        paths
+    }
+}
+
+/// `tr`: operands after the SET1/SET2 pair (`-d` collapses to one set).
+fn extract_tr_paths(args: &[String]) -> Vec<String> {
+    let has_delete = args.iter().any(|a| {
+        a == "-d"
+            || a == "--delete"
+            || (a.starts_with('-') && a.contains('d'))
+    });
+    let non_flags = filter_out_flags(args);
+    let skip = if has_delete { 1 } else { 2 };
+    if non_flags.len() > skip {
+        non_flags[skip..].to_vec()
+    } else {
+        Vec::new()
+    }
+}
+
+/// `grep`: operand paths after the pattern; recursive mode defaults to `.`.
+fn extract_grep_paths(args: &[String]) -> Vec<String> {
+    let flags = [
+        "-e", "--regexp", "-f", "--file", "--exclude", "--include", "--exclude-dir",
+        "--include-dir", "-m", "--max-count", "-A", "--after-context", "-B",
+        "--before-context", "-C", "--context",
+    ];
+    let paths = parse_pattern_command(args, &flags, &[]);
+    if paths.is_empty()
+        && args.iter().any(|a| matches!(a.as_str(), "-r" | "-R" | "--recursive"))
+    {
+        vec![".".into()]
+    } else {
+        paths
+    }
+}
+
+/// `rg`: operand paths after the pattern, defaulting to `.`.
+fn extract_rg_paths(args: &[String]) -> Vec<String> {
+    let flags = [
+        "-e", "--regexp", "-f", "--file", "-t", "--type", "-T", "--type-not", "-g",
+        "--glob", "-m", "--max-count", "--max-depth", "-r", "--replace", "-A",
+        "--after-context", "-B", "--before-context", "-C", "--context",
+    ];
+    parse_pattern_command(args, &flags, &["."])
+}
+
+/// `sed`: script operands plus `-f` script files; remaining positionals are paths.
+fn extract_sed_paths(args: &[String]) -> Vec<String> {
+    let mut paths = Vec::new();
+    let mut skip_next = false;
+    let mut script_found = false;
+    let mut after_double_dash = false;
+    let mut i = 0;
+    while i < args.len() {
+        if skip_next {
+            skip_next = false;
+            i += 1;
+            continue;
+        }
+        let arg = args[i].clone();
+        if arg.is_empty() {
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && arg.starts_with('-') {
+            if matches!(arg.as_str(), "-f" | "--file") {
+                if i + 1 < args.len() {
+                    paths.push(args[i + 1].clone());
+                    skip_next = true;
+                }
+                script_found = true;
+            } else if matches!(arg.as_str(), "-e" | "--expression") {
+                skip_next = true;
+                script_found = true;
+            } else if arg.contains('e') || arg.contains('f') {
+                script_found = true;
+            }
+            i += 1;
+            continue;
+        }
+        if !script_found {
+            script_found = true;
+            i += 1;
+            continue;
+        }
+        paths.push(arg);
+        i += 1;
+    }
+    paths
+}
+
+/// `jq`: positional filter plus remaining positional file paths.
+fn extract_jq_paths(args: &[String]) -> Vec<String> {
+    let flags_with_args = [
+        "-e", "--expression", "-f", "--from-file", "--arg", "--argjson", "--slurpfile",
+        "--rawfile", "--args", "--jsonargs", "-L", "--library-path", "--indent", "--tab",
+    ];
+    let mut paths = Vec::new();
+    let mut filter_found = false;
+    let mut after_double_dash = false;
+    let mut i = 0;
+    while i < args.len() {
+        let arg = args[i].clone();
+        if arg.is_empty() {
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && arg == "--" {
+            after_double_dash = true;
+            i += 1;
+            continue;
+        }
+        if !after_double_dash && arg.starts_with('-') {
+            let flag = arg.split('=').next().unwrap_or("");
+            if matches!(flag, "-e" | "--expression") {
+                filter_found = true;
+            }
+            if flags_with_args.contains(&flag) && !arg.contains('=') {
+                i += 1;
+            }
+            i += 1;
+            continue;
+        }
+        if !filter_found {
+            filter_found = true;
+            i += 1;
+            continue;
+        }
+        paths.push(arg);
+        i += 1;
+    }
+    paths
+}
+
+/// `git diff --no-index`: the two compared paths.
+fn extract_git_paths(args: &[String]) -> Vec<String> {
+    if args.first().map(String::as_str) == Some("diff")
+        && args.contains(&"--no-index".to_string())
+    {
+        let file_paths = filter_out_flags(&args[1..]);
+        return file_paths.into_iter().take(2).collect();
+    }
+    Vec::new()
 }
 
 use once_cell::sync::Lazy;

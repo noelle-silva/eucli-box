@@ -13,6 +13,9 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use std::collections::HashMap;
 
+static GIT_NUMERIC_FLAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^-\d+$").unwrap());
+static SHORT_FLAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^-[a-zA-Z]").unwrap());
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlagArgType {
     None,
@@ -483,13 +486,13 @@ fn git_config_entries() -> HashMap<String, CommandConfig> {
                         continue;
                     }
                     if !seen_dashdash && token.starts_with('-') {
-                        if token == "--list" || token == "-l" {
-                            seen_list = true;
-                        } else if token.starts_with('-')
-                            && !token.starts_with("--")
-                            && token.len() > 2
-                            && !token.contains('=')
-                            && token[1..].contains('l')
+                        if token == "--list"
+                            || token == "-l"
+                            || (token.starts_with('-')
+                                && !token.starts_with("--")
+                                && token.len() > 2
+                                && !token.contains('=')
+                                && token[1..].contains('l'))
                         {
                             seen_list = true;
                         }
@@ -550,13 +553,13 @@ fn git_config_entries() -> HashMap<String, CommandConfig> {
                         continue;
                     }
                     if !seen_dashdash && token.starts_with('-') {
-                        if token == "--list" || token == "-l" {
-                            seen_list = true;
-                        } else if token.starts_with('-')
-                            && !token.starts_with("--")
-                            && token.len() > 2
-                            && !token.contains('=')
-                            && token[1..].contains('l')
+                        if token == "--list"
+                            || token == "-l"
+                            || (token.starts_with('-')
+                                && !token.starts_with("--")
+                                && token.len() > 2
+                                && !token.contains('=')
+                                && token[1..].contains('l'))
                         {
                             seen_list = true;
                         }
@@ -588,10 +591,14 @@ fn git_config_entries() -> HashMap<String, CommandConfig> {
         cfg.safe_flags.insert("--".into(), FlagArgType::None);
         cfg.callback = Some(|_, args: &[String]| {
             for token in args {
-                if !token.is_empty() && !token.starts_with('-') {
-                    if token.contains("://") || token.contains('@') || token.contains('$') || token.matches('/').count() >= 2 {
-                        return true;
-                    }
+                if !token.is_empty()
+                    && !token.starts_with('-')
+                    && (token.contains("://")
+                        || token.contains('@')
+                        || token.contains('$')
+                        || token.matches('/').count() >= 2)
+                {
+                    return true;
                 }
             }
             false
@@ -1113,7 +1120,6 @@ pub fn is_command_safe_via_flag_parsing(command: &str) -> bool {
 
     const SAFE_TARGET_COMMANDS_FOR_XARGS: &[&str] = &["echo", "printf", "wc", "grep", "head", "tail"];
 
-    let tokens = tokens;
     let mut command_config: Option<(CommandConfig, usize)> = None;
     for (cmd_pattern, cfg) in &allowlist {
         let cmd_tokens: Vec<&str> = cmd_pattern.split(' ').collect();
@@ -1157,7 +1163,7 @@ pub fn is_command_safe_via_flag_parsing(command: &str) -> bool {
         &config,
         tokens.first().map(String::as_str).unwrap_or(""),
         tokens[0] == "xargs",
-        &SAFE_TARGET_COMMANDS_FOR_XARGS,
+        SAFE_TARGET_COMMANDS_FOR_XARGS,
     ) {
         return false;
     }
@@ -1235,7 +1241,7 @@ fn validate_flags(
             let flag_arg_type = config.safe_flags.get(&flag);
 
             let Some(flag_value) = flag_arg_type else {
-                if command_name == "git" && Regex::new(r"^-\d+$").unwrap().is_match(&flag) {
+                if command_name == "git" && GIT_NUMERIC_FLAG_RE.is_match(&flag) {
                     i += 1;
                     continue;
                 }
@@ -1302,7 +1308,7 @@ fn validate_flags(
                 {
                     if flag == "--sort"
                         && command_name == "git"
-                        && Regex::new(r"^-[a-zA-Z]").unwrap().is_match(&arg_value)
+                        && SHORT_FLAG_RE.is_match(&arg_value)
                     {
                         // reverse sort allowed
                     } else {
@@ -1382,11 +1388,9 @@ fn sed_command_allowed(command: &str) -> bool {
         if expr.starts_with('s') {
             // Claude strips the `s/` prefix (`/^s\/(.*?)$/`), so the delimiter
             // scan runs on the pattern/replacement body only.
-            let rest = if expr.as_bytes().get(1) == Some(&b'/') {
-                &expr[2..]
-            } else {
-                &expr[1..]
-            };
+            let rest = expr
+                .strip_prefix("s/")
+                .unwrap_or_else(|| expr.strip_prefix('s').unwrap());
             let mut delimiter_count = 0;
             let mut last_delimiter = None;
             let mut i = 0;
@@ -1407,7 +1411,7 @@ fn sed_command_allowed(command: &str) -> bool {
                 let expr_flags: String = bytes[last_delimiter.unwrap() + 1..].iter().collect();
                 let allowed_flag_chars = Regex::new(r"^[gpimIM]*[1-9]?[gpimIM]*$").unwrap();
                 pattern2 = allowed_flag_chars.is_match(&expr_flags)
-                    && expr.chars().next().unwrap() == 's'
+                    && expr.starts_with('s')
                     && expr.as_bytes().get(1) == Some(&b'/');
             }
         }

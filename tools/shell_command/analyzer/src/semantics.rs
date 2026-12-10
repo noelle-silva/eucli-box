@@ -55,13 +55,22 @@ static DURATION_RE: Lazy<Regex> =
     Lazy::new(|| Regex::new(r"^\d+(?:\.\d+)?[smhd]?$").unwrap());
 static NICE_DURATION_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^-?\d+$").unwrap());
 static VALUE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z0-9_.+-]+$").unwrap());
+static TIMEOUT_KILL_AFTER_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^--(?:kill-after|signal)=[A-Za-z0-9_.+-]+$").unwrap());
+static TIMEOUT_SHORT_FLAG_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^-[ks][A-Za-z0-9_.+-]+$").unwrap());
+static STDBUF_SHORT_FLAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^-[ioe]$").unwrap());
+static STDBUF_FUSED_FLAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^-[ioe].").unwrap());
+static STDBUF_LONG_FLAG_RE: Lazy<Regex> =
+    Lazy::new(|| Regex::new(r"^--(input|output|error)=").unwrap());
+static JQ_SYSTEM_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\bsystem\s*\(").unwrap());
 
 /// Claude-style post-argv verdict split:
 /// - `Dangerous`  - the command is provably dangerous by name/content
-///                  (eval-like builtins, subscript injection, procfs access,
-///                  jq system(), newline-hash hiding).
+///   (eval-like builtins, subscript injection, procfs access,
+///   jq system(), newline-hash hiding).
 /// - `Untrusted`  - argv cannot be fully trusted (fail-closed per Claude),
-///                  the caller must ask instead of auto-approving.
+///   the caller must ask instead of auto-approving.
 #[derive(Debug, PartialEq, Eq)]
 pub enum SemanticVerdict {
     Safe,
@@ -93,11 +102,8 @@ pub fn check_semantics(commands: &[InternalCommand]) -> SemanticVerdict {
                     let mut failed = false;
                     while i < a.len() {
                         let arg = a[i].clone();
-                        if matches!(arg.as_str(), "--foreground" | "--preserve-status" | "--verbose") {
-                            i += 1;
-                        } else if Regex::new(r"^--(?:kill-after|signal)=[A-Za-z0-9_.+-]+$")
-                            .unwrap()
-                            .is_match(&arg)
+                        if matches!(arg.as_str(), "--foreground" | "--preserve-status" | "--verbose")
+                            || TIMEOUT_KILL_AFTER_RE.is_match(&arg)
                         {
                             i += 1;
                         } else if (arg == "--kill-after" || arg == "--signal")
@@ -115,7 +121,7 @@ pub fn check_semantics(commands: &[InternalCommand]) -> SemanticVerdict {
                             && VALUE_RE.is_match(&a[i + 1])
                         {
                             i += 2;
-                        } else if Regex::new(r"^-[ks][A-Za-z0-9_.+-]+$").unwrap().is_match(&arg) {
+                        } else if TIMEOUT_SHORT_FLAG_RE.is_match(&arg) {
                             i += 1;
                         } else if arg.starts_with('-') {
                             failed = true;
@@ -165,9 +171,9 @@ pub fn check_semantics(commands: &[InternalCommand]) -> SemanticVerdict {
                     let mut failed = false;
                     while i < a.len() {
                         let arg = a[i].clone();
-                        if arg.contains('=') && !arg.starts_with('-') {
-                            i += 1;
-                        } else if matches!(arg.as_str(), "-i" | "-0" | "-v") {
+                        if (arg.contains('=') && !arg.starts_with('-'))
+                            || matches!(arg.as_str(), "-i" | "-0" | "-v")
+                        {
                             i += 1;
                         } else if arg == "-u" && i + 1 < a.len() {
                             i += 2;
@@ -195,11 +201,11 @@ pub fn check_semantics(commands: &[InternalCommand]) -> SemanticVerdict {
                     let mut failed = false;
                     while i < a.len() {
                         let arg = a[i].clone();
-                        if Regex::new(r"^-[ioe]$").unwrap().is_match(&arg) && i + 1 < a.len() {
+                        if STDBUF_SHORT_FLAG_RE.is_match(&arg) && i + 1 < a.len() {
                             i += 2;
-                        } else if Regex::new(r"^-[ioe].").unwrap().is_match(&arg) {
-                            i += 1;
-                        } else if Regex::new(r"^--(input|output|error)=").unwrap().is_match(&arg) {
+                        } else if STDBUF_FUSED_FLAG_RE.is_match(&arg)
+                            || STDBUF_LONG_FLAG_RE.is_match(&arg)
+                        {
                             i += 1;
                         } else if arg.starts_with('-') {
                             failed = true;
@@ -250,13 +256,14 @@ pub fn check_semantics(commands: &[InternalCommand]) -> SemanticVerdict {
                 }
                 if arg.len() > 2 && arg.starts_with('-') && !arg.starts_with("--") && !arg.contains('[') {
                     for &flag in *danger_flags {
-                        if flag.len() == 2 && arg.contains(&flag[1..2]) {
-                            if a.get(i + 1).map(String::as_str).is_some_and(|v| v.contains('[')) {
-                                return SemanticVerdict::Dangerous(
-                                    "combined flag operand contains array subscript — bash evaluates $(cmd) in subscripts"
-                                        .into(),
-                                );
-                            }
+                        if flag.len() == 2
+                            && arg.contains(&flag[1..2])
+                            && a.get(i + 1).map(String::as_str).is_some_and(|v| v.contains('['))
+                        {
+                            return SemanticVerdict::Dangerous(
+                                "combined flag operand contains array subscript — bash evaluates $(cmd) in subscripts"
+                                    .into(),
+                            );
                         }
                     }
                 }
@@ -295,18 +302,18 @@ pub fn check_semantics(commands: &[InternalCommand]) -> SemanticVerdict {
         // read/unset treat every bare positional as a NAME.
         if BARE_SUBSCRIPT_NAME_BUILTINS.contains(&name.as_str()) {
             let mut skip_next = false;
-            for i in 1..a.len() {
-                let arg = a[i].clone();
+            for arg in a.iter().skip(1) {
+                let arg = arg.clone();
                 if skip_next {
                     skip_next = false;
                     continue;
                 }
-                if arg.starts_with('-') {
+                if let Some(stripped) = arg.strip_prefix('-') {
                     if name == "read" {
                         if READ_DATA_FLAGS.contains(&arg.as_str()) {
                             skip_next = true;
                         } else if arg.len() > 2 && !arg.starts_with("--") {
-                            for (j, ch) in arg[1..].chars().enumerate() {
+                            for (j, ch) in stripped.chars().enumerate() {
                                 if READ_DATA_FLAGS.contains(&format!("-{ch}").as_str().to_owned().as_str()) {
                                     if j == arg.len() - 2 {
                                         skip_next = true;
@@ -363,7 +370,7 @@ pub fn check_semantics(commands: &[InternalCommand]) -> SemanticVerdict {
         // jq system() and dangerous flags.
         if name == "jq" {
             for arg in &a {
-                if Regex::new(r"\bsystem\s*\(").unwrap().is_match(arg) {
+                if JQ_SYSTEM_RE.is_match(arg) {
                     return SemanticVerdict::Dangerous(
                         "jq command contains system() function which executes arbitrary commands"
                             .into(),

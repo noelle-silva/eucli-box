@@ -56,6 +56,11 @@ static ARITH_LEAF_RE: Lazy<Regex> = Lazy::new(|| {
     )
     .unwrap()
 });
+static DECLARE_FLAG_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^-[a-zA-Z]*[niaA]").unwrap());
+static ARRAY_SUBSCRIPT_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[^=]*\[").unwrap());
+static IDENTIFIER_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$").unwrap());
+static BACKSLASH_ESCAPE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r"\\(.)").unwrap());
+static STRING_UNESCAPE_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"\\([$`"\\])"#).unwrap());
 
 fn safe_env_vars() -> &'static HashSet<&'static str> {
     static SET: Lazy<HashSet<&'static str>> = Lazy::new(|| {
@@ -320,7 +325,7 @@ fn walk_declaration_command(
                 if (argv.first().map(String::as_str) == Some("declare")
                     || argv.first().map(String::as_str) == Some("typeset")
                     || argv.first().map(String::as_str) == Some("local"))
-                    && Regex::new(r"^-[a-zA-Z]*[niaA]").unwrap().is_match(&arg)
+                    && DECLARE_FLAG_RE.is_match(&arg)
                 {
                     return Err(WalkError::with_reason(
                         "declare flag changes assignment semantics (nameref/integer/array)",
@@ -330,7 +335,7 @@ fn walk_declaration_command(
                     || argv.first().map(String::as_str) == Some("typeset")
                     || argv.first().map(String::as_str) == Some("local"))
                     && !arg.starts_with('-')
-                    && Regex::new(r"^[^=]*\[").unwrap().is_match(&arg)
+                    && ARRAY_SUBSCRIPT_RE.is_match(&arg)
                 {
                     return Err(WalkError::with_reason(
                         "declare positional contains array subscript — bash evaluates $(cmd) in subscripts",
@@ -449,15 +454,12 @@ fn walk_if_while(
                 let before = commands.len();
                 collect_commands(child, commands, scope, src)?;
                 if !seen_then {
-                    for i in before..commands.len() {
-                        let c = &commands[i];
+                    for c in commands.iter().skip(before) {
                         if c.argv.first().map(String::as_str) == Some("read") {
                             let mut read_vars: Vec<String> = Vec::new();
                             for a in c.argv.iter().skip(1) {
                                 if !a.starts_with('-')
-                                    && Regex::new(r"^[A-Za-z_][A-Za-z0-9_]*$")
-                                        .unwrap()
-                                        .is_match(a)
+                                    && IDENTIFIER_RE.is_match(a)
                                 {
                                     read_vars.push(a.clone());
                                 }
@@ -647,7 +649,7 @@ fn walk_file_redirect(
                         "Redirect word contains brace expansion syntax",
                     ));
                 }
-                target = Some(Regex::new(r"\\(.)").unwrap().replace_all(&text, "$1").into_owned());
+                target = Some(BACKSLASH_ESCAPE_RE.replace_all(&text, "$1").into_owned());
             }
             "raw_string" => {
                 target = Some(strip_raw_string(&child_text(child, src)).to_string());
@@ -743,7 +745,7 @@ fn walk_herestring_redirect(
 
 fn walk_command(
     node: Node,
-    extra_redirects: &mut Vec<InternalRedirect>,
+    extra_redirects: &mut [InternalRedirect],
     commands: &mut Vec<InternalCommand>,
     var_scope: &mut VarScope,
     src: &str,
@@ -901,7 +903,7 @@ fn walk_string(
             "string_content" => {
                 let text = child_text(child, src);
                 result.push_str(
-                    &Regex::new(r#"\\([$`"\\])"#).unwrap().replace_all(&text, "$1"),
+                    &STRING_UNESCAPE_RE.replace_all(&text, "$1"),
                 );
                 saw_literal = true;
             }

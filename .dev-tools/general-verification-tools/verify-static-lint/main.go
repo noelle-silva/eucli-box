@@ -1,5 +1,6 @@
 // Command verify-static-lint 是语言内置静态检查原子：
-// 依次校验主仓 Go 包、.dev-tools 模块 Go 包与命令安全分析器 Rust 子工程。
+// 依次校验主仓 Go 包、.dev-tools 模块 Go 包，以及命令安全分析器 Rust 子工程
+// （cargo clippy --all-targets -- -D warnings）。
 package main
 
 import (
@@ -52,10 +53,10 @@ func run(ctx context.Context, args []string) error {
 			args:    []string{"-C", ".dev-tools", "vet", "./..."},
 		},
 		{
-			name:    "命令安全分析器 cargo check --all-targets",
+			name:    "命令安全分析器 cargo clippy --all-targets -- -D warnings",
 			dir:     filepath.Join(root, "tools", "shell_command", "analyzer"),
 			command: "cargo",
-			args:    []string{"check", "--all-targets"},
+			args:    []string{"clippy", "--all-targets", "--", "-D", "warnings"},
 		},
 	}
 	for _, step := range steps {

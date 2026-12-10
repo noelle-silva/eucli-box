@@ -38,7 +38,6 @@ name = "command-analyzer"
 version = "0.1.0"
 dependencies = [
  "base64",
- "libc",
  "once_cell",
  "regex",
  "serde",

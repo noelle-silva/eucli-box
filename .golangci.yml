@@ -1,0 +1,8 @@
+# eucli-box 的 golangci-lint 配置。
+# 当前只启用 govet，与此前直接运行 go vet 的检查范围等价。
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - govet

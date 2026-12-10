@@ -1,9 +1,10 @@
 // Command verify-static-lint 是语言内置静态检查原子：
-// 依次校验主仓 Go 包、.dev-tools 模块 Go 包与命令安全分析器 Rust 子工程。
+// 主仓与 .dev-tools 模块经 golangci-lint 检查，命令安全分析器经 Rust 子工程检查。
 package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -31,6 +32,7 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("verify-static-lint", flag.ContinueOnError)
 	flags.SetOutput(os.Stderr)
 	rootValue := flags.String("root", ".", "仓库根目录")
+	binFlag := flags.String("golangci-lint-bin", "", "golangci-lint 可执行文件；留空时依次回退到 GOLANGCI_LINT_BIN 环境变量与 PATH 查找")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -38,18 +40,29 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	lintBin, err := resolveGolangciLint(*binFlag, os.Getenv, exec.LookPath)
+	if err != nil {
+		return err
+	}
+	configPath := filepath.Join(root, ".golangci.yml")
 	steps := []checkStep{
 		{
-			name:    "主仓 go vet ./...",
+			name:    "golangci-lint 配置校验",
 			dir:     root,
-			command: "go",
-			args:    []string{"vet", "./..."},
+			command: lintBin,
+			args:    []string{"config", "verify", "--config", configPath},
 		},
 		{
-			name:    ".dev-tools go vet ./...",
+			name:    "主仓 golangci-lint run ./...",
 			dir:     root,
-			command: "go",
-			args:    []string{"-C", ".dev-tools", "vet", "./..."},
+			command: lintBin,
+			args:    []string{"run", "--config", configPath, "./..."},
+		},
+		{
+			name:    ".dev-tools golangci-lint run ./...",
+			dir:     filepath.Join(root, ".dev-tools"),
+			command: lintBin,
+			args:    []string{"run", "--config", configPath, "./..."},
 		},
 		{
 			name:    "命令安全分析器 cargo check --all-targets",
@@ -85,6 +98,21 @@ func resolveRepositoryRoot(value string) (string, error) {
 		return "", fmt.Errorf("仓库根目录 %s 的 go.mod 必须是文件", root)
 	}
 	return root, nil
+}
+
+// resolveGolangciLint 按「命令行参数 > 环境变量 GOLANGCI_LINT_BIN > PATH 查找」的顺序确定 golangci-lint 可执行文件。
+func resolveGolangciLint(flagValue string, getenv func(string) string, lookPath func(string) (string, error)) (string, error) {
+	if trimmed := strings.TrimSpace(flagValue); trimmed != "" {
+		return trimmed, nil
+	}
+	if trimmed := strings.TrimSpace(getenv("GOLANGCI_LINT_BIN")); trimmed != "" {
+		return trimmed, nil
+	}
+	path, err := lookPath("golangci-lint")
+	if err != nil {
+		return "", errors.New("未找到 golangci-lint：请通过 -golangci-lint-bin 参数、GOLANGCI_LINT_BIN 环境变量或将其加入 PATH 提供")
+	}
+	return path, nil
 }
 
 // runStep 执行一条检查命令，输出原样透传，失败即中止。

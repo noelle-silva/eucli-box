@@ -1,8 +1,80 @@
-# eucli-box 的 golangci-lint 配置。
-# 当前只启用 govet，与此前直接运行 go vet 的检查范围等价。
+# eucli-box 的 golangci-lint 配置：涵盖缺陷防护、可读性与复杂度控制及声明式工程规矩。
 version: "2"
 
 linters:
   default: none
   enable:
+    # 一、防真实缺陷与资源泄漏
     - govet
+    - errcheck
+    - staticcheck
+    - unused
+    - ineffassign
+    - bodyclose
+    - nilerr
+    - errorlint
+    - unconvert
+    - misspell
+    # 二、代码可读性与复杂度控制（对应《函数可读性与控制流规范》）
+    - nestif
+    - gocognit
+    # 三、声明式工程规矩（带修复指引）
+    - depguard
+    - forbidigo
+
+  settings:
+    staticcheck:
+      checks:
+        - "all"
+        - "-ST1000"
+        - "-ST1003"
+        - "-ST1005"
+        - "-ST1016"
+        - "-ST1020"
+        - "-ST1021"
+        - "-ST1022"
+    nestif:
+      min-complexity: 6
+    gocognit:
+      min-complexity: 35
+    forbidigo:
+      forbid:
+        - pattern: '^time\.Sleep$'
+          msg: "禁止在生产代码直接调用 time.Sleep 掩盖时序问题（见《禁止用延迟与定时掩盖时序问题》）；请改用事件通知、状态流转或可取消的 context + time.NewTimer"
+    depguard:
+      rules:
+        host-no-devtools-or-plugins:
+          files:
+            - "$all"
+            - "!**/tools/**"
+            - "!**/system-plugins/**"
+            - "!**/.dev-tools/**"
+          deny:
+            - pkg: "devtools"
+              desc: "产品代码禁止依赖开发工具模块 devtools；请将所需能力留在产品层或测试文件内"
+            - pkg: "eucli-box/tools"
+              desc: "宿主代码禁止直接导入 tools/ 下独立 AI 工具（项目宪章核心红线 1）；请通过工具协议通道调用"
+            - pkg: "eucli-box/system-plugins"
+              desc: "宿主代码禁止直接导入 system-plugins/ 下独立系统插件（项目宪章核心红线 1）；请通过插件协议通道调用"
+        pkg-no-upper-layers:
+          files:
+            - "**/pkg/**/*.go"
+            - "!**/tools/**"
+            - "!**/system-plugins/**"
+            - "!**/.dev-tools/**"
+          deny:
+            - pkg: "eucli-box/cmd"
+              desc: "公共基础包 pkg/ 禁止反向导入入口层 cmd/"
+            - pkg: "eucli-box/src"
+              desc: "公共基础包 pkg/ 禁止反向导入业务层 src/"
+            - pkg: "eucli-box/internal"
+              desc: "公共基础包 pkg/ 禁止反向导入内部包 internal/"
+
+  exclusions:
+    rules:
+      - path: '(_test\.go|/testdata/|\\testdata\\)'
+        linters:
+          - gocognit
+          - nestif
+          - forbidigo
+          - errcheck

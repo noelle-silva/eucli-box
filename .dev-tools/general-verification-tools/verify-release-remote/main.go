@@ -46,7 +46,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(runRoot)
+		defer func() { _ = os.RemoveAll(runRoot) }()
 	}
 	if err := releaseverify.VerifyReleasePublish(ctx, root, runRoot, "remote"); err != nil {
 		return fmt.Errorf("远端发布成品复核失败：%w", err)

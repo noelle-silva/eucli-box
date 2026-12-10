@@ -72,7 +72,7 @@ func Run(ctx context.Context, repositoryRoot string, instBin string) error {
 	if err != nil {
 		return fmt.Errorf("创建迁移验证临时目录失败：%w", err)
 	}
-	defer os.RemoveAll(workDir)
+	defer func() { _ = os.RemoveAll(workDir) }()
 	fmt.Printf("数据迁移验证临时目录：%s\n", workDir)
 
 	summary := &checkSummary{}
@@ -359,7 +359,7 @@ func scenarioVersionTooHigh(root string, instBin string, boxExe string) error {
 			return fmt.Errorf("版本过高场景业务端正常启动，期望明确拒绝")
 		}
 		if !strings.Contains(upErr.Error(), "数据迁移准备失败") {
-			return fmt.Errorf("版本过高场景错误缺少明确拒绝信息：%v", upErr)
+			return fmt.Errorf("版本过高场景错误缺少明确拒绝信息：%w", upErr)
 		}
 		if containsReadyMark(upErr.Error()) {
 			return fmt.Errorf("版本过高场景业务端进入了 ready")
@@ -435,12 +435,18 @@ func scenarioContinuousMigration(ctx context.Context, workDir string, harnessPat
 		return fmt.Errorf("连续迁移后数据版本 = %s，期望 %s", version, harnessTarget)
 	}
 	count, err := readCounter(dataDir)
-	if err != nil || count != 2 {
-		return fmt.Errorf("连续迁移后 counter = %d err=%v", count, err)
+	if err != nil {
+		return fmt.Errorf("连续迁移后读取 counter 失败：%w", err)
+	}
+	if count != 2 {
+		return fmt.Errorf("连续迁移后 counter = %d，期望 2", count)
 	}
 	stamp, err := readStamp(dataDir)
-	if err != nil || stamp != "1.2.0" {
-		return fmt.Errorf("连续迁移后 stamp = %q err=%v", stamp, err)
+	if err != nil {
+		return fmt.Errorf("连续迁移后读取 stamp 失败：%w", err)
+	}
+	if stamp != "1.2.0" {
+		return fmt.Errorf("连续迁移后 stamp = %q，期望 1.2.0", stamp)
 	}
 	status, err := readMigrationStatus(dataDir)
 	if err != nil {
@@ -557,7 +563,7 @@ func scenarioCrashRecovery(ctx context.Context, workDir string, harnessPath stri
 	}
 	workspaceDir := filepath.Join(filepath.Dir(dataDir), "data.migration")
 	if _, err := os.Stat(filepath.Join(workspaceDir, processFileName)); err != nil {
-		return fmt.Errorf("中断后 process.json 缺失：%v", err)
+		return fmt.Errorf("中断后 process.json 缺失：%w", err)
 	}
 	rerunResult, err := runHarness(ctx, workDir, harnessPath, dataDir, "-chain", "ok")
 	if err != nil {
@@ -617,10 +623,10 @@ func scenarioRecoveryFailure(ctx context.Context, workDir string, harnessPath st
 	}
 	workspaceDir := filepath.Join(filepath.Dir(dataDir), "data.migration")
 	if _, err := os.Stat(filepath.Join(workspaceDir, processFileName)); err != nil {
-		return fmt.Errorf("恢复失败后 process.json 未保留：%v", err)
+		return fmt.Errorf("恢复失败后 process.json 未保留：%w", err)
 	}
 	if _, err := os.Stat(filepath.Join(workspaceDir, backupDirectoryName)); err != nil {
-		return fmt.Errorf("恢复失败后备份目录未保留：%v", err)
+		return fmt.Errorf("恢复失败后备份目录未保留：%w", err)
 	}
 	version, err := readDataVersion(dataDir)
 	if err != nil {

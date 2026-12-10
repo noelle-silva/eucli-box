@@ -42,7 +42,7 @@ func Load(repositoryRoot string) (Credentials, error) {
 	if err != nil {
 		return Credentials{}, fmt.Errorf("打开 GitHub 凭据文件失败：%w", err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 
 	allowed := make(map[string]struct{}, len(keyByKind))
 	for _, key := range keyByKind {

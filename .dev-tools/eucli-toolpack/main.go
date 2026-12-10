@@ -193,7 +193,7 @@ func buildTool(ctx context.Context, repoRoot string, dataDir string, source tool
 	if err != nil {
 		return fmt.Errorf("create tool body staging directory: %w", err)
 	}
-	defer os.RemoveAll(stagingDir)
+	defer func() { _ = os.RemoveAll(stagingDir) }()
 	if err := copyDirIfExists(filepath.Join(source.Dir, "providers"), filepath.Join(stagingDir, "providers")); err != nil {
 		return err
 	}
@@ -714,7 +714,7 @@ func copyFile(source string, target string, mode os.FileMode) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", source, err)
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return fmt.Errorf("create parent for %s: %w", target, err)
 	}
@@ -722,9 +722,12 @@ func copyFile(source string, target string, mode os.FileMode) error {
 	if err != nil {
 		return fmt.Errorf("open %s: %w", target, err)
 	}
-	defer output.Close()
 	if _, err := io.Copy(output, input); err != nil {
+		_ = output.Close()
 		return fmt.Errorf("copy %s to %s: %w", source, target, err)
+	}
+	if err := output.Close(); err != nil {
+		return fmt.Errorf("close %s: %w", target, err)
 	}
 	return nil
 }
@@ -755,7 +758,7 @@ func replaceDirectory(target string, staging string) error {
 	}
 	if err := os.Rename(staging, target); err != nil {
 		if rollbackErr := os.Rename(backup, target); rollbackErr != nil {
-			return fmt.Errorf("activate staged directory: %w; rollback failed: %v", err, rollbackErr)
+			return fmt.Errorf("activate staged directory: %w; rollback failed: %w", err, rollbackErr)
 		}
 		return err
 	}

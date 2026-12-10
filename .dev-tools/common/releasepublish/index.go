@@ -184,7 +184,7 @@ func (p *Publisher) requestContentsJSON(ctx context.Context, method string, endp
 	if err != nil {
 		return 0, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	raw, err := readResponse(response, maxResponseSize)
 	if err != nil {
 		return response.StatusCode, err

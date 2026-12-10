@@ -27,7 +27,7 @@ func migrateToolLayout(ctx context.Context, dataDir string, tools []toolSource) 
 	if err != nil {
 		return fmt.Errorf("create tool layout staging directory: %w", err)
 	}
-	defer os.RemoveAll(stagingRoot)
+	defer func() { _ = os.RemoveAll(stagingRoot) }()
 
 	stagedBodiesRoot := filepath.Join(stagingRoot, "tool-bodies")
 	stagedDataRoot := filepath.Join(stagingRoot, "tool-data")
@@ -300,7 +300,7 @@ func activateToolLayout(dataDir string, stagedBodiesRoot string, stagedDataRoot 
 	}
 	if err := os.Rename(stagedDataRoot, targets[1]); err != nil {
 		if rollbackErr := os.RemoveAll(targets[0]); rollbackErr != nil {
-			return fmt.Errorf("activate tool data: %w; rollback tool bodies failed: %v", err, rollbackErr)
+			return fmt.Errorf("activate tool data: %w; rollback tool bodies failed: %w", err, rollbackErr)
 		}
 		return fmt.Errorf("activate tool data: %w", err)
 	}

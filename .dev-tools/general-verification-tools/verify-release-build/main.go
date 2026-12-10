@@ -51,7 +51,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(runRoot)
+		defer func() { _ = os.RemoveAll(runRoot) }()
 	}
 	if err := releaseverify.VerifyReleaseBuild(ctx, root, runRoot); err != nil {
 		return fmt.Errorf("正式成品制作验证失败：%w", err)

@@ -43,7 +43,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(runRoot)
+		defer func() { _ = os.RemoveAll(runRoot) }()
 	}
 	return verify.Run(ctx, repositoryRoot, runRoot, *modeValue)
 }

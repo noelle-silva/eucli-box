@@ -309,16 +309,10 @@ func callJSON(instBin string, args []string, target any) error {
 // decodeJSONCall 解析稳定 JSON 信封；失败时透传 error.code、error.message 与原始输出片段。
 func decodeJSONCall(stdout []byte, stderr []byte, runErr error, target any) error {
 	var response envelope
-	if err := json.Unmarshal(stdout, &response); err == nil {
-		if response.OK {
-			if target == nil {
-				return nil
-			}
-			if err := json.Unmarshal(response.Data, target); err != nil {
-				return withExcerpts(fmt.Errorf("解析 eucli-inst JSON 数据失败：%w", err), stdout, stderr)
-			}
-			return nil
-		}
+	if err := json.Unmarshal(stdout, &response); err != nil {
+		return callFailure(runErr, stdout, stderr)
+	}
+	if !response.OK {
 		if response.Error != nil {
 			return withExcerpts(
 				fmt.Errorf("eucli-inst 返回错误 [%s]：%s", response.Error.Code, response.Error.Message),
@@ -326,7 +320,19 @@ func decodeJSONCall(stdout []byte, stderr []byte, runErr error, target any) erro
 				stderr,
 			)
 		}
+		return callFailure(runErr, stdout, stderr)
 	}
+	if target == nil {
+		return nil
+	}
+	if err := json.Unmarshal(response.Data, target); err != nil {
+		return withExcerpts(fmt.Errorf("解析 eucli-inst JSON 数据失败：%w", err), stdout, stderr)
+	}
+	return nil
+}
+
+// callFailure 汇总无效信封的失败原因：优先透传进程执行错误，否则视为协议不符。
+func callFailure(runErr error, stdout []byte, stderr []byte) error {
 	if runErr != nil {
 		return withExcerpts(fmt.Errorf("调用 eucli-inst 失败：%w", runErr), stdout, stderr)
 	}

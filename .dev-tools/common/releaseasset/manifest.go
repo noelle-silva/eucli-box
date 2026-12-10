@@ -154,7 +154,7 @@ func recordForFile(path string, name string) (types.ReleaseFileRecord, error) {
 	if err != nil {
 		return types.ReleaseFileRecord{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	digest := sha256.New()
 	size, err := io.Copy(digest, file)
 	if err != nil {

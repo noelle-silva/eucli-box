@@ -332,7 +332,7 @@ func (p *Publisher) uploadAsset(ctx context.Context, uploadTemplate string, asse
 	if err != nil {
 		return githubReleaseAsset{}, err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	request, err := http.NewRequestWithContext(ctx, http.MethodPost, parsed.String(), file)
 	if err != nil {
 		return githubReleaseAsset{}, err
@@ -489,10 +489,13 @@ func (p *Publisher) setHeaders(request *http.Request, accept string) {
 }
 
 func readResponse(response *http.Response, limit int64) ([]byte, error) {
-	defer response.Body.Close()
-	payload, err := io.ReadAll(io.LimitReader(response.Body, limit))
-	if err != nil {
-		return nil, err
+	payload, readErr := io.ReadAll(io.LimitReader(response.Body, limit))
+	closeErr := response.Body.Close()
+	if readErr != nil {
+		return nil, readErr
+	}
+	if closeErr != nil {
+		return nil, closeErr
 	}
 	return payload, nil
 }

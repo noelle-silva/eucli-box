@@ -60,194 +60,328 @@ func Build(ctx context.Context, options BuildOptions) (BuildResult, error) {
 	if err != nil {
 		return BuildResult{}, err
 	}
+	target, err := resolveBuildTarget(ctx, root, sources, options)
+	if err != nil {
+		return BuildResult{}, err
+	}
+	session := &buildSession{root: root, options: options, target: target}
+	if err := session.prepareWorkspace(ctx); err != nil {
+		return session.result, err
+	}
+	artifacts, err := session.buildPackage(ctx)
+	if err != nil {
+		return session.result, err
+	}
+	outputDir, err := session.verifyAndPublish(ctx, artifacts)
+	if err != nil {
+		return session.result, err
+	}
+	return session.finish(artifacts, outputDir), nil
+}
+
+// buildTarget 汇总一次制作的目标身份、源码事实与归档命名，供各阶段共享。
+type buildTarget struct {
+	devBuild        bool
+	identity        types.ReleaseArtifactIdentity
+	artifact        releaseops.Artifact
+	artifactVersion string
+	officialSource  types.OfficialReleaseSource
+	sourceState     sourceState
+	tagName         string
+	archiveName     string
+}
+
+// buildSession 携带一次成品制作的工作目录、输出根与外部附带内容准备结果。
+type buildSession struct {
+	root       string
+	options    BuildOptions
+	target     buildTarget
+	workDir    string
+	outputRoot string
+	assetRoots map[string]string
+	result     BuildResult
+}
+
+// packageArtifacts 记录成品包在本次制作目录内的产物与发行清单。
+type packageArtifacts struct {
+	archivePath  string
+	manifestPath string
+	notesPath    string
+	manifest     types.ReleaseManifest
+}
+
+// resolveBuildTarget 解析制作目标与源码事实：能构建什么由仓库里存在的东西决定。
+func resolveBuildTarget(ctx context.Context, root string, sources releasecatalog.Sources, options BuildOptions) (buildTarget, error) {
 	devBuild := strings.TrimSpace(options.VersionOverride) != ""
 	identity, err := resolveBuildIdentity(options.Target, devBuild)
 	if err != nil {
-		return BuildResult{}, err
+		return buildTarget{}, err
 	}
 	artifact, err := releaseops.Resolve(root, releasecatalog.Target(identity))
 	if err != nil {
-		return BuildResult{}, err
+		return buildTarget{}, err
 	}
 	if artifact.Kind == releaseops.KindBox {
-		return BuildResult{}, fmt.Errorf("业务端本体已退出正式成品制作，请使用本体打包")
+		return buildTarget{}, fmt.Errorf("业务端本体已退出正式成品制作，请使用本体打包")
 	}
-	artifactVersion := strings.TrimSpace(options.VersionOverride)
-	if artifactVersion == "" {
-		artifactVersion = artifact.Version
-	} else if err := release.ValidateVersion(artifactVersion); err != nil {
-		return BuildResult{}, fmt.Errorf("开发构建版本无效：%w", err)
-	}
-	if devBuild {
-		if err := validateDevelopmentBaseline(artifact.Version, artifactVersion); err != nil {
-			return BuildResult{}, err
-		}
-		if err := releaseops.CheckDevelopment(artifact); err != nil {
-			return BuildResult{}, fmt.Errorf("发布物开发构建检查失败：%w", err)
-		}
-	} else if err := releaseops.Check(artifact); err != nil {
-		return BuildResult{}, fmt.Errorf("发布物完整检查失败：%w", err)
+	artifactVersion, err := resolveArtifactVersion(artifact, options.VersionOverride, devBuild)
+	if err != nil {
+		return buildTarget{}, err
 	}
 	officialSource, err := sources.SourceFor(identity.Kind)
 	if err != nil {
-		return BuildResult{}, err
+		return buildTarget{}, err
 	}
 	sourceRepository, err := sources.RecordRepository()
 	if err != nil {
-		return BuildResult{}, err
+		return buildTarget{}, err
 	}
 	sourceState, err := readSourceState(ctx, root, sourceRepository)
 	if err != nil {
-		return BuildResult{}, err
+		return buildTarget{}, err
 	}
 	tagName, err := releasecatalog.TagName(identity, artifactVersion)
 	if err != nil {
-		return BuildResult{}, err
+		return buildTarget{}, err
 	}
 	archiveName, err := releasecatalog.ArchiveName(identity, artifactVersion)
 	if err != nil {
-		return BuildResult{}, err
+		return buildTarget{}, err
 	}
-	workRoot, outputRoot, err := resolveRoots(options.WorkRoot, options.OutputRoot)
+	return buildTarget{
+		devBuild:        devBuild,
+		identity:        identity,
+		artifact:        artifact,
+		artifactVersion: artifactVersion,
+		officialSource:  officialSource,
+		sourceState:     sourceState,
+		tagName:         tagName,
+		archiveName:     archiveName,
+	}, nil
+}
+
+// resolveArtifactVersion 解析成品版本并执行对应的完整性检查。
+func resolveArtifactVersion(artifact releaseops.Artifact, override string, devBuild bool) (string, error) {
+	artifactVersion := strings.TrimSpace(override)
+	if artifactVersion == "" {
+		artifactVersion = artifact.Version
+	} else if err := release.ValidateVersion(artifactVersion); err != nil {
+		return "", fmt.Errorf("开发构建版本无效：%w", err)
+	}
+	if devBuild {
+		if err := validateDevelopmentBaseline(artifact.Version, artifactVersion); err != nil {
+			return "", err
+		}
+		if err := releaseops.CheckDevelopment(artifact); err != nil {
+			return "", fmt.Errorf("发布物开发构建检查失败：%w", err)
+		}
+		return artifactVersion, nil
+	}
+	if err := releaseops.Check(artifact); err != nil {
+		return "", fmt.Errorf("发布物完整检查失败：%w", err)
+	}
+	return artifactVersion, nil
+}
+
+// prepareWorkspace 建立本次制作目录并准备外部附带内容。
+func (s *buildSession) prepareWorkspace(ctx context.Context) error {
+	workRoot, outputRoot, err := resolveRoots(s.options.WorkRoot, s.options.OutputRoot)
 	if err != nil {
-		return BuildResult{}, err
+		return err
 	}
 	if err := os.MkdirAll(workRoot, 0o755); err != nil {
-		return BuildResult{}, fmt.Errorf("建立制作工作区失败：%w", err)
+		return fmt.Errorf("建立制作工作区失败：%w", err)
 	}
 	workDir, err := os.MkdirTemp(workRoot, "build-")
 	if err != nil {
-		return BuildResult{}, fmt.Errorf("建立本次制作目录失败：%w", err)
+		return fmt.Errorf("建立本次制作目录失败：%w", err)
 	}
-	result := BuildResult{WorkDir: workDir}
-	assetRoot := strings.TrimSpace(options.AssetRoot)
+	s.workDir = workDir
+	s.result.WorkDir = workDir
+	s.outputRoot = outputRoot
+	assetRoot := strings.TrimSpace(s.options.AssetRoot)
 	if assetRoot == "" {
-		assetRoot = workspace.AssetRoot(root)
+		assetRoot = workspace.AssetRoot(s.root)
 	}
-	assetRoots, err := releaseasset.PrepareRequired(ctx, releaseasset.PrepareOptions{
-		RepositoryRoot: root,
-		Artifact:       identity,
+	s.assetRoots, err = releaseasset.PrepareRequired(ctx, releaseasset.PrepareOptions{
+		RepositoryRoot: s.root,
+		Artifact:       s.target.identity,
 		OutputRoot:     filepath.Join(assetRoot, "prepared"),
 		CacheRoot:      filepath.Join(assetRoot, "cache"),
 		TempRoot:       filepath.Join(assetRoot, "temp"),
 	})
-	if err != nil {
-		return result, err
-	}
-	externalAssets := make([]types.ReleaseExternalAsset, 0, len(assetRoots))
-	assetNames := make([]string, 0, len(assetRoots))
-	for name := range assetRoots {
+	return err
+}
+
+// prepareExternalAssets 逐项核对已准备的外部附带内容并按名称排序。
+func (s *buildSession) prepareExternalAssets(ctx context.Context) ([]types.ReleaseExternalAsset, error) {
+	assetNames := make([]string, 0, len(s.assetRoots))
+	for name := range s.assetRoots {
 		assetNames = append(assetNames, name)
 	}
 	sort.Strings(assetNames)
+	assets := make([]types.ReleaseExternalAsset, 0, len(assetNames))
 	for _, name := range assetNames {
-		asset, inspectErr := releaseasset.Inspect(ctx, assetRoots[name], name)
-		if inspectErr != nil {
-			return result, inspectErr
+		asset, err := releaseasset.Inspect(ctx, s.assetRoots[name], name)
+		if err != nil {
+			return nil, err
 		}
-		externalAssets = append(externalAssets, asset)
+		assets = append(assets, asset)
 	}
-	assembledDir := filepath.Join(workDir, "assembled")
-	if err := os.MkdirAll(assembledDir, 0o755); err != nil {
-		return result, err
-	}
-	if err := assemble(ctx, root, workDir, assembledDir, artifact, identity, assetRoots, sourceState.CommitTime, artifactVersion); err != nil {
-		return result, err
-	}
-	externalAssets, err = releaseasset.BindPackagedAssets(assembledDir, identity, externalAssets)
+	return assets, nil
+}
+
+// buildPackage 组装成品目录、压缩包、发行清单与发行说明。
+func (s *buildSession) buildPackage(ctx context.Context) (packageArtifacts, error) {
+	externalAssets, err := s.prepareExternalAssets(ctx)
 	if err != nil {
-		return result, err
+		return packageArtifacts{}, err
 	}
-	product := types.ReleaseProductRecord{
-		SchemaVersion:  release.ReleaseManifestSchemaVersion,
-		Artifact:       identity,
-		Version:        artifactVersion,
-		Platform:       types.ReleasePlatformWindowsX64,
-		OfficialSource: officialSource.Repository,
-		Compatibility:  cloneCompatibility(artifact.Compatibility),
-		Source:         sourceState.Record,
-		DataVersion:    artifact.DataVersion,
-		ExternalAssets: externalAssets,
+	assembledDir := filepath.Join(s.workDir, "assembled")
+	if err := os.MkdirAll(assembledDir, 0o755); err != nil {
+		return packageArtifacts{}, err
 	}
+	if err := assemble(ctx, s.root, s.workDir, assembledDir, s.target.artifact, s.target.identity, s.assetRoots, s.target.sourceState.CommitTime, s.target.artifactVersion); err != nil {
+		return packageArtifacts{}, err
+	}
+	externalAssets, err = releaseasset.BindPackagedAssets(assembledDir, s.target.identity, externalAssets)
+	if err != nil {
+		return packageArtifacts{}, err
+	}
+	product := s.productRecord(externalAssets)
 	if err := release.ValidateReleaseProductRecord(product); err != nil {
-		return result, err
+		return packageArtifacts{}, err
 	}
-	if err := copyFile(artifact.READMEPath, filepath.Join(assembledDir, "README.md")); err != nil {
-		return result, err
-	}
-	if err := copyFile(artifact.ChangelogPath, filepath.Join(assembledDir, releaseops.ChangelogFileName)); err != nil {
-		return result, err
-	}
-	if err := writeJSON(filepath.Join(assembledDir, "release-product.json"), product); err != nil {
-		return result, err
-	}
-	if err := validatePackageBoundary(assembledDir, identity); err != nil {
-		return result, err
+	if err := writePackageDocuments(assembledDir, s.target.artifact, product); err != nil {
+		return packageArtifacts{}, err
 	}
 	fileRecords, err := recordsForDirectory(assembledDir)
 	if err != nil {
-		return result, err
+		return packageArtifacts{}, err
 	}
-	archivePath := filepath.Join(workDir, archiveName)
+	archivePath := filepath.Join(s.workDir, s.target.archiveName)
 	if err := createZip(assembledDir, archivePath); err != nil {
-		return result, err
+		return packageArtifacts{}, err
 	}
-	archiveRecord, err := recordForFile(archivePath, archiveName)
+	archiveRecord, err := recordForFile(archivePath, s.target.archiveName)
 	if err != nil {
-		return result, err
+		return packageArtifacts{}, err
 	}
-	manifest := types.ReleaseManifest{
+	manifest := s.manifestRecord(archiveRecord, fileRecords, externalAssets)
+	if err := release.ValidateReleaseManifest(manifest); err != nil {
+		return packageArtifacts{}, err
+	}
+	manifestName := strings.TrimSuffix(s.target.archiveName, ".zip") + ".manifest.json"
+	manifestPath := filepath.Join(s.workDir, manifestName)
+	if err := writeJSON(manifestPath, manifest); err != nil {
+		return packageArtifacts{}, err
+	}
+	notesPath, err := s.writeReleaseNotes()
+	if err != nil {
+		return packageArtifacts{}, err
+	}
+	return packageArtifacts{archivePath: archivePath, manifestPath: manifestPath, notesPath: notesPath, manifest: manifest}, nil
+}
+
+// productRecord 生成成品记录：身份、源码与外部附带内容的事实汇总。
+func (s *buildSession) productRecord(externalAssets []types.ReleaseExternalAsset) types.ReleaseProductRecord {
+	return types.ReleaseProductRecord{
 		SchemaVersion:  release.ReleaseManifestSchemaVersion,
-		Artifact:       identity,
-		Version:        artifactVersion,
+		Artifact:       s.target.identity,
+		Version:        s.target.artifactVersion,
 		Platform:       types.ReleasePlatformWindowsX64,
-		TagName:        tagName,
-		OfficialSource: officialSource.Repository,
-		Compatibility:  cloneCompatibility(artifact.Compatibility),
-		Source:         sourceState.Record,
-		DataVersion:    artifact.DataVersion,
+		OfficialSource: s.target.officialSource.Repository,
+		Compatibility:  cloneCompatibility(s.target.artifact.Compatibility),
+		Source:         s.target.sourceState.Record,
+		DataVersion:    s.target.artifact.DataVersion,
+		ExternalAssets: externalAssets,
+	}
+}
+
+// manifestRecord 生成发行清单：在成品记录事实之上追加归档与逐文件记录。
+func (s *buildSession) manifestRecord(archiveRecord types.ReleaseFileRecord, fileRecords []types.ReleaseFileRecord, externalAssets []types.ReleaseExternalAsset) types.ReleaseManifest {
+	return types.ReleaseManifest{
+		SchemaVersion:  release.ReleaseManifestSchemaVersion,
+		Artifact:       s.target.identity,
+		Version:        s.target.artifactVersion,
+		Platform:       types.ReleasePlatformWindowsX64,
+		TagName:        s.target.tagName,
+		OfficialSource: s.target.officialSource.Repository,
+		Compatibility:  cloneCompatibility(s.target.artifact.Compatibility),
+		Source:         s.target.sourceState.Record,
+		DataVersion:    s.target.artifact.DataVersion,
 		ExternalAssets: externalAssets,
 		Archive:        archiveRecord,
 		Files:          fileRecords,
 	}
-	if err := release.ValidateReleaseManifest(manifest); err != nil {
-		return result, err
+}
+
+// writePackageDocuments 把成品文档与身份记录写入组装目录并核对成品内容。
+func writePackageDocuments(assembledDir string, artifact releaseops.Artifact, product types.ReleaseProductRecord) error {
+	if err := copyFile(artifact.READMEPath, filepath.Join(assembledDir, "README.md")); err != nil {
+		return err
 	}
-	manifestName := strings.TrimSuffix(archiveName, ".zip") + ".manifest.json"
-	manifestPath := filepath.Join(workDir, manifestName)
-	if err := writeJSON(manifestPath, manifest); err != nil {
-		return result, err
+	if err := copyFile(artifact.ChangelogPath, filepath.Join(assembledDir, releaseops.ChangelogFileName)); err != nil {
+		return err
 	}
-	notes, err := releaseops.FormatReleaseNotes(artifact.ChangelogPath, artifactVersion, devBuild)
+	if err := writeJSON(filepath.Join(assembledDir, "release-product.json"), product); err != nil {
+		return err
+	}
+	return validatePackageBoundary(assembledDir, product.Artifact)
+}
+
+// writeReleaseNotes 生成并写入本次制作的发行说明。
+func (s *buildSession) writeReleaseNotes() (string, error) {
+	notes, err := releaseops.FormatReleaseNotes(s.target.artifact.ChangelogPath, s.target.artifactVersion, s.target.devBuild)
 	if err != nil {
-		return result, err
+		return "", err
 	}
-	notesPath := filepath.Join(workDir, "release-notes.md")
+	notesPath := filepath.Join(s.workDir, "release-notes.md")
 	if err := os.WriteFile(notesPath, []byte(notes), 0o644); err != nil {
-		return result, fmt.Errorf("写入发行说明失败：%w", err)
+		return "", fmt.Errorf("写入发行说明失败：%w", err)
 	}
-	verification, err := Verify(ctx, VerifyOptions{ArchivePath: archivePath, ManifestPath: manifestPath, Workspace: filepath.Join(workDir, "verification")})
+	return notesPath, nil
+}
+
+// verifyAndPublish 完成成品验收、证据保存与成品输出。
+func (s *buildSession) verifyAndPublish(ctx context.Context, artifacts packageArtifacts) (string, error) {
+	verification, err := Verify(ctx, VerifyOptions{ArchivePath: artifacts.archivePath, ManifestPath: artifacts.manifestPath, Workspace: filepath.Join(s.workDir, "verification")})
 	if err != nil {
-		return result, fmt.Errorf("成品验收失败：%w", err)
+		return "", fmt.Errorf("成品验收失败：%w", err)
 	}
-	if evidenceRoot := strings.TrimSpace(options.EvidenceRoot); evidenceRoot != "" {
-		if err := os.RemoveAll(evidenceRoot); err != nil {
-			return result, fmt.Errorf("清理成品验收证据失败：%w", err)
-		}
-		if err := copyDirectory(verification.Evidence, evidenceRoot); err != nil {
-			return result, fmt.Errorf("保存成品验收证据失败：%w", err)
-		}
+	if err := s.saveEvidence(verification.Evidence); err != nil {
+		return "", err
 	}
-	outputDir := filepath.Join(outputRoot, outputDirectoryName(identity, options.ShelfLayout), artifactVersion)
-	if err := publishOutputDirectory(outputDir, []string{archivePath, manifestPath, notesPath}, devBuild); err != nil {
-		return result, err
+	outputDir := filepath.Join(s.outputRoot, outputDirectoryName(s.target.identity, s.options.ShelfLayout), s.target.artifactVersion)
+	if err := publishOutputDirectory(outputDir, []string{artifacts.archivePath, artifacts.manifestPath, artifacts.notesPath}, s.target.devBuild); err != nil {
+		return "", err
 	}
-	result.Manifest = manifest
-	result.OutputDir = outputDir
-	result.ArchivePath = filepath.Join(outputDir, filepath.Base(archivePath))
-	result.ManifestPath = filepath.Join(outputDir, filepath.Base(manifestPath))
-	result.NotesPath = filepath.Join(outputDir, filepath.Base(notesPath))
-	return result, nil
+	return outputDir, nil
+}
+
+// saveEvidence 按需把成品验收证据复制到调用方指定的证据根。
+func (s *buildSession) saveEvidence(evidence string) error {
+	evidenceRoot := strings.TrimSpace(s.options.EvidenceRoot)
+	if evidenceRoot == "" {
+		return nil
+	}
+	if err := os.RemoveAll(evidenceRoot); err != nil {
+		return fmt.Errorf("清理成品验收证据失败：%w", err)
+	}
+	if err := copyDirectory(evidence, evidenceRoot); err != nil {
+		return fmt.Errorf("保存成品验收证据失败：%w", err)
+	}
+	return nil
+}
+
+// finish 写回制作结果中的产物位置。
+func (s *buildSession) finish(artifacts packageArtifacts, outputDir string) BuildResult {
+	s.result.Manifest = artifacts.manifest
+	s.result.OutputDir = outputDir
+	s.result.ArchivePath = filepath.Join(outputDir, filepath.Base(artifacts.archivePath))
+	s.result.ManifestPath = filepath.Join(outputDir, filepath.Base(artifacts.manifestPath))
+	s.result.NotesPath = filepath.Join(outputDir, filepath.Base(artifacts.notesPath))
+	return s.result
 }
 
 // resolveBuildIdentity 解析构建目标身份：开发构建与正式构建走同一套解析，

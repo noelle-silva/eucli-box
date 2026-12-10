@@ -36,27 +36,28 @@ func runWrite(input types.ToolExecutionInput, config Config, policy PathPolicy) 
 	}
 	existed := false
 	currentHash := ""
-	if info, err := os.Stat(resolved.Absolute); err == nil {
+	info, statErr := os.Stat(resolved.Absolute)
+	if statErr != nil {
+		if !os.IsNotExist(statErr) {
+			return failure("write file", statErr, metadata)
+		}
+	} else {
 		if info.IsDir() {
 			return failure("write file", fmt.Errorf("path is a directory"), metadata)
 		}
 		existed = true
-		resolvedExisting, err := policy.ResolveExisting(pathArg)
-		if err != nil {
-			return failure("resolve write path", err, metadata)
+		resolvedExisting, resolveErr := policy.ResolveExisting(pathArg)
+		if resolveErr != nil {
+			return failure("resolve write path", resolveErr, metadata)
 		}
 		resolved = resolvedExisting
 		metadata = baseMetadata("write", resolved)
 		metadata["bytes"] = len(contentBytes)
-		if strings.TrimSpace(providedHash) != "" {
-			_, hash, err := readTextFile(resolved.Absolute, config.MaxFileBytes)
-			if err != nil {
-				return failure("write file", err, metadata)
-			}
-			currentHash = hash
+		hash, hashErr := currentContentHash(resolved.Absolute, providedHash, config.MaxFileBytes)
+		if hashErr != nil {
+			return failure("write file", hashErr, metadata)
 		}
-	} else if !os.IsNotExist(err) {
-		return failure("write file", err, metadata)
+		currentHash = hash
 	}
 	if _, err := verifyExpectedHash(providedHash, existed, currentHash); err != nil {
 		if currentHash != "" {
@@ -80,6 +81,18 @@ func runWrite(input types.ToolExecutionInput, config Config, policy PathPolicy) 
 		textFact("hash", newHash),
 	}
 	return success(appendEnvelope(fmt.Sprintf("%s %s (%d bytes).", verb, resolved.Display, len(contentBytes)), "write", facts), metadata)
+}
+
+// currentContentHash 读取目标文件当前内容哈希；未请求 expectedHash 时返回空串。
+func currentContentHash(target string, providedHash string, maxFileBytes int64) (string, error) {
+	if strings.TrimSpace(providedHash) == "" {
+		return "", nil
+	}
+	_, hash, err := readTextFile(target, maxFileBytes)
+	if err != nil {
+		return "", err
+	}
+	return hash, nil
 }
 
 func expectedHashArgument(input types.ToolExecutionInput) (string, error) {

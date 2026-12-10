@@ -199,49 +199,101 @@ func extractImageFromJSONValue(value any, depth int) string {
 	case string:
 		return extractImageFromText(typed)
 	case []any:
-		for _, item := range typed {
-			if source := extractImageFromJSONValue(item, depth+1); source != "" {
-				return source
-			}
-		}
+		return firstImageFromItems(typed, depth)
 	case map[string]any:
-		if source := extractImageFromCollection(typed["data"], depth); source != "" {
+		return firstImageFromObject(typed, depth)
+	}
+	return ""
+}
+
+// firstImageFromItems 依次检查数组元素，返回第一个找到的图片源。
+func firstImageFromItems(items []any, depth int) string {
+	for _, item := range items {
+		if source := extractImageFromJSONValue(item, depth+1); source != "" {
 			return source
 		}
-		if source := extractImageFromCollection(typed["images"], depth); source != "" {
+	}
+	return ""
+}
+
+// firstImageFromObject 按固定优先级检查对象中的图片源候选字段。
+func firstImageFromObject(object map[string]any, depth int) string {
+	if source := extractImageFromCollection(object["data"], depth); source != "" {
+		return source
+	}
+	if source := extractImageFromCollection(object["images"], depth); source != "" {
+		return source
+	}
+	if source := firstImageFromChoices(object["choices"], depth); source != "" {
+		return source
+	}
+	if source := firstImageFromStringFields(object); source != "" {
+		return source
+	}
+	if source := firstImageFromBase64Fields(object); source != "" {
+		return source
+	}
+	if source := firstImageFromURLFields(object, depth); source != "" {
+		return source
+	}
+	return firstImageFromNestedFields(object, depth)
+}
+
+// firstImageFromChoices 检查 choices[0].message.content 的图片源。
+func firstImageFromChoices(value any, depth int) string {
+	choices, ok := value.([]any)
+	if !ok || len(choices) == 0 {
+		return ""
+	}
+	choice, ok := choices[0].(map[string]any)
+	if !ok {
+		return ""
+	}
+	message, ok := choice["message"].(map[string]any)
+	if !ok {
+		return ""
+	}
+	return extractImageFromJSONValue(message["content"], depth+1)
+}
+
+// firstImageFromStringFields 检查直接承载图片源的字符串字段。
+func firstImageFromStringFields(object map[string]any) string {
+	for _, key := range []string{"data_url", "dataUrl", "image", "image_data_url"} {
+		if source := extractImageFromStringField(object[key]); source != "" {
 			return source
 		}
-		if choices, ok := typed["choices"].([]any); ok && len(choices) > 0 {
-			if choice, ok := choices[0].(map[string]any); ok {
-				if message, ok := choice["message"].(map[string]any); ok {
-					if source := extractImageFromJSONValue(message["content"], depth+1); source != "" {
-						return source
-					}
-				}
-			}
+	}
+	return ""
+}
+
+// firstImageFromBase64Fields 检查裸 base64 图片字段。
+func firstImageFromBase64Fields(object map[string]any) string {
+	for _, key := range []string{"b64_png", "b64_json", "b64", "base64", "image_base64", "png_base64"} {
+		if source := imageDataURLFromBase64String(stringValue(object[key])); source != "" {
+			return source
 		}
-		for _, key := range []string{"data_url", "dataUrl", "image", "image_data_url"} {
-			if source := extractImageFromStringField(typed[key]); source != "" {
-				return source
-			}
+	}
+	return ""
+}
+
+// firstImageFromURLFields 检查 URL 字段本身及其嵌套内容中的图片源。
+func firstImageFromURLFields(object map[string]any, depth int) string {
+	for _, key := range []string{"url", "image_url", "imageUrl", "output_url", "outputUrl"} {
+		if source := extractImageFromStringField(object[key]); source != "" {
+			return source
 		}
-		for _, key := range []string{"b64_png", "b64_json", "b64", "base64", "image_base64", "png_base64"} {
-			if source := imageDataURLFromBase64String(stringValue(typed[key])); source != "" {
-				return source
-			}
+		if source := extractImageFromJSONValue(object[key], depth+1); source != "" {
+			return source
 		}
-		for _, key := range []string{"url", "image_url", "imageUrl", "output_url", "outputUrl"} {
-			if source := extractImageFromStringField(typed[key]); source != "" {
-				return source
-			}
-			if source := extractImageFromJSONValue(typed[key], depth+1); source != "" {
-				return source
-			}
-		}
-		for _, key := range []string{"content", "text", "message"} {
-			if source := extractImageFromJSONValue(typed[key], depth+1); source != "" {
-				return source
-			}
+	}
+	return ""
+}
+
+// firstImageFromNestedFields 检查可能嵌套图片源的通用内容字段。
+func firstImageFromNestedFields(object map[string]any, depth int) string {
+	for _, key := range []string{"content", "text", "message"} {
+		if source := extractImageFromJSONValue(object[key], depth+1); source != "" {
+			return source
 		}
 	}
 	return ""

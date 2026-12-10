@@ -35,11 +35,11 @@ func Execute(ctx context.Context, input types.ToolExecutionInput, session Sessio
 	case actionConfigRead:
 		return runConfigRead(input, args)
 	case actionConfigWrite:
-		return runConfigWrite(input, args)
+		return runConfigWrite(ctx, input, args)
 	case actionConfigDelete:
-		return runConfigDelete(input, args)
+		return runConfigDelete(ctx, input, args)
 	case actionConfigEdit:
-		return runConfigEdit(input, args)
+		return runConfigEdit(ctx, input, args)
 	default:
 		return failure("parse ai-image request", fmt.Errorf("unsupported action %q", args.Action), map[string]any{"action": args.Action})
 	}

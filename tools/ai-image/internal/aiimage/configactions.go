@@ -1,6 +1,7 @@
 package aiimage
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -63,7 +64,7 @@ func runConfigRead(input types.ToolExecutionInput, args arguments) types.ToolExe
 
 // runConfigWrite 整份写入配置区文件；providers.json 与适配文件按结构校验，
 // providers.json 中的打码 apiKey 统一还原为原真实 Key。
-func runConfigWrite(input types.ToolExecutionInput, args arguments) types.ToolExecutionOutput {
+func runConfigWrite(ctx context.Context, input types.ToolExecutionInput, args arguments) types.ToolExecutionOutput {
 	if err := requireConfigFile(args); err != nil {
 		return failure("write tool config file", err, nil)
 	}
@@ -78,7 +79,7 @@ func runConfigWrite(input types.ToolExecutionInput, args arguments) types.ToolEx
 	if err != nil {
 		return failure("write tool config file", err, map[string]any{"file": args.File})
 	}
-	lock, err := acquireConfigWriteLock(input)
+	lock, err := acquireConfigWriteLock(ctx, input)
 	if err != nil {
 		return failure("write tool config file", err, map[string]any{"file": cleaned})
 	}
@@ -90,14 +91,14 @@ func runConfigWrite(input types.ToolExecutionInput, args arguments) types.ToolEx
 			return failure("write tool config file", err, map[string]any{"file": cleaned})
 		}
 	}
-	if _, err := writeConfigFile(root, cleaned, nextContent); err != nil {
+	if _, err := writeConfigFile(ctx, root, cleaned, nextContent); err != nil {
 		return failure("write tool config file", err, map[string]any{"file": cleaned})
 	}
 	return success("配置文件已写入："+cleaned, map[string]any{"action": actionConfigWrite, "file": cleaned})
 }
 
 // runConfigDelete 删除配置区文件。
-func runConfigDelete(input types.ToolExecutionInput, args arguments) types.ToolExecutionOutput {
+func runConfigDelete(ctx context.Context, input types.ToolExecutionInput, args arguments) types.ToolExecutionOutput {
 	if err := requireConfigFile(args); err != nil {
 		return failure("delete tool config file", err, nil)
 	}
@@ -105,7 +106,7 @@ func runConfigDelete(input types.ToolExecutionInput, args arguments) types.ToolE
 	if err != nil {
 		return failure("delete tool config file", err, nil)
 	}
-	lock, err := acquireConfigWriteLock(input)
+	lock, err := acquireConfigWriteLock(ctx, input)
 	if err != nil {
 		return failure("delete tool config file", err, map[string]any{"file": args.File})
 	}
@@ -119,7 +120,7 @@ func runConfigDelete(input types.ToolExecutionInput, args arguments) types.ToolE
 
 // runConfigEdit 字段级修改：点分路径 set/remove，改后整体校验并落盘；
 // providers.json 中的打码 apiKey 经统一入口还原为原真实 Key。
-func runConfigEdit(input types.ToolExecutionInput, args arguments) types.ToolExecutionOutput {
+func runConfigEdit(ctx context.Context, input types.ToolExecutionInput, args arguments) types.ToolExecutionOutput {
 	if err := requireConfigFile(args); err != nil {
 		return failure("edit tool config file", err, nil)
 	}
@@ -133,7 +134,7 @@ func runConfigEdit(input types.ToolExecutionInput, args arguments) types.ToolExe
 	if err != nil {
 		return failure("edit tool config file", err, nil)
 	}
-	lock, err := acquireConfigWriteLock(input)
+	lock, err := acquireConfigWriteLock(ctx, input)
 	if err != nil {
 		return failure("edit tool config file", err, map[string]any{"file": args.File})
 	}
@@ -175,7 +176,7 @@ func runConfigEdit(input types.ToolExecutionInput, args arguments) types.ToolExe
 	if _, err := validateConfigContent(root, cleaned, nextContent); err != nil {
 		return failure("edit tool config file", err, map[string]any{"file": cleaned, "field": args.Field})
 	}
-	if _, err := writeConfigFile(root, cleaned, nextContent); err != nil {
+	if _, err := writeConfigFile(ctx, root, cleaned, nextContent); err != nil {
 		return failure("edit tool config file", err, map[string]any{"file": cleaned})
 	}
 	return success("配置文件已修改："+cleaned+"（"+args.Field+"）", map[string]any{"action": actionConfigEdit, "file": cleaned, "field": args.Field})

@@ -79,7 +79,7 @@ func listDirectory(input types.ToolExecutionInput, config Config, resolved Resol
 			size = info.Size()
 			modified = info.ModTime().Format(time.RFC3339)
 		}
-		builder.WriteString(fmt.Sprintf("%d: %s\t%s\t%d\t%s\n", i+1, name, entryType, size, modified))
+		fmt.Fprintf(&builder, "%d: %s\t%s\t%d\t%s\n", i+1, name, entryType, size, modified)
 	}
 	windowTruncated := end < len(filtered)
 	facts := []resultFact{

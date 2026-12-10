@@ -81,74 +81,102 @@ func parsePatchText(patchText string) ([]patchOperation, error) {
 	if len(lines) == 0 || strings.TrimSpace(lines[0]) != "*** Begin Patch" {
 		return nil, fmt.Errorf("patch must start with *** Begin Patch")
 	}
-	operations := []patchOperation{}
-	var current *patchSection
-	finished := false
-	flush := func() error {
-		if current == nil {
-			return nil
+	parser := &patchParser{lines: lines, operations: []patchOperation{}}
+	for index := 1; index < len(lines); index++ {
+		if err := parser.consume(index); err != nil {
+			return nil, err
 		}
-		operation, err := finalizePatchSection(*current)
+	}
+	if !parser.finished {
+		return nil, fmt.Errorf("patch must end with *** End Patch")
+	}
+	return parser.operations, nil
+}
+
+// patchParser 按行解析 patch 文本，维护“文件头分段、段内累积正文”的状态。
+type patchParser struct {
+	lines      []string
+	operations []patchOperation
+	current    *patchSection
+	finished   bool
+}
+
+// consume 处理一行 patch 文本：结束标记、文件头、Move to 与正文各自归位。
+func (p *patchParser) consume(index int) error {
+	line := p.lines[index]
+	trimmed := strings.TrimSpace(line)
+	if p.finished {
+		if trimmed != "" {
+			return fmt.Errorf("patch content appeared after *** End Patch at line %d", index+1)
+		}
+		return nil
+	}
+	if trimmed == "*** End Patch" {
+		if err := p.flush(); err != nil {
+			return err
+		}
+		p.finished = true
+		return nil
+	}
+	if isPatchHeader(line) {
+		if err := p.flush(); err != nil {
+			return err
+		}
+		section, err := parsePatchHeader(line)
 		if err != nil {
 			return err
 		}
-		operations = append(operations, operation)
-		current = nil
+		p.current = &section
 		return nil
 	}
-	for index := 1; index < len(lines); index++ {
-		line := lines[index]
-		trimmed := strings.TrimSpace(line)
-		if finished {
-			if trimmed != "" {
-				return nil, fmt.Errorf("patch content appeared after *** End Patch at line %d", index+1)
-			}
-			continue
+	if p.current == nil {
+		if trimmed == "" {
+			return nil
 		}
-		if trimmed == "*** End Patch" {
-			if err := flush(); err != nil {
-				return nil, err
-			}
-			finished = true
-			continue
-		}
-		if strings.HasPrefix(line, "*** Add File: ") || strings.HasPrefix(line, "*** Delete File: ") || strings.HasPrefix(line, "*** Update File: ") {
-			if err := flush(); err != nil {
-				return nil, err
-			}
-			section, err := parsePatchHeader(line)
-			if err != nil {
-				return nil, err
-			}
-			current = &section
-			continue
-		}
-		if current == nil {
-			if trimmed == "" {
-				continue
-			}
-			return nil, fmt.Errorf("patch content appeared before a file header at line %d", index+1)
-		}
-		if strings.HasPrefix(line, "*** Move to: ") {
-			if current.Kind != "update" {
-				return nil, fmt.Errorf("*** Move to is only allowed in an Update File section")
-			}
-			if current.MoveTo != "" {
-				return nil, fmt.Errorf("duplicate *** Move to line in %s", current.Path)
-			}
-			moveTo := strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: "))
-			if moveTo == "" {
-				return nil, fmt.Errorf("move target path is required")
-			}
-			current.MoveTo = moveTo
-			continue
-		}
-		current.Body = append(current.Body, line)
+		return fmt.Errorf("patch content appeared before a file header at line %d", index+1)
 	}
-	if !finished {
-		return nil, fmt.Errorf("patch must end with *** End Patch")
+	if strings.HasPrefix(line, "*** Move to: ") {
+		return p.applyMoveTo(line)
 	}
-	return operations, nil
+	p.current.Body = append(p.current.Body, line)
+	return nil
+}
+
+// flush 把当前累积的文件段定稿为一个操作。
+func (p *patchParser) flush() error {
+	if p.current == nil {
+		return nil
+	}
+	operation, err := finalizePatchSection(*p.current)
+	if err != nil {
+		return err
+	}
+	p.operations = append(p.operations, operation)
+	p.current = nil
+	return nil
+}
+
+// applyMoveTo 记录当前更新段的移动目标路径。
+func (p *patchParser) applyMoveTo(line string) error {
+	if p.current.Kind != "update" {
+		return fmt.Errorf("*** Move to is only allowed in an Update File section")
+	}
+	if p.current.MoveTo != "" {
+		return fmt.Errorf("duplicate *** Move to line in %s", p.current.Path)
+	}
+	moveTo := strings.TrimSpace(strings.TrimPrefix(line, "*** Move to: "))
+	if moveTo == "" {
+		return fmt.Errorf("move target path is required")
+	}
+	p.current.MoveTo = moveTo
+	return nil
+}
+
+// isPatchHeader 判定该行是否为文件段起始标记。
+func isPatchHeader(line string) bool {
+	return strings.HasPrefix(line, "*** Add File: ") ||
+		strings.HasPrefix(line, "*** Delete File: ") ||
+		strings.HasPrefix(line, "*** Update File: ")
 }
 
 func splitPatchLines(text string) []string {
@@ -472,7 +500,7 @@ func commitPatchChanges(changes []patchChange) ([]string, error) {
 		if err := applyPatchChange(change); err != nil {
 			failed := append(append([]patchChange{}, applied...), change)
 			if rollbackErr := rollbackPatchChanges(failed); rollbackErr != nil {
-				return nil, fmt.Errorf("%w (rollback also failed: %v)", err, rollbackErr)
+				return nil, fmt.Errorf("%w (rollback also failed: %w)", err, rollbackErr)
 			}
 			return nil, err
 		}

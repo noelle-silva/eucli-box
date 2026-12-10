@@ -9,10 +9,10 @@ import (
 func formatContent(payload searchResultPayload, request searchRequest) (string, bool) {
 	var builder strings.Builder
 	builder.WriteString("## Everything Search Results\n\n")
-	builder.WriteString(fmt.Sprintf("Query: `%s`  \n", payload.Query))
-	builder.WriteString(fmt.Sprintf("Results: `%d`\n", len(payload.Results)))
+	fmt.Fprintf(&builder, "Query: `%s`  \n", payload.Query)
+	fmt.Fprintf(&builder, "Results: `%d`\n", len(payload.Results))
 	if scope := strings.TrimSpace(payload.ScopePath); scope != "" {
-		builder.WriteString(fmt.Sprintf("Scope: %s\n", inlineCode(scope)))
+		fmt.Fprintf(&builder, "Scope: %s\n", inlineCode(scope))
 	}
 	builder.WriteString("\n")
 	if len(payload.Results) == 0 {
@@ -21,7 +21,7 @@ func formatContent(payload searchResultPayload, request searchRequest) (string, 
 	}
 	builder.WriteString("### Results\n\n")
 	for index, result := range payload.Results {
-		builder.WriteString(fmt.Sprintf("%d. %s\n", index+1, inlineCode(result.FullPath)))
+		fmt.Fprintf(&builder, "%d. %s\n", index+1, inlineCode(result.FullPath))
 		details := []string{}
 		if strings.TrimSpace(result.Kind) != "" {
 			details = append(details, "kind: "+result.Kind)

@@ -1,6 +1,7 @@
 package aiimage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -121,7 +122,7 @@ const (
 
 // writeConfigFile 原子写入配置区内文件；路径与大小先校验，
 // 替换阶段带退避重试，失败只呈现逻辑路径。
-func writeConfigFile(root string, relPath string, content string) (string, error) {
+func writeConfigFile(ctx context.Context, root string, relPath string, content string) (string, error) {
 	target, cleaned, err := resolveConfigPath(root, relPath)
 	if err != nil {
 		return "", err
@@ -149,7 +150,10 @@ func writeConfigFile(root string, relPath string, content string) (string, error
 	if err := tmp.Close(); err != nil {
 		return "", fmt.Errorf("关闭临时文件失败: %s", ioErrorReason(err))
 	}
-	if err := replaceFileWithRetry(tmpName, target); err != nil {
+	if err := replaceFileWithRetry(ctx, tmpName, target); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
 		return "", retryableError(fmt.Errorf("配置文件被占用，本次未写入（%s）", cleaned), actionRetryLater)
 	}
 	return cleaned, nil
@@ -157,17 +161,22 @@ func writeConfigFile(root string, relPath string, content string) (string, error
 
 // replaceFileWithRetry 以退避重试执行文件替换；重试期间目标文件被
 // 其他进程短暂占用（杀毒、索引）时可跨过瞬时锁。
-func replaceFileWithRetry(source string, target string) error {
+func replaceFileWithRetry(ctx context.Context, source string, target string) error {
 	backoff := configReplaceBackoff
 	var lastErr error
 	for attempt := 0; attempt < configReplaceAttempts; attempt++ {
-		if err := os.Rename(source, target); err != nil {
-			lastErr = err
-			time.Sleep(backoff)
-			backoff *= 2
-			continue
+		err := os.Rename(source, target)
+		if err == nil {
+			return nil
 		}
-		return nil
+		lastErr = err
+		if attempt == configReplaceAttempts-1 {
+			break
+		}
+		if waitErr := sleepWithContext(ctx, backoff); waitErr != nil {
+			return waitErr
+		}
+		backoff *= 2
 	}
 	return lastErr
 }

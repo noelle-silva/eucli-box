@@ -1,6 +1,7 @@
 package aiimage
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -28,7 +29,7 @@ type configWriteLock struct {
 
 // acquireConfigWriteLock 获取配置写锁：锁被占用时轮询等待，
 // 等待超时返回可重试的冲突提示；崩溃进程遗留的陈旧锁自动回收。
-func acquireConfigWriteLock(input types.ToolExecutionInput) (*configWriteLock, error) {
+func acquireConfigWriteLock(ctx context.Context, input types.ToolExecutionInput) (*configWriteLock, error) {
 	dataDir := strings.TrimSpace(input.ToolDataDirectory)
 	if dataDir == "" {
 		return nil, permanentError(errors.New("工具数据目录不可用"), actionFixConfig)
@@ -53,7 +54,9 @@ func acquireConfigWriteLock(input types.ToolExecutionInput) (*configWriteLock, e
 		if time.Now().After(deadline) {
 			return nil, retryableError(errors.New("配置正在被另一次写入占用，本次未执行"), actionRetryLater)
 		}
-		time.Sleep(configWriteLockPoll)
+		if err := sleepWithContext(ctx, configWriteLockPoll); err != nil {
+			return nil, retryableError(fmt.Errorf("配置写锁等待已取消: %w", err), actionRetryLater)
+		}
 	}
 }
 

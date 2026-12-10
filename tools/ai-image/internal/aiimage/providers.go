@@ -40,13 +40,6 @@ type providerEntry struct {
 	ChatSystemPrompt string   `json:"chatSystemPrompt"`
 }
 
-func (p providerEntry) displayName() string {
-	if strings.TrimSpace(p.Name) != "" {
-		return strings.TrimSpace(p.Name)
-	}
-	return p.ID
-}
-
 func (p providerEntry) isEnabled() bool {
 	return p.Enabled == nil || *p.Enabled
 }

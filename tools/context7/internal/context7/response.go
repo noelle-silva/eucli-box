@@ -58,8 +58,8 @@ type infoSnippet struct {
 func formatSearchContent(response searchResponse, request lookupRequest) (string, bool) {
 	var builder strings.Builder
 	builder.WriteString("## Context7 Library Search\n\n")
-	builder.WriteString(fmt.Sprintf("Library name: `%s`  \n", request.LibraryName))
-	builder.WriteString(fmt.Sprintf("Query: `%s`\n\n", request.Query))
+	fmt.Fprintf(&builder, "Library name: `%s`  \n", request.LibraryName)
+	fmt.Fprintf(&builder, "Query: `%s`\n\n", request.Query)
 	if len(response.Results) == 0 {
 		builder.WriteString("No libraries returned.\n")
 		return truncateWithState(builder.String(), request.MaxOutputChars)
@@ -67,9 +67,9 @@ func formatSearchContent(response searchResponse, request lookupRequest) (string
 	builder.WriteString("### Results\n\n")
 	for index, result := range response.Results {
 		title := firstNonEmpty(result.Title, result.ID, "Untitled")
-		builder.WriteString(fmt.Sprintf("%d. %s", index+1, title))
+		fmt.Fprintf(&builder, "%d. %s", index+1, title)
 		if result.ID != "" {
-			builder.WriteString(fmt.Sprintf(" (`%s`)", result.ID))
+			fmt.Fprintf(&builder, " (`%s`)", result.ID)
 		}
 		builder.WriteString("\n")
 		writeIndentedLine(&builder, "Description", result.Description)
@@ -77,22 +77,22 @@ func formatSearchContent(response searchResponse, request lookupRequest) (string
 		writeIndentedLine(&builder, "Branch", result.Branch)
 		writeIndentedLine(&builder, "Last update", result.LastUpdateDate)
 		if result.TotalSnippets > 0 {
-			builder.WriteString(fmt.Sprintf("   Snippets: %d\n", result.TotalSnippets))
+			fmt.Fprintf(&builder, "   Snippets: %d\n", result.TotalSnippets)
 		}
 		if result.TotalTokens > 0 {
-			builder.WriteString(fmt.Sprintf("   Tokens: %d\n", result.TotalTokens))
+			fmt.Fprintf(&builder, "   Tokens: %d\n", result.TotalTokens)
 		}
 		if result.Stars > 0 {
-			builder.WriteString(fmt.Sprintf("   Stars: %d\n", result.Stars))
+			fmt.Fprintf(&builder, "   Stars: %d\n", result.Stars)
 		}
 		if result.TrustScore > 0 {
-			builder.WriteString(fmt.Sprintf("   Trust score: %s\n", formatScore(result.TrustScore)))
+			fmt.Fprintf(&builder, "   Trust score: %s\n", formatScore(result.TrustScore))
 		}
 		if result.BenchmarkScore > 0 {
-			builder.WriteString(fmt.Sprintf("   Benchmark score: %.1f\n", result.BenchmarkScore))
+			fmt.Fprintf(&builder, "   Benchmark score: %.1f\n", result.BenchmarkScore)
 		}
 		if len(result.Versions) > 0 {
-			builder.WriteString(fmt.Sprintf("   Versions: %s\n", strings.Join(result.Versions, ", ")))
+			fmt.Fprintf(&builder, "   Versions: %s\n", strings.Join(result.Versions, ", "))
 		}
 		builder.WriteString("\n")
 	}
@@ -102,15 +102,15 @@ func formatSearchContent(response searchResponse, request lookupRequest) (string
 func formatDocsContent(response docsResponse, request lookupRequest) (string, bool) {
 	var builder strings.Builder
 	builder.WriteString("## Context7 Documentation\n\n")
-	builder.WriteString(fmt.Sprintf("Library ID: `%s`  \n", request.LibraryID))
-	builder.WriteString(fmt.Sprintf("Query: `%s`\n\n", request.Query))
+	fmt.Fprintf(&builder, "Library ID: `%s`  \n", request.LibraryID)
+	fmt.Fprintf(&builder, "Query: `%s`\n\n", request.Query)
 	if len(response.Rules) > 0 {
 		builder.WriteString("### Rules\n\n")
 		for group, rules := range response.Rules {
 			if len(rules) == 0 {
 				continue
 			}
-			builder.WriteString(fmt.Sprintf("- %s: %s\n", group, strings.Join(rules, " ")))
+			fmt.Fprintf(&builder, "- %s: %s\n", group, strings.Join(rules, " "))
 		}
 		builder.WriteString("\n")
 	}
@@ -118,12 +118,12 @@ func formatDocsContent(response docsResponse, request lookupRequest) (string, bo
 		builder.WriteString("### Code Snippets\n\n")
 		for index, snippet := range response.CodeSnippets {
 			title := firstNonEmpty(snippet.CodeTitle, snippet.PageTitle, snippet.CodeID, "Untitled")
-			builder.WriteString(fmt.Sprintf("%d. %s\n", index+1, title))
+			fmt.Fprintf(&builder, "%d. %s\n", index+1, title)
 			writeIndentedLine(&builder, "Page", snippet.PageTitle)
 			writeIndentedLine(&builder, "Source", firstNonEmpty(snippet.CodeID, snippet.SourceFile))
 			writeIndentedLine(&builder, "Description", snippet.CodeDescription)
 			if snippet.CodeTokens > 0 {
-				builder.WriteString(fmt.Sprintf("   Tokens: %d\n", snippet.CodeTokens))
+				fmt.Fprintf(&builder, "   Tokens: %d\n", snippet.CodeTokens)
 			}
 			for _, example := range snippet.CodeList {
 				language := firstNonEmpty(example.Language, snippet.CodeLanguage, "text")
@@ -139,10 +139,10 @@ func formatDocsContent(response docsResponse, request lookupRequest) (string, bo
 		builder.WriteString("### Info Snippets\n\n")
 		for index, snippet := range response.InfoSnippets {
 			title := firstNonEmpty(snippet.Breadcrumb, snippet.PageID, "Info")
-			builder.WriteString(fmt.Sprintf("%d. %s\n", index+1, title))
+			fmt.Fprintf(&builder, "%d. %s\n", index+1, title)
 			writeIndentedLine(&builder, "Source", snippet.PageID)
 			if snippet.ContentTokens > 0 {
-				builder.WriteString(fmt.Sprintf("   Tokens: %d\n", snippet.ContentTokens))
+				fmt.Fprintf(&builder, "   Tokens: %d\n", snippet.ContentTokens)
 			}
 			if strings.TrimSpace(snippet.Content) != "" {
 				builder.WriteString("\n")
@@ -162,7 +162,7 @@ func writeIndentedLine(builder *strings.Builder, label string, value string) {
 	if strings.TrimSpace(value) == "" {
 		return
 	}
-	builder.WriteString(fmt.Sprintf("   %s: %s\n", label, strings.TrimSpace(value)))
+	fmt.Fprintf(builder, "   %s: %s\n", label, strings.TrimSpace(value))
 }
 
 func formatScore(value float64) string {

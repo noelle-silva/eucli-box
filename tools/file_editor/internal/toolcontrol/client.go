@@ -33,12 +33,10 @@ func Connect(ctx context.Context, address string, token string) (*Client, error)
 	}
 	client := &Client{conn: conn, token: token, decoder: json.NewDecoder(conn), encoder: json.NewEncoder(conn), done: make(chan struct{}), pending: map[string]chan Message{}}
 	if err := setConnectionDeadline(conn, ctx); err != nil {
-		conn.Close()
-		return nil, err
+		return nil, errors.Join(err, conn.Close())
 	}
 	if err := client.write(Message{Version: ProtocolVersion, Type: MessageHello, Token: token}); err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("write tool control hello: %w", err)
+		return nil, errors.Join(fmt.Errorf("write tool control hello: %w", err), conn.Close())
 	}
 	return client, nil
 }

@@ -48,7 +48,7 @@ func main() {
 	}
 }
 
-func run() error {
+func run() (runErr error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	boxRelease, err := boxrelease.Load()
@@ -63,30 +63,6 @@ func run() error {
 	}
 	log.Printf("[1/13] network-request-system ✓")
 
-	// 本体自治：实例根就是本体可执行文件所在目录，全部资产按本体同级相对位置生成；
-	// 取消任何外部定位参数（EUCLI_BOX_PROGRAM_ROOT 已退役）。
-	executablePath, err := os.Executable()
-	if err != nil {
-		return fmt.Errorf("locate eucli-box executable: %w", err)
-	}
-	exeDir := filepath.Dir(filepath.Clean(executablePath))
-	launchCfg, err := launchconfig.LoadFromDir(exeDir)
-	if err != nil {
-		return fmt.Errorf("加载启动配置失败：%w", err)
-	}
-	if launchCfg.Instance != "" {
-		log.Printf("launch instance: %s", launchCfg.Instance)
-	}
-	instanceRoot := exeDir
-	programsRoot := filepath.Join(instanceRoot, "programs")
-	toolBodiesRoot := filepath.Join(programsRoot, "ai-tools")
-	pluginSourceDir := filepath.Join(programsRoot, "system-plugins")
-	programsDirs := []string{programsRoot, toolBodiesRoot, pluginSourceDir}
-	for _, directory := range programsDirs {
-		if err := os.MkdirAll(directory, 0o755); err != nil {
-			return fmt.Errorf("建立程序区 %s 失败：%w", directory, err)
-		}
-	}
 	officialDoer := boxOfficialHTTPDoer{network: networkSystem}
 	officialChecker, err := releasecheck.New(releasecheck.Config{
 		Client:       officialDoer,
@@ -97,22 +73,21 @@ func run() error {
 		return fmt.Errorf("create official candidate checker: %w", err)
 	}
 
-	var dataDir string
-	if launchCfg.DataDir != "" {
-		if err := os.MkdirAll(launchCfg.DataDir, 0o755); err != nil {
-			return fmt.Errorf("建立实例根目录 %s 失败：%w", launchCfg.DataDir, err)
-		}
-		dataDir = filepath.Join(launchCfg.DataDir, "data")
-	} else {
-		dataDir = envOrDefault("EUCLI_BOX_DATA_DIR", filepath.Join(instanceRoot, "data"))
-	}
-	dataLock, err := localrun.AcquireDataLock(dataDir)
+	layout, launchCfg, err := prepareInstance()
 	if err != nil {
 		return err
 	}
-	defer dataLock.Release()
+	dataLock, err := localrun.AcquireDataLock(layout.dataDir)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if releaseErr := dataLock.Release(); releaseErr != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("释放数据目录锁失败：%w", releaseErr))
+		}
+	}()
 
-	migrationSession, err := datamigration.Prepare(ctx, dataDir, boxRelease.DataVersion)
+	migrationSession, err := datamigration.Prepare(ctx, layout.dataDir, boxRelease.DataVersion)
 	if err != nil {
 		return fmt.Errorf("数据迁移准备失败：%w", err)
 	}
@@ -129,181 +104,287 @@ func run() error {
 			}
 		}
 	}()
-	toolProgramRoot := toolBodiesRoot
-	storageSystem, err := datastorage.NewSystem(datastorage.Config{RootDir: dataDir, ToolBodiesRoot: toolBodiesRoot})
+	storageSystem, err := datastorage.NewSystem(datastorage.Config{RootDir: layout.dataDir, ToolBodiesRoot: layout.toolBodiesRoot})
 	if err != nil {
 		return fmt.Errorf("start data storage system: %w", err)
 	}
 	if err := storageSystem.Initialize(ctx); err != nil {
 		return fmt.Errorf("initialize data storage system: %w", err)
 	}
-	log.Printf("[3/13] data-storage-system     ✓  (%s)", dataDir)
+	log.Printf("[3/13] data-storage-system     ✓  (%s)", layout.dataDir)
 
 	// 安装来源配置按发布物类别各自独立：每类一份配置与货架注册表，互不牵连；
 	// 某类配置损坏时该类进入「配置不可用」状态，本体照常启动，重新设置即可重建。
-	toolSourceState, err := loadInstallSourceState(ctx, storageSystem, types.ReleaseArtifactKindTool)
+	install, err := loadInstallContext(ctx, storageSystem, officialChecker, officialDoer)
 	if err != nil {
 		return err
 	}
-	pluginSourceState, err := loadInstallSourceState(ctx, storageSystem, types.ReleaseArtifactKindPlugin)
+	log.Printf("[2.6/13] candidate reader %s (tool-source: %s, plugin-source: %s)", programStatusLabel(layout.programsRoot), installSourceLabel(install.toolState), installSourceLabel(install.pluginState))
+
+	systems, err := startCoreSystems(ctx, networkSystem, storageSystem, layout, boxRelease, officialChecker, install)
 	if err != nil {
 		return err
 	}
-	remoteStores := newRemoteStoreDoer(networkSystem, toolSourceState, pluginSourceState)
-	fetchDoer := releaseFetchDoer{official: officialDoer, remote: remoteStores}
-	toolCandidates, err := installsource.NewCandidateSelector(toolSourceState, officialChecker, remoteStores, types.ReleaseArtifactKindTool)
+
+	binding, err := startGateway(layout.dataDir, launchCfg.Port, boxRelease.Version, systems, install)
 	if err != nil {
 		return err
 	}
-	pluginCandidates, err := installsource.NewCandidateSelector(pluginSourceState, officialChecker, remoteStores, types.ReleaseArtifactKindPlugin)
-	if err != nil {
-		return err
-	}
-	log.Printf("[2.6/13] candidate reader %s (tool-source: %s, plugin-source: %s)", programStatusLabel(programsRoot), installSourceLabel(toolSourceState), installSourceLabel(pluginSourceState))
-
-	requestRecordSystem, err := requestrecord.NewSystem(networkSystem, storageSystem)
-	if err != nil {
-		return fmt.Errorf("start request record system: %w", err)
-	}
-	log.Printf("[3.5/13] request-record-system    ✓")
-
-	providerSystem, err := modelprovider.NewSystem(modelprovider.Config{}, requestRecordSystem, storageSystem)
-	if err != nil {
-		return fmt.Errorf("start model provider system: %w", err)
-	}
-	log.Printf("[4/13] model-provider-system   ✓")
-
-	roleSystem, err := roleprompt.NewSystem(roleprompt.Config{}, storageSystem, providerSystem)
-	if err != nil {
-		return fmt.Errorf("start role prompt system: %w", err)
-	}
-	log.Printf("[5/13] role-prompt-system      ✓")
-
-	permissionSystem, err := permission.NewSystem(permission.Config{}, roleSystem)
-	if err != nil {
-		return fmt.Errorf("start permission system: %w", err)
-	}
-	log.Printf("[6/13] permission-system       ✓")
-
-	toolSystem, err := toolcalling.NewSystem(toolcalling.Config{BoxVersion: boxRelease.Version, ProgramRoot: toolProgramRoot, DataRoot: dataDir, Candidates: toolCandidates, HTTPClient: fetchDoer}, permissionSystem, storageSystem)
-	if err != nil {
-		return fmt.Errorf("start tool calling system: %w", err)
-	}
-	if err := toolSystem.StartWarmup(ctx); err != nil {
-		return fmt.Errorf("start tool warmup scheduler: %w", err)
-	}
-	log.Printf("[7/13] tool-calling-system     ✓")
-
-	pluginDataDir := datapaths.SystemPluginsDataDir(dataDir)
-	systemPluginSystem, err := systemplugin.NewSystem(systemplugin.Config{
-		SourceDir:   pluginSourceDir,
-		DataDir:     pluginDataDir,
-		BoxVersion:  boxRelease.Version,
-		ProgramRoot: pluginSourceDir,
-		Candidates:  pluginCandidates,
-		HTTPClient:  fetchDoer,
-		OnEvent: func(pluginID string, event string, _ map[string]any) {
-			log.Printf("[system-plugin:%s] event %s", pluginID, event)
-		},
-	})
-	if err != nil {
-		return fmt.Errorf("start system plugin system: %w", err)
-	}
-	if err := systemPluginSystem.Start(ctx); err != nil {
-		return fmt.Errorf("initialize system plugin system: %w", err)
-	}
-	log.Printf("[8/13] system-plugin-system    ✓")
-
-	placeholderSystem, err := placeholdersystem.NewSystem(placeholdersystem.Config{RootDir: dataDir, SystemPlugins: systemPluginSystem})
-	if err != nil {
-		return fmt.Errorf("start placeholder system: %w", err)
-	}
-	log.Printf("[9/13] placeholder-system      ✓")
-
-	runtimeSystem, err := agentruntime.NewSystem(agentruntime.Config{}, storageSystem, roleSystem, providerSystem, toolSystem, placeholderSystem)
-	if err != nil {
-		return fmt.Errorf("start agent runtime system: %w", err)
-	}
-	if err := toolSystem.SetMessageSystem(runtimeSystem); err != nil {
-		return fmt.Errorf("connect tool message capability: %w", err)
-	}
-	if err := toolSystem.SetConfirmationBridge(runtimeSystem); err != nil {
-		return fmt.Errorf("connect tool confirmation capability: %w", err)
-	}
-	log.Printf("[10/13] agent-runtime-system    ✓")
-
-	assistSystem, err := aiassist.NewSystem(aiassist.Config{}, storageSystem, providerSystem)
-	if err != nil {
-		return fmt.Errorf("start ai assist system: %w", err)
-	}
-	log.Printf("[11/13] ai-assist-system        ✓")
-
-	releaseSourceSystem, err := releasesourcesystem.NewSystemWithChecker(releasesourcesystem.Config{
-		BoxVersion:   boxRelease.Version,
-		RemoteClient: remoteStores,
-		States: map[string]releasesourcesystem.SourceState{
-			types.ReleaseArtifactKindTool:   toolSourceState,
-			types.ReleaseArtifactKindPlugin: pluginSourceState,
-		},
-	}, officialChecker, toolSystem, systemPluginSystem)
-	if err != nil {
-		return fmt.Errorf("start release source system: %w", err)
-	}
-	log.Printf("[12/13] release-source-system   ✓")
-
-	accessSystem, err := accesssystem.NewSystem(dataDir)
-	if err != nil {
-		return fmt.Errorf("start access system: %w", err)
-	}
-	log.Printf("[12.5/13] access-system            ✓")
-
-	profile, err := serviceprofile.EnsureWithPortOverride(dataDir, launchCfg.Port)
-	if err != nil {
-		return fmt.Errorf("准备启动配置画像失败：%w", err)
-	}
-	gatewayConfig := gateway.Config{
-		Addr:           profile.ListenAddr(),
-		Key:            profile.Key,
-		BoxVersion:     boxRelease.Version,
-		Access:         accessSystem,
-		SessionChanges: storageSystem,
-		InstallSources: map[string]gateway.InstallSourceSystem{
-			types.ReleaseArtifactKindTool:   toolSourceState,
-			types.ReleaseArtifactKindPlugin: pluginSourceState,
-		},
-	}
-	gatewaySystem, err := gateway.NewSystem(gatewayConfig, runtimeSystem, roleSystem, storageSystem, storageSystem, providerSystem, toolSystem, storageSystem, storageSystem, storageSystem, placeholderSystem, systemPluginSystem, assistSystem, releaseSourceSystem, requestRecordSystem, storageSystem, storageSystem, storageSystem)
-	if err != nil {
-		return fmt.Errorf("start gateway system: %w", err)
-	}
-	accessSystem.SetHandler(gatewaySystem.LongTermHandler())
-	log.Printf("[13/13] gateway-system         ✓ (key: active)")
-
-	if err := gatewaySystem.Start(ctx); err != nil {
+	if err := binding.gateway.Start(ctx); err != nil {
 		return fmt.Errorf("start gateway listener: %w", err)
 	}
-	accessSystem.SetLocalEntrypointPort(profile.Port)
+	binding.access.SetLocalEntrypointPort(binding.port)
 	if err := migrationSession.Complete(ctx); err != nil {
 		return fmt.Errorf("数据迁移收尾失败：%w", err)
 	}
 	migrationCompleted = true
-	accessSystem.Start(ctx)
-	log.Printf("eucli-box v%s is ready — listening on %s", boxRelease.Version, gatewaySystem.Endpoint())
+	binding.access.Start(ctx)
+	log.Printf("eucli-box v%s is ready — listening on %s", boxRelease.Version, binding.gateway.Endpoint())
 
 	<-ctx.Done()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	accessSystem.Shutdown(shutdownCtx)
-	if err := gatewaySystem.Shutdown(shutdownCtx); err != nil {
+	binding.access.Shutdown(shutdownCtx)
+	if err := binding.gateway.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown gateway system: %w", err)
 	}
-	if err := toolSystem.Shutdown(shutdownCtx); err != nil {
+	if err := systems.tools.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown tool calling system: %w", err)
 	}
-	if err := systemPluginSystem.Shutdown(shutdownCtx); err != nil {
+	if err := systems.systemPlugins.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown system plugin system: %w", err)
 	}
 	return nil
+}
+
+// instanceLayout 汇总本体程序区与数据目录的定位结果。
+type instanceLayout struct {
+	dataDir         string
+	programsRoot    string
+	toolBodiesRoot  string
+	pluginSourceDir string
+}
+
+// prepareInstance 定位本体实例根、加载启动配置并建立程序区与数据目录。
+// 本体自治：实例根就是本体可执行文件所在目录，全部资产按本体同级相对位置生成；
+// 取消任何外部定位参数（EUCLI_BOX_PROGRAM_ROOT 已退役）。
+func prepareInstance() (instanceLayout, launchconfig.Config, error) {
+	var layout instanceLayout
+	var launchCfg launchconfig.Config
+	executablePath, err := os.Executable()
+	if err != nil {
+		return layout, launchCfg, fmt.Errorf("locate eucli-box executable: %w", err)
+	}
+	instanceRoot := filepath.Dir(filepath.Clean(executablePath))
+	launchCfg, err = launchconfig.LoadFromDir(instanceRoot)
+	if err != nil {
+		return layout, launchCfg, fmt.Errorf("加载启动配置失败：%w", err)
+	}
+	if launchCfg.Instance != "" {
+		log.Printf("launch instance: %s", launchCfg.Instance)
+	}
+	layout = instanceLayout{
+		programsRoot:    filepath.Join(instanceRoot, "programs"),
+		toolBodiesRoot:  filepath.Join(instanceRoot, "programs", "ai-tools"),
+		pluginSourceDir: filepath.Join(instanceRoot, "programs", "system-plugins"),
+	}
+	for _, directory := range []string{layout.programsRoot, layout.toolBodiesRoot, layout.pluginSourceDir} {
+		if err := os.MkdirAll(directory, 0o755); err != nil {
+			return layout, launchCfg, fmt.Errorf("建立程序区 %s 失败：%w", directory, err)
+		}
+	}
+	if launchCfg.DataDir != "" {
+		if err := os.MkdirAll(launchCfg.DataDir, 0o755); err != nil {
+			return layout, launchCfg, fmt.Errorf("建立实例根目录 %s 失败：%w", launchCfg.DataDir, err)
+		}
+		layout.dataDir = filepath.Join(launchCfg.DataDir, "data")
+		return layout, launchCfg, nil
+	}
+	layout.dataDir = envOrDefault("EUCLI_BOX_DATA_DIR", filepath.Join(instanceRoot, "data"))
+	return layout, launchCfg, nil
+}
+
+// installContext 汇总某次启动的安装来源状态与按类别隔离的候选读取能力。
+type installContext struct {
+	toolState        *installsource.State
+	pluginState      *installsource.State
+	remote           remoteStoreDoer
+	fetch            releaseFetchDoer
+	toolCandidates   *installsource.CandidateSelector
+	pluginCandidates *installsource.CandidateSelector
+}
+
+// loadInstallContext 加载两类发布物的安装来源，并装配来源门控与候选选择器。
+func loadInstallContext(ctx context.Context, storage datastorage.System, officialChecker *releasecheck.Checker, officialDoer boxOfficialHTTPDoer) (installContext, error) {
+	var install installContext
+	toolState, err := loadInstallSourceState(ctx, storage, types.ReleaseArtifactKindTool)
+	if err != nil {
+		return install, err
+	}
+	pluginState, err := loadInstallSourceState(ctx, storage, types.ReleaseArtifactKindPlugin)
+	if err != nil {
+		return install, err
+	}
+	install.toolState = toolState
+	install.pluginState = pluginState
+	install.remote = newRemoteStoreDoer(officialDoer.network, toolState, pluginState)
+	install.fetch = releaseFetchDoer{official: officialDoer, remote: install.remote}
+	install.toolCandidates, err = installsource.NewCandidateSelector(toolState, officialChecker, install.remote, types.ReleaseArtifactKindTool)
+	if err != nil {
+		return install, err
+	}
+	install.pluginCandidates, err = installsource.NewCandidateSelector(pluginState, officialChecker, install.remote, types.ReleaseArtifactKindPlugin)
+	if err != nil {
+		return install, err
+	}
+	return install, nil
+}
+
+// coreSystems 汇总网关启动所需的业务系统。
+type coreSystems struct {
+	storage       datastorage.System
+	requestRecord requestrecord.System
+	provider      modelprovider.System
+	roles         roleprompt.System
+	permission    permission.System
+	tools         toolcalling.System
+	systemPlugins systemplugin.System
+	placeholders  placeholdersystem.System
+	runtime       agentruntime.System
+	assist        aiassist.System
+	releaseSource releasesourcesystem.System
+}
+
+// startCoreSystems 按依赖顺序启动业务系统，并连接工具消息与确认能力。
+func startCoreSystems(ctx context.Context, networkSystem networkrequest.System, storageSystem datastorage.System, layout instanceLayout, boxRelease types.EucliBoxRelease, officialChecker *releasecheck.Checker, install installContext) (*coreSystems, error) {
+	systems := &coreSystems{storage: storageSystem}
+	var err error
+	if systems.requestRecord, err = requestrecord.NewSystem(networkSystem, storageSystem); err != nil {
+		return nil, fmt.Errorf("start request record system: %w", err)
+	}
+	log.Printf("[3.5/13] request-record-system    ✓")
+
+	if systems.provider, err = modelprovider.NewSystem(modelprovider.Config{}, systems.requestRecord, storageSystem); err != nil {
+		return nil, fmt.Errorf("start model provider system: %w", err)
+	}
+	log.Printf("[4/13] model-provider-system   ✓")
+
+	if systems.roles, err = roleprompt.NewSystem(roleprompt.Config{}, storageSystem, systems.provider); err != nil {
+		return nil, fmt.Errorf("start role prompt system: %w", err)
+	}
+	log.Printf("[5/13] role-prompt-system      ✓")
+
+	if systems.permission, err = permission.NewSystem(permission.Config{}, systems.roles); err != nil {
+		return nil, fmt.Errorf("start permission system: %w", err)
+	}
+	log.Printf("[6/13] permission-system       ✓")
+
+	if systems.tools, err = toolcalling.NewSystem(toolcalling.Config{
+		BoxVersion:  boxRelease.Version,
+		ProgramRoot: layout.toolBodiesRoot,
+		DataRoot:    layout.dataDir,
+		Candidates:  install.toolCandidates,
+		HTTPClient:  install.fetch,
+	}, systems.permission, storageSystem); err != nil {
+		return nil, fmt.Errorf("start tool calling system: %w", err)
+	}
+	if err := systems.tools.StartWarmup(ctx); err != nil {
+		return nil, fmt.Errorf("start tool warmup scheduler: %w", err)
+	}
+	log.Printf("[7/13] tool-calling-system     ✓")
+
+	pluginDataDir := datapaths.SystemPluginsDataDir(layout.dataDir)
+	if systems.systemPlugins, err = systemplugin.NewSystem(systemplugin.Config{
+		SourceDir:   layout.pluginSourceDir,
+		DataDir:     pluginDataDir,
+		BoxVersion:  boxRelease.Version,
+		ProgramRoot: layout.pluginSourceDir,
+		Candidates:  install.pluginCandidates,
+		HTTPClient:  install.fetch,
+		OnEvent: func(pluginID string, event string, _ map[string]any) {
+			log.Printf("[system-plugin:%s] event %s", pluginID, event)
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("start system plugin system: %w", err)
+	}
+	if err := systems.systemPlugins.Start(ctx); err != nil {
+		return nil, fmt.Errorf("initialize system plugin system: %w", err)
+	}
+	log.Printf("[8/13] system-plugin-system    ✓")
+
+	if systems.placeholders, err = placeholdersystem.NewSystem(placeholdersystem.Config{RootDir: layout.dataDir, SystemPlugins: systems.systemPlugins}); err != nil {
+		return nil, fmt.Errorf("start placeholder system: %w", err)
+	}
+	log.Printf("[9/13] placeholder-system      ✓")
+
+	if systems.runtime, err = agentruntime.NewSystem(agentruntime.Config{}, storageSystem, systems.roles, systems.provider, systems.tools, systems.placeholders); err != nil {
+		return nil, fmt.Errorf("start agent runtime system: %w", err)
+	}
+	if err := systems.tools.SetMessageSystem(systems.runtime); err != nil {
+		return nil, fmt.Errorf("connect tool message capability: %w", err)
+	}
+	if err := systems.tools.SetConfirmationBridge(systems.runtime); err != nil {
+		return nil, fmt.Errorf("connect tool confirmation capability: %w", err)
+	}
+	log.Printf("[10/13] agent-runtime-system    ✓")
+
+	if systems.assist, err = aiassist.NewSystem(aiassist.Config{}, storageSystem, systems.provider); err != nil {
+		return nil, fmt.Errorf("start ai assist system: %w", err)
+	}
+	log.Printf("[11/13] ai-assist-system        ✓")
+
+	if systems.releaseSource, err = releasesourcesystem.NewSystemWithChecker(releasesourcesystem.Config{
+		BoxVersion:   boxRelease.Version,
+		RemoteClient: install.remote,
+		States: map[string]releasesourcesystem.SourceState{
+			types.ReleaseArtifactKindTool:   install.toolState,
+			types.ReleaseArtifactKindPlugin: install.pluginState,
+		},
+	}, officialChecker, systems.tools, systems.systemPlugins); err != nil {
+		return nil, fmt.Errorf("start release source system: %w", err)
+	}
+	log.Printf("[12/13] release-source-system   ✓")
+	return systems, nil
+}
+
+// gatewayBinding 汇总已建立的本地访问入口与服务画像端口。
+type gatewayBinding struct {
+	access  accesssystem.System
+	gateway gateway.System
+	port    int
+}
+
+// startGateway 建立访问系统、服务画像与网关系统，并把网关接到本地入口。
+func startGateway(dataDir string, portOverride *int, boxVersion string, systems *coreSystems, install installContext) (gatewayBinding, error) {
+	var binding gatewayBinding
+	accessSystem, err := accesssystem.NewSystem(dataDir)
+	if err != nil {
+		return binding, fmt.Errorf("start access system: %w", err)
+	}
+	log.Printf("[12.5/13] access-system            ✓")
+
+	profile, err := serviceprofile.EnsureWithPortOverride(dataDir, portOverride)
+	if err != nil {
+		return binding, fmt.Errorf("准备启动配置画像失败：%w", err)
+	}
+	gatewayConfig := gateway.Config{
+		Addr:           profile.ListenAddr(),
+		Key:            profile.Key,
+		BoxVersion:     boxVersion,
+		Access:         accessSystem,
+		SessionChanges: systems.storage,
+		InstallSources: map[string]gateway.InstallSourceSystem{
+			types.ReleaseArtifactKindTool:   install.toolState,
+			types.ReleaseArtifactKindPlugin: install.pluginState,
+		},
+	}
+	gatewaySystem, err := gateway.NewSystem(gatewayConfig, systems.runtime, systems.roles, systems.storage, systems.storage, systems.provider, systems.tools, systems.storage, systems.storage, systems.storage, systems.placeholders, systems.systemPlugins, systems.assist, systems.releaseSource, systems.requestRecord, systems.storage, systems.storage, systems.storage)
+	if err != nil {
+		return binding, fmt.Errorf("start gateway system: %w", err)
+	}
+	accessSystem.SetHandler(gatewaySystem.LongTermHandler())
+	log.Printf("[13/13] gateway-system         ✓ (key: active)")
+	return gatewayBinding{access: accessSystem, gateway: gatewaySystem, port: profile.Port}, nil
 }
 
 // loadInstallSourceState 加载某类别安装来源状态：文件缺失按默认形态，损坏进入「配置不可用」。

@@ -132,7 +132,7 @@ func CopyPlainFile(ctx context.Context, sourcePath string, targetPath string) er
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	if err := os.MkdirAll(filepath.Dir(targetPath), 0o755); err != nil {
 		return err
 	}

@@ -302,7 +302,7 @@ func TestOutputUpdateRelayWithHeartbeatInterleaved(t *testing.T) {
 	serveDone := make(chan error, 1)
 	go func() { serveDone <- stub.serve(ctx) }()
 	for sequence := uint64(1); sequence <= 5; sequence++ {
-		if err := stub.sendOutputUpdate(sequence, OutputUpdate{Bytes: uint64(sequence * 100), Preview: "preview-line"}); err != nil {
+		if err := stub.sendOutputUpdate(sequence, OutputUpdate{Bytes: sequence * 100, Preview: "preview-line"}); err != nil {
 			t.Fatalf("sendOutputUpdate(%d) error = %v", sequence, err)
 		}
 	}
@@ -342,7 +342,7 @@ func TestOutputUpdateCapsAtLimit(t *testing.T) {
 	watch := server.Watch(ctx)
 	go func() { _ = stub.serve(ctx) }()
 	for sequence := uint64(1); sequence <= MaxOutputUpdates+50; sequence++ {
-		if err := stub.sendOutputUpdate(sequence, OutputUpdate{Bytes: uint64(sequence), Preview: "p"}); err != nil {
+		if err := stub.sendOutputUpdate(sequence, OutputUpdate{Bytes: sequence, Preview: "p"}); err != nil {
 			t.Fatalf("sendOutputUpdate(%d) error = %v", sequence, err)
 		}
 	}

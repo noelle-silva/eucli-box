@@ -309,7 +309,7 @@ func (s *State) SetSource(ctx context.Context, source string) (string, error) {
 		value := strings.TrimSpace(source)
 		if problem != nil {
 			if value != OfficialSource {
-				return current, fmt.Errorf("安装来源配置不可用（%v），请先重新设置官方源或注册来源", problem)
+				return current, fmt.Errorf("安装来源配置不可用（%w），请先重新设置官方源或注册来源", problem)
 			}
 			return Config{Source: OfficialSource, Sources: []Source{}}, nil
 		}
@@ -323,11 +323,11 @@ func (s *State) SetSource(ctx context.Context, source string) (string, error) {
 // 配置不可用时以新来源重建注册表，来源回到官方源。
 func (s *State) AddSource(ctx context.Context, source Source) ([]Source, error) {
 	next, err := s.commit(ctx, func(current Config, problem error) (Config, error) {
-		if problem != nil {
-			return Config{Source: OfficialSource, Sources: []Source{source}}, nil
+		if problem == nil {
+			current.Sources = append(current.Sources, source)
+			return current, nil
 		}
-		current.Sources = append(current.Sources, source)
-		return current, nil
+		return Config{Source: OfficialSource, Sources: []Source{source}}, nil
 	})
 	return next.Sources, err
 }
@@ -353,7 +353,7 @@ func (s *State) UpdateSource(ctx context.Context, name string, patch SourcePatch
 	}
 	next, err := s.commit(ctx, func(current Config, problem error) (Config, error) {
 		if problem != nil {
-			return current, fmt.Errorf("安装来源配置不可用（%v），无法修改来源", problem)
+			return current, fmt.Errorf("安装来源配置不可用（%w），无法修改来源", problem)
 		}
 		target := strings.TrimSpace(name)
 		for index := range current.Sources {
@@ -396,7 +396,7 @@ func (s *State) UpdateSource(ctx context.Context, name string, patch SourcePatch
 func (s *State) RemoveSource(ctx context.Context, name string) ([]Source, error) {
 	next, err := s.commit(ctx, func(current Config, problem error) (Config, error) {
 		if problem != nil {
-			return current, fmt.Errorf("安装来源配置不可用（%v），无法删除来源", problem)
+			return current, fmt.Errorf("安装来源配置不可用（%w），无法删除来源", problem)
 		}
 		target := strings.TrimSpace(name)
 		kept := make([]Source, 0, len(current.Sources))

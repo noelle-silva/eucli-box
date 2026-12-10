@@ -33,15 +33,20 @@ func TestReleaseFetchDoerRoutesBySource(t *testing.T) {
 	}
 
 	officialRequest, _ := http.NewRequest(http.MethodGet, "https://github.com/noelle-silva/eucli-box-ai-tools/releases/download/context7/v0.1.0/tool.zip", nil)
-	if _, err := doer.Do(officialRequest); err != nil {
+	officialResponse, err := doer.Do(officialRequest)
+	if err != nil {
 		t.Fatalf("official request error = %v", err)
 	}
+	_ = officialResponse.Body.Close()
 	remoteRequest, _ := http.NewRequest(http.MethodGet, "https://store.example.com/store/files/tool.zip", nil)
-	if _, err := doer.Do(remoteRequest); err != nil {
+	remoteResponse, err := doer.Do(remoteRequest)
+	if err != nil {
 		t.Fatalf("remote request error = %v", err)
 	}
+	_ = remoteResponse.Body.Close()
 	otherRequest, _ := http.NewRequest(http.MethodGet, "https://evil.example.com/tool.zip", nil)
-	if _, err := doer.Do(otherRequest); err == nil {
+	if otherResponse, err := doer.Do(otherRequest); err == nil {
+		_ = otherResponse.Body.Close()
 		t.Fatal("unregistered host error = nil")
 	}
 	if len(network.calls) != 2 {
@@ -59,7 +64,8 @@ func TestRemoteStoreDoerRequiresHTTPS(t *testing.T) {
 	}, nil)
 	doer := newRemoteStoreDoer(network, state)
 	request, _ := http.NewRequest(http.MethodGet, "http://store.example.com/index.json", nil)
-	if _, err := doer.Do(request); err == nil {
+	if response, err := doer.Do(request); err == nil {
+		_ = response.Body.Close()
 		t.Fatal("plain http error = nil")
 	}
 }

@@ -199,24 +199,6 @@ func (a *toolActivity) state() types.ArtifactActivityState {
 	}
 }
 
-// waitForIdle 等待活动清零；ctx 取消时返回错误。
-func (a *toolActivity) waitForIdle(ctx context.Context) error {
-	for {
-		a.mu.Lock()
-		running := a.activeRequests
-		changed := a.changed
-		a.mu.Unlock()
-		if running == 0 {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-changed:
-		}
-	}
-}
-
 // activityFor 返回工具对应的租约，不存在时创建。
 func (s *system) activityFor(toolID string) *toolActivity {
 	s.mu.Lock()

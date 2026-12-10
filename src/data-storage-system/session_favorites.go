@@ -58,77 +58,111 @@ func normalizeSessionFavorites(favorites types.SessionFavorites) (types.SessionF
 	out.Folders = make([]types.SessionFavoriteFolder, 0, len(favorites.Folders))
 	folderIDs := map[string]struct{}{}
 	parentByID := map[string]string{}
-
 	for _, folder := range favorites.Folders {
-		id, err := cleanID(folder.ID)
+		normalized, err := normalizeSessionFavoriteFolder(folder, folderIDs, parentByID)
 		if err != nil {
-			return types.SessionFavorites{}, storageInvalid("favorite folder id is invalid", err)
-		}
-		if _, exists := folderIDs[id]; exists {
-			return types.SessionFavorites{}, storageInvalid("favorite folder id is duplicated", nil)
-		}
-
-		name := strings.Join(strings.Fields(folder.Name), " ")
-		if err := validateSessionFavoriteFolderName(name); err != nil {
 			return types.SessionFavorites{}, err
 		}
-		if folder.CreatedAt <= 0 || folder.UpdatedAt <= 0 {
-			return types.SessionFavorites{}, storageInvalid("favorite folder timestamps are required", nil)
-		}
-
-		parentID := strings.TrimSpace(folder.ParentID)
-		if parentID != "" {
-			var parentErr error
-			parentID, parentErr = cleanID(parentID)
-			if parentErr != nil {
-				return types.SessionFavorites{}, storageInvalid("favorite folder parent id is invalid", parentErr)
-			}
-			if parentID == id {
-				return types.SessionFavorites{}, storageInvalid("favorite folder cannot parent itself", nil)
-			}
-		}
-
-		folderIDs[id] = struct{}{}
-		parentByID[id] = parentID
-		out.Folders = append(out.Folders, types.SessionFavoriteFolder{ID: id, Name: name, ParentID: parentID, CreatedAt: folder.CreatedAt, UpdatedAt: folder.UpdatedAt})
+		out.Folders = append(out.Folders, normalized)
 	}
+	if err := validateSessionFavoriteParents(out.Folders, folderIDs); err != nil {
+		return types.SessionFavorites{}, err
+	}
+	if err := validateSessionFavoriteCycles(out.Folders, parentByID); err != nil {
+		return types.SessionFavorites{}, err
+	}
+	if err := normalizeSessionFavoriteRefs(&out, favorites.ChatRefsByFolderID, folderIDs); err != nil {
+		return types.SessionFavorites{}, err
+	}
+	return out, nil
+}
 
-	for _, folder := range out.Folders {
+// normalizeSessionFavoriteFolder 归一化单个收藏夹并登记其 id 与父级关系。
+func normalizeSessionFavoriteFolder(folder types.SessionFavoriteFolder, folderIDs map[string]struct{}, parentByID map[string]string) (types.SessionFavoriteFolder, error) {
+	id, err := cleanID(folder.ID)
+	if err != nil {
+		return types.SessionFavoriteFolder{}, storageInvalid("favorite folder id is invalid", err)
+	}
+	if _, exists := folderIDs[id]; exists {
+		return types.SessionFavoriteFolder{}, storageInvalid("favorite folder id is duplicated", nil)
+	}
+	name := strings.Join(strings.Fields(folder.Name), " ")
+	if err := validateSessionFavoriteFolderName(name); err != nil {
+		return types.SessionFavoriteFolder{}, err
+	}
+	if folder.CreatedAt <= 0 || folder.UpdatedAt <= 0 {
+		return types.SessionFavoriteFolder{}, storageInvalid("favorite folder timestamps are required", nil)
+	}
+	parentID, err := normalizeSessionFavoriteParentID(folder.ParentID, id)
+	if err != nil {
+		return types.SessionFavoriteFolder{}, err
+	}
+	folderIDs[id] = struct{}{}
+	parentByID[id] = parentID
+	return types.SessionFavoriteFolder{ID: id, Name: name, ParentID: parentID, CreatedAt: folder.CreatedAt, UpdatedAt: folder.UpdatedAt}, nil
+}
+
+// normalizeSessionFavoriteParentID 归一化父收藏夹 id，并拒绝自指。
+func normalizeSessionFavoriteParentID(rawParentID string, id string) (string, error) {
+	parentID := strings.TrimSpace(rawParentID)
+	if parentID == "" {
+		return "", nil
+	}
+	parentID, err := cleanID(parentID)
+	if err != nil {
+		return "", storageInvalid("favorite folder parent id is invalid", err)
+	}
+	if parentID == id {
+		return "", storageInvalid("favorite folder cannot parent itself", nil)
+	}
+	return parentID, nil
+}
+
+// validateSessionFavoriteParents 校验每个父收藏夹 id 都指向已存在的收藏夹。
+func validateSessionFavoriteParents(folders []types.SessionFavoriteFolder, folderIDs map[string]struct{}) error {
+	for _, folder := range folders {
 		if folder.ParentID == "" {
 			continue
 		}
 		if _, exists := folderIDs[folder.ParentID]; !exists {
-			return types.SessionFavorites{}, storageInvalid("favorite folder parent does not exist", nil)
+			return storageInvalid("favorite folder parent does not exist", nil)
 		}
 	}
-	for _, folder := range out.Folders {
+	return nil
+}
+
+// validateSessionFavoriteCycles 沿父级链检测收藏夹层级中的环。
+func validateSessionFavoriteCycles(folders []types.SessionFavoriteFolder, parentByID map[string]string) error {
+	for _, folder := range folders {
 		seen := map[string]struct{}{folder.ID: {}}
 		for cur := parentByID[folder.ID]; cur != ""; cur = parentByID[cur] {
 			if _, exists := seen[cur]; exists {
-				return types.SessionFavorites{}, storageInvalid("favorite folder parent cycle detected", nil)
+				return storageInvalid("favorite folder parent cycle detected", nil)
 			}
 			seen[cur] = struct{}{}
 		}
 	}
+	return nil
+}
 
-	refsByFolderID := favorites.ChatRefsByFolderID
+// normalizeSessionFavoriteRefs 校验会话收藏引用并归一化到对应收藏夹。
+func normalizeSessionFavoriteRefs(out *types.SessionFavorites, refsByFolderID map[string][]types.SessionFavoriteChatRef, folderIDs map[string]struct{}) error {
 	if refsByFolderID == nil {
 		refsByFolderID = map[string][]types.SessionFavoriteChatRef{}
 	}
 	for folderID := range refsByFolderID {
 		if _, exists := folderIDs[folderID]; !exists {
-			return types.SessionFavorites{}, storageInvalid("favorite chat refs reference unknown folder", nil)
+			return storageInvalid("favorite chat refs reference unknown folder", nil)
 		}
 	}
 	for _, folder := range out.Folders {
 		refs, err := normalizeSessionFavoriteChatRefs(refsByFolderID[folder.ID])
 		if err != nil {
-			return types.SessionFavorites{}, err
+			return err
 		}
 		out.ChatRefsByFolderID[folder.ID] = refs
 	}
-
-	return out, nil
+	return nil
 }
 
 func validateSessionFavoriteFolderName(name string) error {

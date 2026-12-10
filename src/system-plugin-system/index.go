@@ -2,8 +2,6 @@ package systemplugin
 
 import (
 	"strings"
-
-	"eucli-box/pkg/systemplugin"
 )
 
 // pluginIndex 是发现结果的内存索引：能力到提供者、占位符接口到所属插件。
@@ -11,7 +9,6 @@ import (
 type pluginIndex struct {
 	records             []pluginRecord
 	byID                map[string]int
-	placeholderOwners   map[string]int
 	capabilityProviders map[string][]int
 }
 
@@ -19,7 +16,6 @@ func buildPluginIndex(records []pluginRecord) *pluginIndex {
 	index := &pluginIndex{
 		records:             records,
 		byID:                map[string]int{},
-		placeholderOwners:   map[string]int{},
 		capabilityProviders: map[string][]int{},
 	}
 	for position, record := range records {
@@ -31,15 +27,6 @@ func buildPluginIndex(records []pluginRecord) *pluginIndex {
 		}
 		for _, capability := range record.manifest.Capabilities {
 			index.capabilityProviders[capability.Type] = append(index.capabilityProviders[capability.Type], position)
-			if capability.Type != systemplugin.CapabilityPlaceholderValues {
-				continue
-			}
-			for _, item := range capability.Interfaces {
-				key := placeholderOwnerKey(pluginID, item.ID)
-				if _, exists := index.placeholderOwners[key]; !exists {
-					index.placeholderOwners[key] = position
-				}
-			}
 		}
 	}
 	return index
@@ -55,15 +42,6 @@ func (i *pluginIndex) find(pluginID string) (pluginRecord, bool) {
 		return pluginRecord{}, false
 	}
 	position, ok := i.byID[pluginID]
-	if !ok {
-		return pluginRecord{}, false
-	}
-	return i.records[position], true
-}
-
-// placeholderOwner 返回某个占位符接口的所属插件；不存在时返回 false。
-func (i *pluginIndex) placeholderOwner(pluginID string, interfaceID string) (pluginRecord, bool) {
-	position, ok := i.placeholderOwners[placeholderOwnerKey(pluginID, interfaceID)]
 	if !ok {
 		return pluginRecord{}, false
 	}

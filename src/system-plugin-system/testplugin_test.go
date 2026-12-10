@@ -221,14 +221,6 @@ func waitForTrackEntries(t *testing.T, path string, kind string, count int) []ma
 	}
 }
 
-func valuesByInterface(values []types.SystemPluginPlaceholderValue) map[string]string {
-	out := map[string]string{}
-	for _, value := range values {
-		out[value.InterfaceID] = value.Value
-	}
-	return out
-}
-
 func problemTypes(problems []types.PlaceholderProblem) map[string]string {
 	out := map[string]string{}
 	for _, problem := range problems {

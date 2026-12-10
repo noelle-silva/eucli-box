@@ -60,7 +60,9 @@ func commitJSONWithRetry(temp string, target string) error {
 	}
 	for attempt, delay := range commitRetryDelays {
 		writeMetrics.commitRetries.Add(1)
-		time.Sleep(jitteredRetryDelay(delay))
+		retryTimer := time.NewTimer(jitteredRetryDelay(delay))
+		<-retryTimer.C
+		retryTimer.Stop()
 		err = os.Rename(temp, target)
 		if err == nil {
 			log.Printf("data-storage-system: 文件替换遇到瞬时占用，第 %d 次重试后成功：%s", attempt+1, target)

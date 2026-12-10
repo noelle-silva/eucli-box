@@ -165,7 +165,8 @@ func TestBuildRequestRejectsNilContext(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewSystem() error = %v", err)
 	}
-	_, err = system.Do(nil, types.HTTPRequest{Method: http.MethodGet, URL: "https://example.com"})
+	var nilContext context.Context
+	_, err = system.Do(nilContext, types.HTTPRequest{Method: http.MethodGet, URL: "https://example.com"})
 	assertAppErrorCode(t, err, "network.invalid_request")
 }
 

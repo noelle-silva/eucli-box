@@ -22,8 +22,6 @@ type secretProtector interface {
 	Unprotect(ctx context.Context, encryptedSecret string) (string, error)
 }
 
-type keyRecordUpdate func(record *types.PersistentKey)
-
 // PersistentKeyManager 管理全部长期 Key 记录：创建、启停、有效期、查看、核对和删除。
 // 记录只保存 DPAPI 加密内容，完整 Key 不进入日志和界面以外的位置。
 // 记录文件损坏时进入「记录不可用」状态：本体照常启动，读取如实报错；
@@ -50,11 +48,12 @@ func NewPersistentKeyManager(dataDir string) (*PersistentKeyManager, error) {
 		connections: map[string]map[io.Closer]struct{}{},
 	}
 	config, err := readPersistentKeys(dataDir)
-	if err != nil {
-		manager.problem = err
+	if err == nil {
+		manager.keys = config.Keys
 		return manager, nil
 	}
-	manager.keys = config.Keys
+	// 读取失败只登记为「记录不可用」状态，本体照常启动；读取方会如实收到该错误。
+	manager.problem = err
 	return manager, nil
 }
 

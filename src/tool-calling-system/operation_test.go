@@ -76,8 +76,6 @@ type toolOperationFixture struct {
 	programRoot  string
 	dataRoot     string
 	server       *httptest.Server
-	manifest     types.ReleaseManifest
-	manifestJSON []byte
 	archiveBytes []byte
 	contentDir   string
 	candidates   *fakeCandidateReader

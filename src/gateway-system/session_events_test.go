@@ -153,6 +153,9 @@ func dialGatewayWebSocket(t *testing.T, serverURL string, key string) *websocket
 	header := http.Header{}
 	header.Set("Authorization", "Bearer "+key)
 	conn, response, err := websocket.DefaultDialer.Dial(target, header)
+	if response != nil {
+		defer response.Body.Close()
+	}
 	if conn != nil {
 		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
 	}

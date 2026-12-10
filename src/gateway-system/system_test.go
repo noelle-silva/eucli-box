@@ -965,7 +965,10 @@ func TestWebSocketForwardsRuntimeEvents(t *testing.T) {
 	server := httptest.NewServer(system.Handler())
 	defer server.Close()
 	url := "ws" + strings.TrimPrefix(server.URL, "http") + "/ws/events"
-	conn, _, err := websocket.DefaultDialer.Dial(url, nil)
+	conn, response, err := websocket.DefaultDialer.Dial(url, nil)
+	if response != nil {
+		defer response.Body.Close()
+	}
 	if err != nil {
 		t.Fatalf("Dial() error = %v", err)
 	}
@@ -991,6 +994,9 @@ func TestWebSocketRejectsIncompatibleClient(t *testing.T) {
 	header.Set(clientMinimumVersionHeader, "0.2.0")
 	header.Set(clientMaximumVersionHeader, "0.3.0")
 	conn, response, err := websocket.DefaultDialer.Dial(url, header)
+	if response != nil {
+		defer response.Body.Close()
+	}
 	if conn != nil {
 		_ = conn.Close()
 	}

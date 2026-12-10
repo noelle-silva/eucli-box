@@ -50,11 +50,12 @@ func NewPersistentPortManager(dataDir string, keys keyValidityChecker) (*Persist
 		servers: map[string]*http.Server{},
 	}
 	config, err := readPersistentPorts(dataDir)
-	if err != nil {
-		manager.problem = err
+	if err == nil {
+		manager.ports = config.Ports
 		return manager, nil
 	}
-	manager.ports = config.Ports
+	// 读取失败只登记为「记录不可用」状态，本体照常启动；读取方会如实收到该错误。
+	manager.problem = err
 	return manager, nil
 }
 

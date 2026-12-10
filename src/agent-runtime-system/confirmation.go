@@ -129,17 +129,6 @@ func (s *system) clearConfirmationsLocked(record *runRecord) {
 	}
 }
 
-func (s *system) waitForConfirmation(ctx context.Context, record *runRecord, contextSession *types.Session, plan types.ToolRunPlan) (types.ToolRunPlan, error) {
-	confirmed, err := s.waitForConfirmations(ctx, record, contextSession, []types.ToolRunPlan{plan})
-	if err != nil {
-		return types.ToolRunPlan{}, err
-	}
-	if len(confirmed) != 1 {
-		return types.ToolRunPlan{}, runtimeStateInvalid("tool confirmation count mismatch", nil)
-	}
-	return confirmed[0], nil
-}
-
 // waitForConfirmations 是主脑消费确认意图的安全点：它在安全点读取运行队列里的确认意图，
 // 以「台账中仍存在该决策」为唯一受理判据（而非运行是否正在等待），落定后注销该决策。
 // 台账已在决策对外可见前登记，因此更早提交的确认也会被受理。
@@ -147,26 +136,16 @@ func (s *system) waitForConfirmations(ctx context.Context, record *runRecord, co
 	if len(plans) == 0 {
 		return nil, nil
 	}
-	plansByDecisionID := make(map[string]types.ToolRunPlan, len(plans))
-	for _, plan := range plans {
-		decisionID := strings.TrimSpace(plan.Decision.ID)
-		if decisionID == "" {
-			return nil, runtimeStateInvalid("tool confirmation requires decision id", nil)
-		}
-		if _, exists := plansByDecisionID[decisionID]; exists {
-			return nil, runtimeStateInvalid("duplicate tool confirmation decision id", nil)
-		}
-		plansByDecisionID[decisionID] = plan
-	}
-	cleanup := func(err error) {
-		if err != nil {
-			// 收口时把队列里尚未消费的确认意图一并回绝，避免投递方空等；台账随运行终态统一清账。
-			s.drainRunInbox(record)
-		}
-	}
-	_, err := s.updateRun(record.runID, types.RunStatusWaitingConfirmation, "waiting for tool confirmation")
+	plansByDecisionID, err := indexConfirmationPlans(plans)
 	if err != nil {
-		cleanup(err)
+		return nil, err
+	}
+	cleanup := func() {
+		// 收口时把队列里尚未消费的确认意图一并回绝，避免投递方空等；台账随运行终态统一清账。
+		s.drainRunInbox(record)
+	}
+	if _, err := s.updateRun(record.runID, types.RunStatusWaitingConfirmation, "waiting for tool confirmation"); err != nil {
+		cleanup()
 		return nil, err
 	}
 	s.publishAssistantMessageUpdate(record)
@@ -179,77 +158,24 @@ func (s *system) waitForConfirmations(ctx context.Context, record *runRecord, co
 		case event := <-record.inbox:
 			switch event.kind {
 			case runEventToolConfirmation:
-				request := event.confirmation
-				if request == nil {
-					continue
-				}
-				confirmation := request.confirmation
-				decisionID := strings.TrimSpace(confirmation.DecisionID)
-				plan, ok := plansByDecisionID[decisionID]
-				if !ok {
-					err := runtimeNotFound("pending confirmation was not found", nil)
-					finishToolConfirmationRequest(*request, err)
-					cleanup(err)
+				if err := s.applyConfirmationIntent(ctx, record, plansByDecisionID, confirmedByDecisionID, event.confirmation); err != nil {
+					cleanup()
 					return nil, err
-				}
-				if _, exists := confirmedByDecisionID[decisionID]; exists {
-					err := runtimeStateInvalid("tool confirmation was already submitted", nil)
-					finishToolConfirmationRequest(*request, err)
-					cleanup(err)
-					return nil, err
-				}
-				// 受理判据是台账中仍存在该决策：已落定/已清账的决策在此被明确回绝。
-				if !s.toolConfirmationPending(record, decisionID) {
-					err := runtimeNotFound("pending confirmation was not found", nil)
-					finishToolConfirmationRequest(*request, err)
-					cleanup(err)
-					return nil, err
-				}
-				confirmed, err := s.tools.ApplyConfirmation(ctx, plan, confirmation)
-				if err != nil {
-					// 裁决已被受理但应用失败：如实把原因登记给等它的转呈方，
-					// 不让对方误读成「审批单失效」。
-					s.recordConfirmationFailure(decisionID, mostSpecificErrorMessage(errorPayloadFromError(err, "")))
-					err := runtimeToolFailed("failed to apply tool confirmation", err)
-					finishToolConfirmationRequest(*request, err)
-					cleanup(err)
-					return nil, err
-				}
-				// 决策已落定：先按「被受理的那个决策编号」登记结论，再从台账注销。
-				// 围栏确认应用后会重新裁决并产生新的决策编号，结论必须落在旧号上，
-				// 否则等它的转呈方会等成「已失效」。
-				s.recordConfirmationOutcome(decisionID, confirmation.Approved)
-				s.deregisterToolConfirmation(record, decisionID)
-				confirmedByDecisionID[decisionID] = confirmed
-				if err := s.recordAppliedToolConfirmation(ctx, record, confirmed); err != nil {
-					finishToolConfirmationRequest(*request, err)
-					cleanup(err)
-					return nil, err
-				}
-				finishToolConfirmationRequest(*request, nil)
-				if confirmed.PlanStatus == types.ToolPlanStatusNeedsConfirmation {
-					// 下一层等待提示在登记进台账后才发布。
-				} else if confirmed.Decision.Status == types.PermissionStatusAllowed {
-					s.publish(eventSourceFromRecord(record), "tool_confirmation_applied", confirmed.Decision)
-				} else {
-					s.publish(eventSourceFromRecord(record), "tool_confirmation_rejected", confirmed.Decision)
 				}
 			case runEventAsyncReady:
 				// 异步结果就绪只是数据到达：就地回灌并落盘，不推进也不打断本次等待。
 				if _, err := s.flushAsyncToolResultsDuringConfirmation(ctx, record, contextSession); err != nil {
-					cleanup(err)
+					cleanup()
 					return nil, err
 				}
 			}
 		case <-ctx.Done():
-			err := runtimeInvalid("run cancelled while waiting for confirmation", ctx.Err())
-			cleanup(err)
-			return nil, err
+			cleanup()
+			return nil, runtimeInvalid("run cancelled while waiting for confirmation", ctx.Err())
 		}
 	}
 	if !confirmedPlansNeedMoreConfirmation(confirmedByDecisionID) {
-		_, err = s.updateRun(record.runID, types.RunStatusRunning, "")
-		if err != nil {
+		if _, err := s.updateRun(record.runID, types.RunStatusRunning, ""); err != nil {
 			return nil, err
 		}
 		s.publishAssistantMessageUpdate(record)
@@ -259,6 +185,73 @@ func (s *system) waitForConfirmations(ctx context.Context, record *runRecord, co
 		confirmed = append(confirmed, confirmedByDecisionID[plan.Decision.ID])
 	}
 	return confirmed, nil
+}
+
+// indexConfirmationPlans 按决策编号索引待确认计划，拒绝缺失或重复的决策编号。
+func indexConfirmationPlans(plans []types.ToolRunPlan) (map[string]types.ToolRunPlan, error) {
+	plansByDecisionID := make(map[string]types.ToolRunPlan, len(plans))
+	for _, plan := range plans {
+		decisionID := strings.TrimSpace(plan.Decision.ID)
+		if decisionID == "" {
+			return nil, runtimeStateInvalid("tool confirmation requires decision id", nil)
+		}
+		if _, exists := plansByDecisionID[decisionID]; exists {
+			return nil, runtimeStateInvalid("duplicate tool confirmation decision id", nil)
+		}
+		plansByDecisionID[decisionID] = plan
+	}
+	return plansByDecisionID, nil
+}
+
+// applyConfirmationIntent 校验并应用一条确认意图，落定后登记结论并回执提交方。
+func (s *system) applyConfirmationIntent(ctx context.Context, record *runRecord, plansByDecisionID map[string]types.ToolRunPlan, confirmedByDecisionID map[string]types.ToolRunPlan, request *toolConfirmationRequest) error {
+	if request == nil {
+		return nil
+	}
+	confirmation := request.confirmation
+	decisionID := strings.TrimSpace(confirmation.DecisionID)
+	plan, ok := plansByDecisionID[decisionID]
+	if !ok {
+		return rejectToolConfirmation(request, runtimeNotFound("pending confirmation was not found", nil))
+	}
+	if _, exists := confirmedByDecisionID[decisionID]; exists {
+		return rejectToolConfirmation(request, runtimeStateInvalid("tool confirmation was already submitted", nil))
+	}
+	// 受理判据是台账中仍存在该决策：已落定/已清账的决策在此被明确回绝。
+	if !s.toolConfirmationPending(record, decisionID) {
+		return rejectToolConfirmation(request, runtimeNotFound("pending confirmation was not found", nil))
+	}
+	confirmed, err := s.tools.ApplyConfirmation(ctx, plan, confirmation)
+	if err != nil {
+		// 裁决已被受理但应用失败：如实把原因登记给等它的转呈方，不让对方误读成「审批单失效」。
+		s.recordConfirmationFailure(decisionID, mostSpecificErrorMessage(errorPayloadFromError(err, "")))
+		return rejectToolConfirmation(request, runtimeToolFailed("failed to apply tool confirmation", err))
+	}
+	// 决策已落定：先按「被受理的那个决策编号」登记结论，再从台账注销。
+	// 围栏确认应用后会重新裁决并产生新的决策编号，结论必须落在旧号上，
+	// 否则等它的转呈方会等成「已失效」。
+	s.recordConfirmationOutcome(decisionID, confirmation.Approved)
+	s.deregisterToolConfirmation(record, decisionID)
+	confirmedByDecisionID[decisionID] = confirmed
+	if err := s.recordAppliedToolConfirmation(ctx, record, confirmed); err != nil {
+		finishToolConfirmationRequest(*request, err)
+		return err
+	}
+	finishToolConfirmationRequest(*request, nil)
+	if confirmed.PlanStatus == types.ToolPlanStatusNeedsConfirmation {
+		// 下一层等待提示在登记进台账后才发布。
+	} else if confirmed.Decision.Status == types.PermissionStatusAllowed {
+		s.publish(eventSourceFromRecord(record), "tool_confirmation_applied", confirmed.Decision)
+	} else {
+		s.publish(eventSourceFromRecord(record), "tool_confirmation_rejected", confirmed.Decision)
+	}
+	return nil
+}
+
+// rejectToolConfirmation 把拒绝原因回执给提交方并原样返回该错误。
+func rejectToolConfirmation(request *toolConfirmationRequest, err error) error {
+	finishToolConfirmationRequest(*request, err)
+	return err
 }
 
 func confirmedPlansNeedMoreConfirmation(plans map[string]types.ToolRunPlan) bool {

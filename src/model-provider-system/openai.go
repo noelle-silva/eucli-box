@@ -49,23 +49,31 @@ type openAICompleteResponse struct {
 }
 
 type openAIStreamResponse struct {
-	ID      string              `json:"id"`
-	Usage   *openAIUsagePayload `json:"usage"`
-	Choices []struct {
-		Delta struct {
-			Content          string          `json:"content"`
-			ReasoningContent string          `json:"reasoning_content"`
-			Reasoning        json.RawMessage `json:"reasoning"`
-			ToolCalls        []struct {
-				Index    int    `json:"index"`
-				ID       string `json:"id"`
-				Function struct {
-					Name      string `json:"name"`
-					Arguments string `json:"arguments"`
-				} `json:"function"`
-			} `json:"tool_calls"`
-		} `json:"delta"`
-	} `json:"choices"`
+	ID      string               `json:"id"`
+	Usage   *openAIUsagePayload  `json:"usage"`
+	Choices []openAIStreamChoice `json:"choices"`
+}
+
+type openAIStreamChoice struct {
+	Delta openAIStreamDelta `json:"delta"`
+}
+
+type openAIStreamDelta struct {
+	Content          string                `json:"content"`
+	ReasoningContent string                `json:"reasoning_content"`
+	Reasoning        json.RawMessage       `json:"reasoning"`
+	ToolCalls        []openAIToolCallDelta `json:"tool_calls"`
+}
+
+type openAIToolCallDelta struct {
+	Index    int                    `json:"index"`
+	ID       string                 `json:"id"`
+	Function openAIToolCallFunction `json:"function"`
+}
+
+type openAIToolCallFunction struct {
+	Name      string `json:"name"`
+	Arguments string `json:"arguments"`
 }
 
 // openAITokenUsage 把 OpenAI 的用量字段归一为统一容器：原样搬运，不做换算。
@@ -275,53 +283,79 @@ func (p *openAIStreamParser) acceptEvent(event sseEvent) error {
 		p.usage = payload.Usage
 	}
 	for _, choice := range payload.Choices {
-		if choice.Delta.Content != "" {
-			p.content.WriteString(choice.Delta.Content)
-			if p.onEvent != nil {
-				if err := p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventContentDelta, ContentDelta: choice.Delta.Content, Content: p.content.String(), CreatedAt: time.Now().UTC()}); err != nil {
-					return err
-				}
-			}
-		}
-		reasoningDelta := choice.Delta.ReasoningContent
-		reasoningData := ""
-		if text, data, err := parseOpenAIReasoningPayload(choice.Delta.Reasoning); err != nil {
-			return providerParseFailed("failed to parse OpenAI stream reasoning payload", err)
-		} else {
-			if reasoningDelta == "" {
-				reasoningDelta = text
-			}
-			reasoningData = data
-		}
-		if reasoningDelta != "" {
-			p.reasoning.WriteString(reasoningDelta)
-		}
-		if reasoningData != "" {
-			p.reasoningData = reasoningData
-		}
-		if (reasoningDelta != "" || reasoningData != "") && p.onEvent != nil {
-			if err := p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: reasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "op", ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()}); err != nil {
-				return err
-			}
-		}
-		for _, toolCall := range choice.Delta.ToolCalls {
-			builder := p.toolCalls[toolCall.Index]
-			if builder == nil {
-				builder = &openAIToolCallBuilder{}
-				p.toolCalls[toolCall.Index] = builder
-			}
-			if toolCall.ID != "" {
-				builder.ID = toolCall.ID
-			}
-			if toolCall.Function.Name != "" {
-				builder.Name = toolCall.Function.Name
-			}
-			if toolCall.Function.Arguments != "" {
-				builder.Arguments.WriteString(toolCall.Function.Arguments)
-			}
+		if err := p.acceptChoiceDelta(choice.Delta); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// acceptChoiceDelta 应用单条 choice 的内容、推理与工具调用增量。
+func (p *openAIStreamParser) acceptChoiceDelta(delta openAIStreamDelta) error {
+	if err := p.acceptContentDelta(delta.Content); err != nil {
+		return err
+	}
+	if err := p.acceptReasoningDelta(delta.ReasoningContent, delta.Reasoning); err != nil {
+		return err
+	}
+	p.acceptToolCallDeltas(delta.ToolCalls)
+	return nil
+}
+
+// acceptContentDelta 累积正文增量并通知流事件回调。
+func (p *openAIStreamParser) acceptContentDelta(content string) error {
+	if content == "" {
+		return nil
+	}
+	p.content.WriteString(content)
+	if p.onEvent == nil {
+		return nil
+	}
+	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventContentDelta, ContentDelta: content, Content: p.content.String(), CreatedAt: time.Now().UTC()})
+}
+
+// acceptReasoningDelta 累积推理增量与推理数据并通知流事件回调。
+func (p *openAIStreamParser) acceptReasoningDelta(reasoningContent string, rawReasoning json.RawMessage) error {
+	reasoningDelta := reasoningContent
+	reasoningData := ""
+	if text, data, err := parseOpenAIReasoningPayload(rawReasoning); err != nil {
+		return providerParseFailed("failed to parse OpenAI stream reasoning payload", err)
+	} else {
+		if reasoningDelta == "" {
+			reasoningDelta = text
+		}
+		reasoningData = data
+	}
+	if reasoningDelta != "" {
+		p.reasoning.WriteString(reasoningDelta)
+	}
+	if reasoningData != "" {
+		p.reasoningData = reasoningData
+	}
+	if (reasoningDelta == "" && reasoningData == "") || p.onEvent == nil {
+		return nil
+	}
+	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: reasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "op", ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
+}
+
+// acceptToolCallDeltas 把工具调用增量累积到按索引对应的构建器。
+func (p *openAIStreamParser) acceptToolCallDeltas(toolCalls []openAIToolCallDelta) {
+	for _, toolCall := range toolCalls {
+		builder := p.toolCalls[toolCall.Index]
+		if builder == nil {
+			builder = &openAIToolCallBuilder{}
+			p.toolCalls[toolCall.Index] = builder
+		}
+		if toolCall.ID != "" {
+			builder.ID = toolCall.ID
+		}
+		if toolCall.Function.Name != "" {
+			builder.Name = toolCall.Function.Name
+		}
+		if toolCall.Function.Arguments != "" {
+			builder.Arguments.WriteString(toolCall.Function.Arguments)
+		}
+	}
 }
 
 func (openAIAdapter) ParseCompleteResponse(response types.HTTPResponse) (types.ModelResponse, error) {

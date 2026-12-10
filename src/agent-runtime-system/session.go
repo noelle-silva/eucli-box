@@ -15,25 +15,7 @@ func (s *system) loadOrCreateSession(ctx context.Context, request types.RunReque
 	groupID := strings.TrimSpace(request.GroupID)
 	workspaceID := strings.TrimSpace(request.WorkspaceID)
 	if strings.TrimSpace(request.SessionID) != "" {
-		if groupID != "" {
-			session, err := s.storage.LoadGroupSession(ctx, groupID, request.SessionID)
-			if err != nil {
-				return types.Session{}, runtimeStorageFailed("failed to load group session", err)
-			}
-			return s.recoverAsyncToolTasks(session), nil
-		}
-		if workspaceID != "" {
-			session, err := s.storage.LoadWorkspaceSession(ctx, workspaceID, request.RoleID, request.SessionID)
-			if err != nil {
-				return types.Session{}, runtimeStorageFailed("failed to load workspace session", err)
-			}
-			return s.recoverAsyncToolTasks(session), nil
-		}
-		session, err := s.storage.LoadSession(ctx, request.RoleID, request.SessionID)
-		if err != nil {
-			return types.Session{}, runtimeStorageFailed("failed to load session", err)
-		}
-		return s.recoverAsyncToolTasks(session), nil
+		return s.loadExistingSession(ctx, request, groupID, workspaceID)
 	}
 	now := time.Now().UTC()
 	metadata := map[string]string{}
@@ -49,6 +31,29 @@ func (s *system) loadOrCreateSession(ctx context.Context, request types.RunReque
 		return types.Session{ID: utils.NewID("session"), WorkspaceID: workspaceID, RoleID: request.RoleID, Title: title, Status: string(types.RunStatusCreated), Messages: []types.Message{}, Metadata: metadata, CreatedAt: now, UpdatedAt: now, LastActive: now}, nil
 	}
 	return types.Session{ID: utils.NewID("session"), RoleID: request.RoleID, Title: title, Status: string(types.RunStatusCreated), Messages: []types.Message{}, Metadata: metadata, CreatedAt: now, UpdatedAt: now, LastActive: now}, nil
+}
+
+// loadExistingSession 按群组、工作区、角色的归属优先级载入既有会话。
+func (s *system) loadExistingSession(ctx context.Context, request types.RunRequest, groupID string, workspaceID string) (types.Session, error) {
+	if groupID != "" {
+		session, err := s.storage.LoadGroupSession(ctx, groupID, request.SessionID)
+		if err != nil {
+			return types.Session{}, runtimeStorageFailed("failed to load group session", err)
+		}
+		return s.recoverAsyncToolTasks(session), nil
+	}
+	if workspaceID != "" {
+		session, err := s.storage.LoadWorkspaceSession(ctx, workspaceID, request.RoleID, request.SessionID)
+		if err != nil {
+			return types.Session{}, runtimeStorageFailed("failed to load workspace session", err)
+		}
+		return s.recoverAsyncToolTasks(session), nil
+	}
+	session, err := s.storage.LoadSession(ctx, request.RoleID, request.SessionID)
+	if err != nil {
+		return types.Session{}, runtimeStorageFailed("failed to load session", err)
+	}
+	return s.recoverAsyncToolTasks(session), nil
 }
 
 func (s *system) recoverAsyncToolTasks(session types.Session) types.Session {
@@ -223,12 +228,6 @@ func (s *system) saveRunAttachments(ctx context.Context, session types.Session, 
 		stored = append(stored, saved)
 	}
 	return stored, nil
-}
-
-func appendAssistantReply(session types.Session, content string, parent types.Message) types.Session {
-	message := assistantMessage(content)
-	message.BranchID = assistantReplyBranchID(session, parent, message.ID)
-	return appendChildMessage(session, message, parent)
 }
 
 func appendAssistantReplyForRun(record *runRecord, content string) types.Session {
@@ -502,10 +501,7 @@ func sessionContextThroughMessage(session types.Session, messageID string) (type
 	chain := []types.Message{}
 	seen := map[string]struct{}{}
 	current := target
-	for {
-		if current.ID == "" {
-			break
-		}
+	for current.ID != "" {
 		if _, ok := seen[current.ID]; ok {
 			return types.Session{}, types.Message{}, runtimeInvalid("message parent chain contains a cycle", nil)
 		}
@@ -614,29 +610,4 @@ func asyncToolResultMessage(task types.AsyncToolTask) types.Message {
 func assistantMessage(content string) types.Message {
 	now := time.Now().UTC()
 	return types.Message{ID: utils.NewID("message"), Type: "assistant", Content: content, BranchID: defaultRuntimeBranchID, CreatedAt: now, UpdatedAt: now}
-}
-
-func toolMessage(result types.ToolResult) types.Message {
-	content := result.Content
-	if content == "" {
-		content = result.Error
-	}
-	now := time.Now().UTC()
-	return types.Message{ID: utils.NewID("message"), Type: "tool", Content: content, ToolID: result.ID, ToolName: result.ToolName, Reason: result.Error, CreatedAt: now, UpdatedAt: now}
-}
-
-func toolRequestMessage(action types.ToolAction) types.Message {
-	now := time.Now().UTC()
-	return types.Message{ID: utils.NewID("message"), Type: "tool_request", Content: action.ToolName, ToolName: action.ToolName, CreatedAt: now, UpdatedAt: now}
-}
-
-func toolConfirmationMessage(decision types.PermissionDecision) types.Message {
-	content := decision.Status
-	if decision.Status == types.PermissionStatusAllowed {
-		content = "tool approved by user"
-	} else {
-		content = "tool rejected by user"
-	}
-	now := time.Now().UTC()
-	return types.Message{ID: utils.NewID("message"), Type: "tool_confirmation", Content: content, ToolName: decision.ToolName, Reason: decision.Reason, CreatedAt: now, UpdatedAt: now}
 }

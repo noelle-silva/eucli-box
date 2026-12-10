@@ -244,125 +244,140 @@ const maxSessionTailRunRetries = 3
 // 可重试的分支槽冲突，调用方应重新载入会话、重解析起点后重试；
 // 其余终态出口都在内部收口并返回 (false, nil)。
 func (s *system) runConversation(ctx context.Context, record *runRecord, contextSession *types.Session) (bool, error) {
-	assistantParent := record.messageParent
 	for {
-		if s.drainRunInbox(record) || ctx.Err() != nil {
-			s.cancelRunRecord(context.Background(), record, record.session)
-			return false, nil
-		}
-		flushedAsyncToolResults, err := s.flushAsyncToolResults(ctx, record, contextSession)
-		if err != nil {
-			if s.retryableSessionTailConflict(record, err) {
-				return true, err
-			}
-			s.failRun(context.Background(), record, record.session, err)
-			return false, nil
-		}
-		if flushedAsyncToolResults {
-			continue
-		}
-		roleContext, err := s.buildRoleContext(ctx, record.roleID, *contextSession)
-		if err != nil {
-			s.failRun(context.Background(), record, record.session, err)
-			return false, nil
-		}
-		modelResponse, err := s.callModel(ctx, record, roleContext)
-		if err != nil {
-			if ctx.Err() != nil {
-				s.cancelRunRecord(context.Background(), record, record.session)
-				return false, nil
-			}
-			s.failRun(context.Background(), record, record.session, err)
-			return false, nil
-		}
-		if err := ctx.Err(); err != nil {
-			s.cancelRunRecord(context.Background(), record, record.session)
-			return false, nil
-		}
-		assistantOutputRecorded := shouldRecordAssistantOutput(modelResponse)
-		if assistantOutputRecorded {
-			if record.forceNewAssistantReply || record.messageParent.Type != "assistant" {
-				appendRunAssistantReply(record, modelResponse.Content)
-			} else {
-				updateRunAssistantContent(record, modelResponse.Content)
-			}
-			if strings.TrimSpace(modelResponse.Reasoning) != "" || strings.TrimSpace(modelResponse.ReasoningSignature) != "" || strings.TrimSpace(modelResponse.ReasoningData) != "" {
-				updateRunAssistantReasoning(record, modelResponse.Reasoning, modelResponse.ReasoningSource, modelResponse.ReasoningSignature, modelResponse.ReasoningData)
-			}
-		} else {
-			dropEmptyAssistantOutput(record)
-		}
-		// 一次响应回来就结算：输入侧上下文无条件记到本轮起点消息，
-		// 助手侧事实落到本轮消息（该消息尚未诞生时自动跳过）。
-		applyRunModelFacts(record, modelResponse)
-		assistantParent = record.messageParent
-		if err := s.setRunMessageIDs(record.runID, record.inputMessageID, assistantParent.ID); err != nil {
-			s.failRun(context.Background(), record, record.session, err)
-			return false, nil
-		}
-		if assistantOutputRecorded {
-			*contextSession = appendMessage(*contextSession, assistantParent)
-		}
-		s.publish(eventSourceFromRecord(record), "model_output", modelResponse)
-		if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
-			if s.retryableSessionTailConflict(record, err) {
-				return true, err
-			}
-			s.failRun(context.Background(), record, record.session, err)
-			return false, nil
-		}
-		if assistantOutputRecorded {
-			s.publishAssistantMessageUpdate(record)
-		}
-		if len(modelResponse.ToolIntents) == 0 {
-			flushedAsyncToolResults, err := s.flushAsyncToolResults(ctx, record, contextSession)
-			if err != nil {
-				if s.retryableSessionTailConflict(record, err) {
-					return true, err
-				}
-				s.failRun(context.Background(), record, record.session, err)
-				return false, nil
-			}
-			if flushedAsyncToolResults {
-				continue
-			}
-			s.completeRun(context.Background(), record, record.session)
-			return false, nil
-		}
-		_, err = s.handleToolIntents(ctx, record, contextSession, modelResponse.ToolIntents)
-		if err != nil {
-			if ctx.Err() != nil {
-				s.cancelRunRecord(context.Background(), record, record.session)
-				return false, nil
-			}
-			if s.retryableSessionTailConflict(record, err) {
-				return true, err
-			}
-			s.failRun(context.Background(), record, record.session, err)
-			return false, nil
-		}
-		// 工具批可能在等待期间就地回灌过异步结果；回复锚点统一取会话当前末条，
-		// 让紧随其后的模型回复接在最新事实上。
-		assistantParent = lastSessionMessage(record.session)
-		record.messageParent = assistantParent
-		*contextSession = upsertSessionMessage(*contextSession, assistantParent)
-		record.activeAssistantID = ""
-		if err := s.setRunMessageIDs(record.runID, record.inputMessageID, assistantParent.ID); err != nil {
-			s.failRun(context.Background(), record, record.session, err)
-			return false, nil
-		}
-		if err := ctx.Err(); err != nil {
-			s.cancelRunRecord(context.Background(), record, record.session)
-			return false, nil
-		}
-		if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
-			if s.retryableSessionTailConflict(record, err) {
-				return true, err
-			}
-			s.failRun(context.Background(), record, record.session, err)
-			return false, nil
+		done, retry, err := s.runConversationTurn(ctx, record, contextSession)
+		if done {
+			return retry, err
 		}
 	}
+}
+
+// runConversationTurn 推进一轮会话：回灌异步工具结果、请求模型并处理其输出。
+// done 报告本轮是否已收口；收口时 retry/err 是调用方应返回的终态或重试信号。
+func (s *system) runConversationTurn(ctx context.Context, record *runRecord, contextSession *types.Session) (done bool, retry bool, err error) {
+	if s.drainRunInbox(record) || ctx.Err() != nil {
+		return s.settleRunCancel(record)
+	}
+	flushed, err := s.flushAsyncToolResults(ctx, record, contextSession)
+	if err != nil {
+		return s.settleRunFailureOrRetry(record, err)
+	}
+	if flushed {
+		return false, false, nil
+	}
+	roleContext, err := s.buildRoleContext(ctx, record.roleID, *contextSession)
+	if err != nil {
+		return s.settleRunFailure(record, err)
+	}
+	modelResponse, err := s.callModel(ctx, record, roleContext)
+	if err != nil {
+		if ctx.Err() != nil {
+			return s.settleRunCancel(record)
+		}
+		return s.settleRunFailure(record, err)
+	}
+	if ctx.Err() != nil {
+		return s.settleRunCancel(record)
+	}
+	assistantOutputRecorded := recordAssistantOutput(record, modelResponse)
+	// 一次响应回来就结算：输入侧上下文无条件记到本轮起点消息，
+	// 助手侧事实落到本轮消息（该消息尚未诞生时自动跳过）。
+	applyRunModelFacts(record, modelResponse)
+	assistantParent := record.messageParent
+	if err := s.setRunMessageIDs(record.runID, record.inputMessageID, assistantParent.ID); err != nil {
+		return s.settleRunFailure(record, err)
+	}
+	if assistantOutputRecorded {
+		*contextSession = appendMessage(*contextSession, assistantParent)
+	}
+	s.publish(eventSourceFromRecord(record), "model_output", modelResponse)
+	if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
+		return s.settleRunFailureOrRetry(record, err)
+	}
+	if assistantOutputRecorded {
+		s.publishAssistantMessageUpdate(record)
+	}
+	if len(modelResponse.ToolIntents) == 0 {
+		return s.finishConversationTurn(ctx, record, contextSession)
+	}
+	return s.runToolTurn(ctx, record, contextSession, modelResponse.ToolIntents)
+}
+
+// recordAssistantOutput 按响应情况记录或丢弃本轮助手输出，返回本轮是否记录了输出。
+func recordAssistantOutput(record *runRecord, modelResponse types.ModelResponse) bool {
+	if !shouldRecordAssistantOutput(modelResponse) {
+		dropEmptyAssistantOutput(record)
+		return false
+	}
+	if record.forceNewAssistantReply || record.messageParent.Type != "assistant" {
+		appendRunAssistantReply(record, modelResponse.Content)
+	} else {
+		updateRunAssistantContent(record, modelResponse.Content)
+	}
+	if strings.TrimSpace(modelResponse.Reasoning) != "" || strings.TrimSpace(modelResponse.ReasoningSignature) != "" || strings.TrimSpace(modelResponse.ReasoningData) != "" {
+		updateRunAssistantReasoning(record, modelResponse.Reasoning, modelResponse.ReasoningSource, modelResponse.ReasoningSignature, modelResponse.ReasoningData)
+	}
+	return true
+}
+
+// finishConversationTurn 在模型不再发起工具调用时收口本轮：先回灌异步结果，无待处理事项则完成运行。
+func (s *system) finishConversationTurn(ctx context.Context, record *runRecord, contextSession *types.Session) (bool, bool, error) {
+	flushed, err := s.flushAsyncToolResults(ctx, record, contextSession)
+	if err != nil {
+		return s.settleRunFailureOrRetry(record, err)
+	}
+	if flushed {
+		return false, false, nil
+	}
+	s.completeRun(context.Background(), record, record.session)
+	return true, false, nil
+}
+
+// runToolTurn 执行本轮工具意图，并把回复锚点重新对齐到会话末条。
+// 工具批可能在等待期间就地回灌过异步结果，锚点统一取会话当前末条，
+// 让紧随其后的模型回复接在最新事实上。
+func (s *system) runToolTurn(ctx context.Context, record *runRecord, contextSession *types.Session, intents []types.ToolIntent) (bool, bool, error) {
+	if _, err := s.handleToolIntents(ctx, record, contextSession, intents); err != nil {
+		if ctx.Err() != nil {
+			return s.settleRunCancel(record)
+		}
+		return s.settleRunFailureOrRetry(record, err)
+	}
+	assistantParent := lastSessionMessage(record.session)
+	record.messageParent = assistantParent
+	*contextSession = upsertSessionMessage(*contextSession, assistantParent)
+	record.activeAssistantID = ""
+	if err := s.setRunMessageIDs(record.runID, record.inputMessageID, assistantParent.ID); err != nil {
+		return s.settleRunFailure(record, err)
+	}
+	if ctx.Err() != nil {
+		return s.settleRunCancel(record)
+	}
+	if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
+		return s.settleRunFailureOrRetry(record, err)
+	}
+	return false, false, nil
+}
+
+// settleRunCancel 把运行收口为取消终态，返回会话循环的退出信号。
+func (s *system) settleRunCancel(record *runRecord) (bool, bool, error) {
+	s.cancelRunRecord(context.Background(), record, record.session)
+	return true, false, nil
+}
+
+// settleRunFailure 把运行期错误落定为失败终态，返回会话循环的退出信号。
+func (s *system) settleRunFailure(record *runRecord, err error) (bool, bool, error) {
+	s.failRun(context.Background(), record, record.session, err)
+	return true, false, nil
+}
+
+// settleRunFailureOrRetry 收口一次运行期错误：可重试的分支槽冲突上抛重试信号，
+// 其余错误落定为失败终态。
+func (s *system) settleRunFailureOrRetry(record *runRecord, err error) (bool, bool, error) {
+	if s.retryableSessionTailConflict(record, err) {
+		return true, true, err
+	}
+	return s.settleRunFailure(record, err)
 }
 
 // retryableSessionTailConflict 判定一次落盘冲突是否应触发「从会话末条」起点重解析重试。
@@ -605,13 +620,6 @@ func lastSessionMessage(session types.Session) types.Message {
 	return session.Messages[len(session.Messages)-1]
 }
 
-func appendSessionMessages(session types.Session, messages []types.Message) types.Session {
-	for _, message := range messages {
-		session = appendMessage(session, message)
-	}
-	return session
-}
-
 func upsertSessionMessage(session types.Session, message types.Message) types.Session {
 	if strings.TrimSpace(message.ID) == "" {
 		return session
@@ -639,11 +647,6 @@ func (s *system) completeRun(ctx context.Context, record *runRecord, session typ
 
 func (s *system) failRun(ctx context.Context, record *runRecord, session types.Session, err error) {
 	reason, payload := runFailureFromError(err, "")
-	s.failRunWithPayload(ctx, record, session, reason, payload)
-}
-
-func (s *system) failRunMessage(ctx context.Context, record *runRecord, session types.Session, reason string) {
-	reason, payload := runFailureFromError(nil, reason)
 	s.failRunWithPayload(ctx, record, session, reason, payload)
 }
 

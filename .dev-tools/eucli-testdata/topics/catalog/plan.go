@@ -230,7 +230,7 @@ func buildRoles(prefix string, base time.Time) []types.Role {
 		{
 			suffix: suffixRoleArchitect, name: "架构师",
 			description:    "负责系统结构设计与阶段拆解，输出可执行的实施计划。",
-			systemPrompt:   "你是 eucli-box 的架构师角色：先确认约束与目标，再给出模块边界清晰、可逐步验证的设计方案。",
+			systemPrompt:   "你是 eucli-box 的架构师角色：先确认约束与目标，再给出模块职责清晰、可逐步验证的设计方案。",
 			providerSuffix: suffixProviderAnthropicLatest, modelSuffix: suffixModelAnthropicLatest,
 			temperature: 0.3,
 		},
@@ -243,7 +243,7 @@ func buildRoles(prefix string, base time.Time) []types.Role {
 		},
 		{
 			suffix: suffixRoleCodeReviewer, name: "代码审查",
-			description:    "负责代码正确性、边界条件与可维护性审查。",
+			description:    "负责代码正确性、异常输入条件与可维护性审查。",
 			systemPrompt:   "你是 eucli-box 的代码审查角色：优先指出真实缺陷与风险，再讨论可读性与风格，不做无依据的推断。",
 			providerSuffix: suffixProviderAnthropicLegacy, modelSuffix: suffixModelAnthropicLegacy,
 			temperature: 0.1,

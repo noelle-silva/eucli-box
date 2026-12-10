@@ -54,7 +54,7 @@ func buildTaskNodes(prefix string) []types.TaskNode {
 		{
 			ID:            prefix + "-task-docs",
 			Name:          "补齐主题使用文档",
-			Description:   "说明主题边界与 append 行为",
+			Description:   "说明主题职责与 append 行为",
 			Content:       "在主题 README 中补充主题职责、验证命令与追加规则。",
 			Status:        types.TaskStatusDone,
 			CopyHighlight: true,

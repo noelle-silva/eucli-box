@@ -25,7 +25,7 @@ func buildRoleScopePrompts(prefix string) promptScopeData {
 	review := types.Prompt{
 		ID:          prefix + "-role-prompt-review",
 		Name:        "评审清单",
-		Content:     "1. 结论是否可验证\n2. 是否存在未覆盖的边界\n3. 是否给出回滚或补救方案",
+		Content:     "1. 结论是否可验证\n2. 是否存在未覆盖的极端情况\n3. 是否给出回滚或补救方案",
 		Description: "角色作用域的评审检查项",
 	}
 	style := types.Prompt{

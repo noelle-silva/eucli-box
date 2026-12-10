@@ -66,4 +66,4 @@ eucli-testdata/
 
 ## 扩展新主题（阶段二）
 
-在 `topics/<name>/` 新建包，实现 `engine.Topic` 并在 `init` 中调用 `engine.RegisterTopic`，随后在 `main.go` 以 blank import 引入即可。主题按 `Name + Category + StandaloneRaw` 声明边界，通过 `BatchContext` 使用真实存储、访问控制与占位符系统；每个主题拿到的是由 `Seed + BatchIndex + TopicName` 确定性派生的独立随机源。
+在 `topics/<name>/` 新建包，实现 `engine.Topic` 并在 `init` 中调用 `engine.RegisterTopic`，随后在 `main.go` 以 blank import 引入即可。主题按 `Name + Category + StandaloneRaw` 声明职责与落盘模式，通过 `BatchContext` 使用真实存储、访问控制与占位符系统；每个主题拿到的是由 `Seed + BatchIndex + TopicName` 确定性派生的独立随机源。

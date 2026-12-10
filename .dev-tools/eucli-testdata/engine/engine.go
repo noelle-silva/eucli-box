@@ -45,6 +45,10 @@ func GenerateWithRegistry(ctx context.Context, registry *Registry, request Gener
 	if err != nil {
 		return GenerateResult{}, err
 	}
+	standaloneRaw := plan[0].StandaloneRaw()
+	if standaloneRaw && request.Mode == WriteModeAppend {
+		return GenerateResult{}, errors.New("原始落盘主题不支持 --append 增量追加；请使用 fresh 或 --reset 在独立目录生成")
+	}
 	outDir, err := ResolveSafeOutDir(request.OutDir, repoRoot)
 	if err != nil {
 		return GenerateResult{}, err
@@ -73,17 +77,24 @@ func GenerateWithRegistry(ctx context.Context, registry *Registry, request Gener
 		batchIndex = len(previous.Batches) + 1
 		state = stateFromBaseEntities(previous.BaseEntities)
 	}
-	storage, err := datastorage.NewSystem(datastorage.Config{RootDir: outDir})
-	if err != nil {
-		return GenerateResult{}, fmt.Errorf("初始化数据存储系统失败：%w", err)
-	}
-	access, err := accesssystem.NewSystem(outDir)
-	if err != nil {
-		return GenerateResult{}, fmt.Errorf("初始化访问控制系统失败：%w", err)
-	}
-	placeholders, err := placeholdersystem.NewSystem(placeholdersystem.Config{RootDir: outDir})
-	if err != nil {
-		return GenerateResult{}, fmt.Errorf("初始化占位符系统失败：%w", err)
+	var (
+		storage      datastorage.System
+		access       accesssystem.System
+		placeholders placeholdersystem.System
+	)
+	if !standaloneRaw {
+		storage, err = datastorage.NewSystem(datastorage.Config{RootDir: outDir})
+		if err != nil {
+			return GenerateResult{}, fmt.Errorf("初始化数据存储系统失败：%w", err)
+		}
+		access, err = accesssystem.NewSystem(outDir)
+		if err != nil {
+			return GenerateResult{}, fmt.Errorf("初始化访问控制系统失败：%w", err)
+		}
+		placeholders, err = placeholdersystem.NewSystem(placeholdersystem.Config{RootDir: outDir})
+		if err != nil {
+			return GenerateResult{}, fmt.Errorf("初始化占位符系统失败：%w", err)
+		}
 	}
 	env := batchEnv{
 		outDir:       outDir,
@@ -104,7 +115,7 @@ func GenerateWithRegistry(ctx context.Context, registry *Registry, request Gener
 	if err != nil {
 		return GenerateResult{}, err
 	}
-	if !plan[0].StandaloneRaw() {
+	if !standaloneRaw {
 		if err := storage.RebuildIndexes(ctx); err != nil {
 			return GenerateResult{}, fmt.Errorf("重建数据索引失败：%w", err)
 		}

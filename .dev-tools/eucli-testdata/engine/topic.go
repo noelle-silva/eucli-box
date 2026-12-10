@@ -56,6 +56,9 @@ type GenerateRequest struct {
 
 // SharedState 存放 base/catalog 等主题写入的权威实体标识，
 // 供同一批次内后续主题消费；明文访问 Key 只保存在本次运行内存中。
+//
+// 列表字段收拢阶段二并行主题共享的扩展实体：catalog 负责写入，
+// prompts-and-knowledge、rich-render、bulk-sessions 等主题按需消费。
 type SharedState struct {
 	DefaultProviderID   string
 	DefaultModelID      string
@@ -63,6 +66,12 @@ type SharedState struct {
 	DefaultRoleID       string
 	DefaultAccessKeyID  string
 	AccessKeySecret     string
+
+	ProviderIDs   []string
+	ModelGroupIDs []string
+	RoleIDs       []string
+	GroupIDs      []string
+	WorkspaceIDs  []string
 }
 
 // BatchContext 是单个主题执行时可见的批次上下文。

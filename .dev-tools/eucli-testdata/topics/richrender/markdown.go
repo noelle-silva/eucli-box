@@ -1,0 +1,170 @@
+package richrender
+
+import (
+	"strings"
+	"time"
+
+	"eucli-box/pkg/types"
+)
+
+func buildMarkdownSession(request buildRequest) (curatedSession, error) {
+	messages := []types.Message{
+		newUserMessage(
+			request.prefix+"-m001",
+			"请用一份示例笔记连续展示 Markdown 的复杂排版能力：嵌套列表、任务清单、多级引用、对齐表格、链接、HTML 特殊符号，以及多语言长代码块。",
+			request.startedAt,
+		),
+		newAssistantMessage(
+			request.prefix+"-m002",
+			markdownShowcase(),
+			request.startedAt.Add(time.Minute),
+		),
+		newUserMessage(
+			request.prefix+"-m003",
+			"补充：请再展示四反引号围栏嵌套三反引号、超长单行与一份 diff。",
+			request.startedAt.Add(2*time.Minute),
+		),
+		newAssistantMessage(
+			request.prefix+"-m004",
+			markdownSupplement(),
+			request.startedAt.Add(3*time.Minute),
+		),
+	}
+	return curatedSession{messages: messages}, nil
+}
+
+// markdownShowcase 覆盖列表、任务、引用、表格、链接、转义与多语言代码块。
+func markdownShowcase() string {
+	fence := "```"
+	return strings.Join([]string{
+		"# 复杂 Markdown 与排版全集",
+		"",
+		"这一段用于验证标题层级、段落间距与中文断行。下面依次覆盖列表、引用、表格、链接、HTML 转义与多语言代码块。",
+		"",
+		"## 1. 多层嵌套列表",
+		"",
+		"- 顶层条目 A",
+		"  - 第二层条目 A.1",
+		"    - 第三层条目 A.1.a",
+		"      - 第四层条目 A.1.a.i，含行内代码 `roleId` 与路径 `data/sessions/roles`",
+		"  - 第二层条目 A.2",
+		"- 顶层条目 B",
+		"  1. 有序子项 B.1",
+		"  2. 有序子项 B.2",
+		"     - 混合嵌套 B.2.a",
+		"     - 混合嵌套 B.2.b",
+		"",
+		"## 2. 任务清单",
+		"",
+		"- [x] 已完成的回归用例",
+		"- [ ] 待人工目检的渲染项",
+		"  - [x] 表格对齐",
+		"  - [x] 代码块横向滚动",
+		"  - [ ] Mermaid 错误降级",
+		"- [ ] 分支切换后的消息树展开",
+		"",
+		"## 3. 多级引用块",
+		"",
+		"> 一级引用：客户端必须把工具结果放进结构化部件。",
+		">",
+		"> > 二级引用：正文只承载自然语言，不搬运工具输出。",
+		"> >",
+		"> > > 三级引用：`MessagePartDisplayHideResult` 控制结果默认折叠。",
+		"",
+		"## 4. GFM 对齐表格",
+		"",
+		"| 模块 | 责任 | 关键接口 | 备注（超宽列用于横向滚动） |",
+		"| :--- | :---: | ---: | :--- |",
+		"| `datastorage` | 会话与消息落盘 | `SaveSession` / `SaveSessionMessageAttachment` | 这是一段刻意拉长的备注，用于验证 GFM 表格在超宽列下的对齐渲染与横向滚动表现，且包含行内代码 `MessagePart`。 |",
+		"| `agent-runtime-system` | 运行编排 | `RunRequest` / `RunMessageDelta` | 分支、思考、工具调用与压缩分界线均从这里产生。 |",
+		"| `gateway-system` | HTTP 接口 | `GET /api/roles` | 中文说明与 `accessKey` 鉴权示例。 |",
+		"",
+		"## 5. 链接与自动转义",
+		"",
+		"访问 [eucli-box 文档](https://example.com/docs?q=markdown&lang=zh) 或直接输入 <https://example.com/auto-link>。",
+		"",
+		`尖括号内的原始 HTML 必须被转义：<script>alert("xss")</script> 与 <img src=x onerror=alert(1)> 都只能作为文本展示。`,
+		`其他特殊符号：& < > " ' / \ ` + "`" + ` ~ 以及中文标点（、。「」）。`,
+		"",
+		"## 6. 多语言代码块",
+		"",
+		fence + "go",
+		"package main",
+		"",
+		"import (",
+		`	"fmt"`,
+		`	"strings"`,
+		")",
+		"",
+		"func main() {",
+		`	fmt.Println(strings.Repeat("长行-横向滚动-", 24))`,
+		"}",
+		fence,
+		"",
+		fence + "typescript",
+		"interface RenderPart {",
+		"  id: string;",
+		"  type: 'text' | 'reasoning' | 'tool';",
+		"  text?: string;",
+		"}",
+		"",
+		"export function render(parts: RenderPart[]): string {",
+		"  return parts.map((part) => part.text ?? '').join('\\n');",
+		"}",
+		fence,
+		"",
+		fence + "rust",
+		"fn main() {",
+		`    let banner = "渲染长行横向滚动";`,
+		"    println!(\"{}\", banner.repeat(32));",
+		"}",
+		fence,
+		"",
+		fence + "json",
+		`{"sessionId":"td-demo","roleId":"td-base-role","message":{"type":"assistant","parts":[{"type":"text","text":"正文"},{"type":"tool","toolName":"log_reader"}]}}`,
+		fence,
+		"",
+		fence + "bash",
+		`printf '%s\n' "$(seq 1 24 | xargs -I{} printf 'item-%03d ' {})"`,
+		"for index in $(seq 1 3); do echo \"round-${index}\"; done",
+		fence,
+	}, "\n")
+}
+
+// markdownSupplement 覆盖围栏嵌套、超长单行与 diff 呈现。
+func markdownSupplement() string {
+	fence := "```"
+	longFence := "````"
+	return strings.Join([]string{
+		"## 7. 围栏嵌套",
+		"",
+		longFence + "markdown",
+		"下面是一个四反引号围栏，内部再包含三反引号代码块：",
+		"",
+		fence + "go",
+		`fmt.Println("nested fence")`,
+		fence,
+		longFence,
+		"",
+		"## 8. 超长单行",
+		"",
+		fence + "text",
+		strings.Repeat("超长单行用于验证横向滚动与自动换行策略-", 18),
+		fence,
+		"",
+		"## 9. Diff 呈现",
+		"",
+		fence + "diff",
+		"--- a/src/session.go",
+		"+++ b/src/session.go",
+		"@@ -12,7 +12,9 @@",
+		" func save(session types.Session) error {",
+		"-    return store.Save(session)",
+		"+    if err := validate(session); err != nil {",
+		"+        return err",
+		"+    }",
+		"+    return store.Save(session)",
+		" }",
+		fence,
+	}, "\n")
+}

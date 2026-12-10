@@ -60,63 +60,75 @@ func PrepareRequired(ctx context.Context, options PrepareOptions) (map[string]st
 	}
 	result := map[string]string{}
 	for _, recipe := range catalog.RecipesForArtifact(options.Artifact) {
-		target := filepath.Join(outputRoot, recipe.Name)
-		if !pathWithin(outputRoot, target) {
-			return nil, fmt.Errorf("外部随包内容目标越过准备目录")
-		}
-		if _, err := os.Stat(target); err == nil {
-			if _, inspectErr := Inspect(ctx, target, recipe.Name); inspectErr == nil {
-				result[recipe.Name] = target
-				continue
-			}
-			if err := os.RemoveAll(target); err != nil {
-				return nil, err
-			}
-		} else if !os.IsNotExist(err) {
-			return nil, err
-		}
-		staging, err := os.MkdirTemp(outputRoot, ".staging-"+recipe.Name+"-")
+		target, err := prepareRecipe(ctx, client, recipe, repositoryRoot, outputRoot, cacheRoot, tempRoot)
 		if err != nil {
 			return nil, err
 		}
-		completed := false
-		defer func() {
-			if !completed {
-				_ = os.RemoveAll(staging)
-			}
-		}()
-		inputs, err := obtainInputs(ctx, client, recipe, cacheRoot)
-		if err != nil {
-			return nil, err
-		}
-		switch recipe.Kind {
-		case "git-bash":
-			err = prepareGitBash(ctx, recipe, inputs, staging, tempRoot)
-		case "powershell":
-			err = prepareSingleZip(recipe, inputs, staging, powershellNotice)
-		case "nushell":
-			err = prepareSingleZip(recipe, inputs, staging, nushellNotice)
-		case "command-analyzer":
-			err = prepareCommandAnalyzer(ctx, recipe, repositoryRoot, staging, tempRoot)
-		default:
-			err = fmt.Errorf("外部随包配方 %s 不能自动准备", recipe.Name)
-		}
-		if err != nil {
-			return nil, err
-		}
-		if _, err := writeManifest(staging, recipe); err != nil {
-			return nil, err
-		}
-		if _, err := Inspect(ctx, staging, recipe.Name); err != nil {
-			return nil, err
-		}
-		if err := os.Rename(staging, target); err != nil {
-			return nil, fmt.Errorf("启用外部随包内容 %s 失败：%w", recipe.Name, err)
-		}
-		completed = true
 		result[recipe.Name] = target
 	}
 	return result, nil
+}
+
+// prepareRecipe 准备单个配方的外部随包内容：已就绪则复用，否则在暂存目录完成准备后启用。
+func prepareRecipe(ctx context.Context, client *http.Client, recipe Recipe, repositoryRoot string, outputRoot string, cacheRoot string, tempRoot string) (string, error) {
+	target := filepath.Join(outputRoot, recipe.Name)
+	if !pathWithin(outputRoot, target) {
+		return "", fmt.Errorf("外部随包内容目标越过准备目录")
+	}
+	if _, err := os.Stat(target); err == nil {
+		if _, inspectErr := Inspect(ctx, target, recipe.Name); inspectErr == nil {
+			return target, nil
+		}
+		if err := os.RemoveAll(target); err != nil {
+			return "", err
+		}
+	} else if !os.IsNotExist(err) {
+		return "", err
+	}
+	staging, err := os.MkdirTemp(outputRoot, ".staging-"+recipe.Name+"-")
+	if err != nil {
+		return "", err
+	}
+	completed := false
+	defer func() {
+		if !completed {
+			_ = os.RemoveAll(staging)
+		}
+	}()
+	inputs, err := obtainInputs(ctx, client, recipe, cacheRoot)
+	if err != nil {
+		return "", err
+	}
+	if err := prepareStaging(ctx, recipe, inputs, staging, tempRoot, repositoryRoot); err != nil {
+		return "", err
+	}
+	if _, err := writeManifest(staging, recipe); err != nil {
+		return "", err
+	}
+	if _, err := Inspect(ctx, staging, recipe.Name); err != nil {
+		return "", err
+	}
+	if err := os.Rename(staging, target); err != nil {
+		return "", fmt.Errorf("启用外部随包内容 %s 失败：%w", recipe.Name, err)
+	}
+	completed = true
+	return target, nil
+}
+
+// prepareStaging 按配方类别把输入内容放入暂存目录。
+func prepareStaging(ctx context.Context, recipe Recipe, inputs map[string]string, staging string, tempRoot string, repositoryRoot string) error {
+	switch recipe.Kind {
+	case "git-bash":
+		return prepareGitBash(ctx, recipe, inputs, staging, tempRoot)
+	case "powershell":
+		return prepareSingleZip(recipe, inputs, staging, powershellNotice)
+	case "nushell":
+		return prepareSingleZip(recipe, inputs, staging, nushellNotice)
+	case "command-analyzer":
+		return prepareCommandAnalyzer(ctx, recipe, repositoryRoot, staging, tempRoot)
+	default:
+		return fmt.Errorf("外部随包配方 %s 不能自动准备", recipe.Name)
+	}
 }
 
 func Inspect(ctx context.Context, root string, name string) (types.ReleaseExternalAsset, error) {
@@ -214,7 +226,7 @@ func prepareGitBash(ctx context.Context, recipe Recipe, inputs map[string]string
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(extractRoot)
+	defer func() { _ = os.RemoveAll(extractRoot) }()
 	portableCopy := filepath.Join(extractRoot, filepath.Base(portable))
 	if err := copyFile(portable, portableCopy); err != nil {
 		return err
@@ -287,7 +299,7 @@ func prepareCommandAnalyzer(ctx context.Context, recipe Recipe, repositoryRoot s
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(buildRoot)
+	defer func() { _ = os.RemoveAll(buildRoot) }()
 	cargo, err := exec.LookPath("cargo")
 	if err != nil {
 		return fmt.Errorf("构建命令分析器需要 Rust 工具链（cargo）：%w", err)
@@ -312,7 +324,7 @@ func extractZip(path string, target string) error {
 	if err != nil {
 		return err
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	for _, file := range archive.File {
 		name := filepath.ToSlash(strings.TrimSpace(file.Name))
 		if !safeRelativePath(name) {
@@ -358,7 +370,7 @@ func copyFile(source string, target string) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return err
 	}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -258,7 +259,7 @@ func launchPlugin(ctx context.Context, directory string, id string, evidence str
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(dataDirectory)
+	defer func() { _ = os.RemoveAll(dataDirectory) }()
 	cmd := exec.CommandContext(ctx, filepath.Join(directory, "binary", id+".exe"))
 	cmd.Dir = directory
 	stdin, err := cmd.StdinPipe()
@@ -319,12 +320,16 @@ func launchPlugin(ctx context.Context, directory string, id string, evidence str
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 	select {
-	case <-done:
+	case waitErr := <-done:
+		if waitErr != nil {
+			return fail(fmt.Errorf("插件停机退出异常：%w", waitErr))
+		}
 	case <-ctx.Done():
 		if cmd.Process != nil {
 			_ = cmd.Process.Kill()
 		}
-		<-done
+		stopErr := <-done
+		return fail(fmt.Errorf("插件停机验收超时：%w", errors.Join(ctx.Err(), stopErr)))
 	}
 	writeEvidence(evidence, record, stderr.Bytes())
 	return nil

@@ -30,7 +30,7 @@ func copyFile(source string, target string) error {
 	if err != nil {
 		return fmt.Errorf("打开文件 %s 失败：%w", source, err)
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 		return fmt.Errorf("建立文件目录失败：%w", err)
 	}
@@ -373,58 +373,4 @@ func samePath(left string, right string) bool {
 	left, _ = filepath.Abs(left)
 	right, _ = filepath.Abs(right)
 	return filepath.Clean(left) == filepath.Clean(right)
-}
-
-func readZipToDirectory(archivePath string, target string) error {
-	archive, err := zip.OpenReader(archivePath)
-	if err != nil {
-		return fmt.Errorf("打开压缩包失败：%w", err)
-	}
-	defer archive.Close()
-	if err := os.MkdirAll(target, 0o755); err != nil {
-		return err
-	}
-	seen := map[string]struct{}{}
-	for _, file := range archive.File {
-		name := filepath.ToSlash(strings.TrimSpace(file.Name))
-		if !safeArchivePath(name) {
-			return fmt.Errorf("压缩包包含越界路径：%s", file.Name)
-		}
-		if _, exists := seen[name]; exists {
-			return fmt.Errorf("压缩包包含重复路径：%s", name)
-		}
-		seen[name] = struct{}{}
-		if file.FileInfo().IsDir() {
-			if err := os.MkdirAll(filepath.Join(target, filepath.FromSlash(name)), 0o755); err != nil {
-				return err
-			}
-			continue
-		}
-		path := filepath.Join(target, filepath.FromSlash(name))
-		if !pathWithin(target, path) {
-			return fmt.Errorf("压缩包路径越过验证目录：%s", name)
-		}
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			return err
-		}
-		input, err := file.Open()
-		if err != nil {
-			return err
-		}
-		output, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o755)
-		if err != nil {
-			_ = input.Close()
-			return err
-		}
-		_, copyErr := io.Copy(output, input)
-		_ = input.Close()
-		closeErr := output.Close()
-		if copyErr != nil {
-			return copyErr
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-	}
-	return nil
 }

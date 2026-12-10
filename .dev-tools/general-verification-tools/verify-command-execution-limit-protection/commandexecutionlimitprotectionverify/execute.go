@@ -94,8 +94,7 @@ func (f *fakePermissionSystem) ApplyConfirmation(ctx context.Context, decision t
 }
 
 type fakeToolStorage struct {
-	tools      map[string]types.ToolDefinition
-	workspaces map[string]types.Workspace
+	tools map[string]types.ToolDefinition
 }
 
 func (f *fakeToolStorage) SaveTool(ctx context.Context, tool types.ToolDefinition) error {

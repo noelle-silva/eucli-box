@@ -42,9 +42,9 @@ func run(args []string, output io.Writer) error {
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(output, "%s 版本已从 %s 调整为 %s，完整检查通过。\n", result.Target, result.PreviousVersion, result.Version)
+	_, _ = fmt.Fprintf(output, "%s 版本已从 %s 调整为 %s，完整检查通过。\n", result.Target, result.PreviousVersion, result.Version)
 	if result.Warning != "" {
-		fmt.Fprintln(output, "警告："+result.Warning)
+		_, _ = fmt.Fprintln(output, "警告："+result.Warning)
 	}
 	return nil
 }
@@ -117,7 +117,7 @@ func runCheck(opts options, output io.Writer) error {
 		if err := releaseops.Check(artifact); err != nil {
 			return err
 		}
-		fmt.Fprintf(output, "%s %s：完整检查通过。\n", artifact.Target(), artifact.Version)
+		_, _ = fmt.Fprintf(output, "%s %s：完整检查通过。\n", artifact.Target(), artifact.Version)
 		return nil
 	}
 	results, err := releaseops.CheckAll(opts.root)
@@ -125,8 +125,8 @@ func runCheck(opts options, output io.Writer) error {
 		return err
 	}
 	for _, result := range results {
-		fmt.Fprintf(output, "%s %s：检查通过。\n", result.Target, result.Version)
+		_, _ = fmt.Fprintf(output, "%s %s：检查通过。\n", result.Target, result.Version)
 	}
-	fmt.Fprintf(output, "共 %d 个发布物完成完整检查。\n", len(results))
+	_, _ = fmt.Fprintf(output, "共 %d 个发布物完成完整检查。\n", len(results))
 	return nil
 }

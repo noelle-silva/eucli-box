@@ -51,7 +51,7 @@ func run(ctx context.Context, args []string) error {
 		if err != nil {
 			return err
 		}
-		defer os.RemoveAll(runRoot)
+		defer func() { _ = os.RemoveAll(runRoot) }()
 	}
 	if err := releaseverify.VerifyReleasePublish(ctx, root, runRoot, "preflight"); err != nil {
 		return fmt.Errorf("离线发布预检失败：%w", err)

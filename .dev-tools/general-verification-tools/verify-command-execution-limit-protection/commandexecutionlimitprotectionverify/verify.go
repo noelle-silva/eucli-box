@@ -160,7 +160,7 @@ func prepareAnalyzer(ctx context.Context, root string, run *toolkit.Verification
 	if err != nil {
 		return fmt.Errorf("创建分析器构建目录失败：%w", err)
 	}
-	defer os.RemoveAll(targetDir)
+	defer func() { _ = os.RemoveAll(targetDir) }()
 	manifest := filepath.Join(root, "tools", "shell_command", "analyzer", "Cargo.toml")
 	cmd := exec.CommandContext(ctx, "cargo", "build", "--locked", "--manifest-path", manifest)
 	cmd.Dir = root
@@ -187,13 +187,13 @@ func copyFile(source string, target string) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	output, err := os.Create(target)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(output, input); err != nil {
-		output.Close()
+		_ = output.Close()
 		return err
 	}
 	return output.Close()

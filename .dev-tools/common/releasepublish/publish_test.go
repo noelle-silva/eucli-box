@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -477,8 +476,4 @@ func manifestForInput(t *testing.T, input PublishInput) types.ReleaseManifest {
 		t.Fatal(err)
 	}
 	return manifest
-}
-
-func escapedTag(tag string) string {
-	return url.PathEscape(tag)
 }

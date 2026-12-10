@@ -41,7 +41,9 @@ func run(ctx context.Context, args []string) error {
 	if *chain != "ok" && *chain != "gap" {
 		return fmt.Errorf("-chain 只接受 ok 或 gap")
 	}
-	registerHarnessSteps(*chain, *failAt, *verifyFailAt, *crashAt)
+	if err := registerHarnessSteps(*chain, *failAt, *verifyFailAt, *crashAt); err != nil {
+		return err
+	}
 	session, err := datamigration.Prepare(ctx, *dataDir, *target)
 	if err != nil {
 		return err
@@ -72,12 +74,14 @@ func run(ctx context.Context, args []string) error {
 }
 
 // registerHarnessSteps 登记测试迁移链；gap 只登记第一步。
-func registerHarnessSteps(chain string, failAt int, verifyFailAt int, crashAt int) {
-	register := datamigration.Register
-	register(stepOne(failAt, verifyFailAt, crashAt))
-	if chain == "ok" {
-		register(stepTwo(failAt, verifyFailAt, crashAt))
+func registerHarnessSteps(chain string, failAt int, verifyFailAt int, crashAt int) error {
+	if err := datamigration.Register(stepOne(failAt, verifyFailAt, crashAt)); err != nil {
+		return err
 	}
+	if chain == "ok" {
+		return datamigration.Register(stepTwo(failAt, verifyFailAt, crashAt))
+	}
+	return nil
 }
 
 func stepOne(failAt int, verifyFailAt int, crashAt int) datamigration.Step {

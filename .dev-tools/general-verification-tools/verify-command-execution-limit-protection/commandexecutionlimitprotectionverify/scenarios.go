@@ -2,6 +2,7 @@ package verify
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -110,9 +111,23 @@ func scenarioTreeTermination(ctx context.Context, fixture fixture) error {
 		if !alive {
 			return nil
 		}
-		time.Sleep(200 * time.Millisecond)
+		if err := waitForNextPoll(ctx); err != nil {
+			return err
+		}
 	}
 	return fmt.Errorf("child process %d survived provider tree termination", childPID)
+}
+
+// waitForNextPoll 等待下一次进程状态轮询；上下文取消时立即返回。
+func waitForNextPoll(ctx context.Context) error {
+	timer := time.NewTimer(200 * time.Millisecond)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }
 
 // processAlive 通过系统任务列表判断进程是否存在。
@@ -137,7 +152,8 @@ func processAlive(pid int) (bool, error) {
 	if err == nil {
 		return true, nil
 	}
-	if exitErr, ok := err.(*exec.ExitError); ok && exitErr.ExitCode() == 1 {
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return false, nil
 	}
 	return false, fmt.Errorf("kill -0: %w", err)

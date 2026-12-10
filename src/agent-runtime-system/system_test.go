@@ -4263,9 +4263,10 @@ func (f *fakeRuntimeTools) Prepare(ctx context.Context, scope types.ToolRunScope
 	decision.ActionID = action.ID
 	decision.ToolName = action.ToolName
 	planStatus := types.ToolPlanStatusReady
-	if decision.Status == types.PermissionStatusDenied {
+	switch decision.Status {
+	case types.PermissionStatusDenied:
 		planStatus = types.ToolPlanStatusDenied
-	} else if decision.Status == types.PermissionStatusNeedsConfirmation {
+	case types.PermissionStatusNeedsConfirmation:
 		planStatus = types.ToolPlanStatusNeedsConfirmation
 	}
 	return types.ToolRunPlan{ID: "plan-1", RoleID: scope.RoleID, Scope: scope, Action: action, Tool: types.ToolDefinition{ID: action.ToolName, Name: action.ToolName, Description: "tool", Type: "local"}, InvocationMode: action.InvocationMode, Decision: decision, PlanStatus: planStatus}, nil
@@ -4277,9 +4278,10 @@ func (f *fakeRuntimeTools) ApplyConfirmation(ctx context.Context, plan types.Too
 		decision = types.PermissionDecision{ID: plan.Decision.ID, ActionID: plan.Action.ID, ToolName: plan.Action.ToolName, Status: types.PermissionStatusAllowed}
 	}
 	plan.Decision = decision
-	if decision.Status == types.PermissionStatusDenied {
+	switch decision.Status {
+	case types.PermissionStatusDenied:
 		plan.PlanStatus = types.ToolPlanStatusDenied
-	} else {
+	default:
 		plan.PlanStatus = types.ToolPlanStatusReady
 	}
 	return plan, nil

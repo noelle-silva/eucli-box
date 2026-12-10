@@ -47,12 +47,13 @@ func (s *system) createSession(ctx context.Context, scope sessionScope, title st
 		UpdatedAt:  now,
 		LastActive: now,
 	}
-	if scope.Kind == sessionScopeGroup {
+	switch scope.Kind {
+	case sessionScopeGroup:
 		session.GroupID = scope.ID
-	} else if scope.Kind == sessionScopeWorkspace {
+	case sessionScopeWorkspace:
 		session.WorkspaceID = scope.WorkspaceID
 		session.RoleID = scope.RoleID
-	} else {
+	default:
 		session.RoleID = scope.ID
 	}
 	saved, err := s.persistSession(ctx, session, now)

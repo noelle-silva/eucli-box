@@ -41,8 +41,6 @@ type pluginOperationFixture struct {
 	sourceDir    string
 	dataRoot     string
 	server       *httptest.Server
-	manifest     types.ReleaseManifest
-	manifestJSON []byte
 	archiveBytes []byte
 	candidates   *fakePluginCandidates
 	realSystem   *system
@@ -127,10 +125,10 @@ func (f *pluginOperationFixture) makePluginCandidate(id string, version string, 
 		f.t.Fatalf("marshal manifest: %v", err)
 	}
 	files := map[string][]byte{
-		"manifest.json": manifestPayload,
-		"stub.json":     behaviorPayload,
-		binaryPath:      binaryPayload,
-		"config.json":   []byte("{}\n"),
+		"manifest.json":  manifestPayload,
+		"stub.json":      behaviorPayload,
+		binaryPath:       binaryPayload,
+		"config.json":    []byte("{}\n"),
 		"README.md":      []byte("# " + id + "\n"),
 		"changelog.json": []byte("{\"schemaVersion\":1,\"entries\":[{\"version\":\"" + version + "\",\"changes\":[\"测试版本。\"]}]}\n"),
 	}

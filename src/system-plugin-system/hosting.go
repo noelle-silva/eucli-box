@@ -76,7 +76,9 @@ func (s *system) watchResident(pluginID string, instance *session) {
 }
 
 func (s *system) restartResident(pluginID string) {
-	time.Sleep(restartDelay)
+	restartTimer := time.NewTimer(restartDelay)
+	<-restartTimer.C
+	restartTimer.Stop()
 	s.mu.Lock()
 	shuttingDown := s.shuttingDown
 	s.mu.Unlock()

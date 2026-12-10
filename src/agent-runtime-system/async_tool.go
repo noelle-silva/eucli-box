@@ -174,6 +174,23 @@ func (s *system) recoverPersistedAsyncToolTasks(ctx context.Context) {
 	if err != nil {
 		log.Printf("agent-runtime-system: 异步任务恢复跳过角色清单：%v", err)
 	}
+	s.recoverRoleAsyncToolTasks(ctx, roles)
+
+	groups, err := s.storage.ListChatGroups(ctx)
+	if err != nil {
+		log.Printf("agent-runtime-system: 异步任务恢复跳过群组清单：%v", err)
+	}
+	s.recoverGroupAsyncToolTasks(ctx, groups)
+
+	workspaces, err := s.storage.ListWorkspaces(ctx)
+	if err != nil {
+		log.Printf("agent-runtime-system: 异步任务恢复跳过工作区清单：%v", err)
+	}
+	s.recoverWorkspaceAsyncToolTasks(ctx, workspaces, roles)
+}
+
+// recoverRoleAsyncToolTasks 逐个角色恢复其普通会话中遗留的异步工具任务。
+func (s *system) recoverRoleAsyncToolTasks(ctx context.Context, roles []types.RoleSummary) {
 	for _, role := range roles {
 		roleID := strings.TrimSpace(role.ID)
 		if roleID == "" {
@@ -190,11 +207,10 @@ func (s *system) recoverPersistedAsyncToolTasks(ctx context.Context) {
 			}
 		}
 	}
+}
 
-	groups, err := s.storage.ListChatGroups(ctx)
-	if err != nil {
-		log.Printf("agent-runtime-system: 异步任务恢复跳过群组清单：%v", err)
-	}
+// recoverGroupAsyncToolTasks 逐个群组恢复其群组会话中遗留的异步工具任务。
+func (s *system) recoverGroupAsyncToolTasks(ctx context.Context, groups []types.ChatGroupSummary) {
 	for _, group := range groups {
 		groupID := strings.TrimSpace(group.ID)
 		if groupID == "" {
@@ -211,11 +227,10 @@ func (s *system) recoverPersistedAsyncToolTasks(ctx context.Context) {
 			}
 		}
 	}
+}
 
-	workspaces, err := s.storage.ListWorkspaces(ctx)
-	if err != nil {
-		log.Printf("agent-runtime-system: 异步任务恢复跳过工作区清单：%v", err)
-	}
+// recoverWorkspaceAsyncToolTasks 按工作区与角色的组合恢复工作区会话中遗留的异步工具任务。
+func (s *system) recoverWorkspaceAsyncToolTasks(ctx context.Context, workspaces []types.WorkspaceSummary, roles []types.RoleSummary) {
 	for _, workspace := range workspaces {
 		workspaceID := strings.TrimSpace(workspace.ID)
 		if workspaceID == "" {
@@ -226,16 +241,20 @@ func (s *system) recoverPersistedAsyncToolTasks(ctx context.Context) {
 			if roleID == "" {
 				continue
 			}
-			sessions, err := s.storage.ListWorkspaceSessions(ctx, workspaceID, roleID)
-			if err != nil {
-				log.Printf("agent-runtime-system: 异步任务恢复跳过工作区 %s/角色 %s 的会话清单：%v", workspaceID, roleID, err)
-				continue
-			}
-			for _, summary := range sessions {
-				if err := s.recoverPersistedAsyncToolSession(ctx, types.AsyncToolTask{RoleID: roleID, WorkspaceID: workspaceID, SessionID: summary.ID}); err != nil {
-					log.Printf("agent-runtime-system: 异步任务恢复跳过工作区会话 %s/%s/%s：%v", workspaceID, roleID, summary.ID, err)
-				}
-			}
+			s.recoverWorkspaceRoleAsyncToolTasks(ctx, workspaceID, roleID)
+		}
+	}
+}
+
+func (s *system) recoverWorkspaceRoleAsyncToolTasks(ctx context.Context, workspaceID string, roleID string) {
+	sessions, err := s.storage.ListWorkspaceSessions(ctx, workspaceID, roleID)
+	if err != nil {
+		log.Printf("agent-runtime-system: 异步任务恢复跳过工作区 %s/角色 %s 的会话清单：%v", workspaceID, roleID, err)
+		return
+	}
+	for _, summary := range sessions {
+		if err := s.recoverPersistedAsyncToolSession(ctx, types.AsyncToolTask{RoleID: roleID, WorkspaceID: workspaceID, SessionID: summary.ID}); err != nil {
+			log.Printf("agent-runtime-system: 异步任务恢复跳过工作区会话 %s/%s/%s：%v", workspaceID, roleID, summary.ID, err)
 		}
 	}
 }

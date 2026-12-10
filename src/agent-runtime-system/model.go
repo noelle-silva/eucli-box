@@ -218,45 +218,9 @@ func (s *system) callModelStream(ctx context.Context, record *runRecord, request
 	response, err := s.providers.CompleteStream(ctx, request, func(event types.ModelStreamEvent) error {
 		switch event.Type {
 		case types.ModelStreamEventContentDelta:
-			content := event.Content
-			if content == record.streamContent {
-				return nil
-			}
-			record.modelTiming.markContent(time.Now().UTC())
-			record.streamContent = content
-			_, hadAssistant := activeRunAssistant(record)
-			updateRunAssistantContent(record, content)
-			if err := s.setRunMessageIDs(record.runID, record.inputMessageID, record.lastMessageID); err != nil {
-				return err
-			}
-			if !hadAssistant {
-				if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
-					return err
-				}
-			}
-			s.publishAssistantMessageDelta(record)
-			return nil
+			return s.applyStreamContentDelta(ctx, record, event)
 		case types.ModelStreamEventReasoningDelta:
-			reasoning := event.Reasoning
-			if reasoning == record.streamReasoning && event.ReasoningSignature == record.streamReasoningSignature && event.ReasoningData == record.streamReasoningData {
-				return nil
-			}
-			record.modelTiming.markReasoning(time.Now().UTC())
-			record.streamReasoning = reasoning
-			record.streamReasoningSignature = event.ReasoningSignature
-			record.streamReasoningData = event.ReasoningData
-			_, hadAssistant := activeRunAssistant(record)
-			updateRunAssistantReasoning(record, reasoning, event.ReasoningSource, event.ReasoningSignature, event.ReasoningData)
-			if err := s.setRunMessageIDs(record.runID, record.inputMessageID, record.lastMessageID); err != nil {
-				return err
-			}
-			if !hadAssistant {
-				if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
-					return err
-				}
-			}
-			s.publishAssistantMessageDelta(record)
-			return nil
+			return s.applyStreamReasoningDelta(ctx, record, event)
 		default:
 			return nil
 		}
@@ -264,6 +228,58 @@ func (s *system) callModelStream(ctx context.Context, record *runRecord, request
 	if err != nil {
 		return types.ModelResponse{}, runtimeProviderFailed("failed to stream model request", err)
 	}
+	applyStreamFallbacks(&response, record)
+	return response, nil
+}
+
+// applyStreamContentDelta 把一次内容增量落到运行中的助手消息上。
+func (s *system) applyStreamContentDelta(ctx context.Context, record *runRecord, event types.ModelStreamEvent) error {
+	content := event.Content
+	if content == record.streamContent {
+		return nil
+	}
+	record.modelTiming.markContent(time.Now().UTC())
+	record.streamContent = content
+	_, hadAssistant := activeRunAssistant(record)
+	updateRunAssistantContent(record, content)
+	if err := s.setRunMessageIDs(record.runID, record.inputMessageID, record.lastMessageID); err != nil {
+		return err
+	}
+	if !hadAssistant {
+		if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
+			return err
+		}
+	}
+	s.publishAssistantMessageDelta(record)
+	return nil
+}
+
+// applyStreamReasoningDelta 把一次推理增量落到运行中的助手消息上。
+func (s *system) applyStreamReasoningDelta(ctx context.Context, record *runRecord, event types.ModelStreamEvent) error {
+	reasoning := event.Reasoning
+	if reasoning == record.streamReasoning && event.ReasoningSignature == record.streamReasoningSignature && event.ReasoningData == record.streamReasoningData {
+		return nil
+	}
+	record.modelTiming.markReasoning(time.Now().UTC())
+	record.streamReasoning = reasoning
+	record.streamReasoningSignature = event.ReasoningSignature
+	record.streamReasoningData = event.ReasoningData
+	_, hadAssistant := activeRunAssistant(record)
+	updateRunAssistantReasoning(record, reasoning, event.ReasoningSource, event.ReasoningSignature, event.ReasoningData)
+	if err := s.setRunMessageIDs(record.runID, record.inputMessageID, record.lastMessageID); err != nil {
+		return err
+	}
+	if !hadAssistant {
+		if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
+			return err
+		}
+	}
+	s.publishAssistantMessageDelta(record)
+	return nil
+}
+
+// applyStreamFallbacks 用流式累计内容补齐供应商响应中缺失的同类字段。
+func applyStreamFallbacks(response *types.ModelResponse, record *runRecord) {
 	if strings.TrimSpace(response.Content) == "" && strings.TrimSpace(record.streamContent) != "" {
 		response.Content = record.streamContent
 	}
@@ -276,17 +292,6 @@ func (s *system) callModelStream(ctx context.Context, record *runRecord, request
 	if strings.TrimSpace(response.ReasoningData) == "" && strings.TrimSpace(record.streamReasoningData) != "" {
 		response.ReasoningData = record.streamReasoningData
 	}
-	return response, nil
-}
-
-func streamContentDelta(previous string, current string) string {
-	if previous == "" {
-		return current
-	}
-	if strings.HasPrefix(current, previous) {
-		return strings.TrimPrefix(current, previous)
-	}
-	return current
 }
 
 func (s *system) modelMessages(ctx context.Context, record *runRecord, roleContext types.RoleContext) ([]types.PromptMessage, error) {

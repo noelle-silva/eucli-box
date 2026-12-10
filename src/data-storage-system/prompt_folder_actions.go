@@ -126,68 +126,93 @@ func (s *system) MovePromptFolder(ctx context.Context, scope string, ownerID str
 		return types.PromptFolderLibrary{}, storageInvalid("prompt folder already lives here: "+folderID, nil)
 	}
 	return s.mutatePromptFolders(ctx, scope, ownerID, func(library types.PromptFolderLibrary) (types.PromptFolderLibrary, error) {
-		if _, found := findPromptFolder(library, folderID); !found {
-			return types.PromptFolderLibrary{}, storageInvalid("prompt folder does not exist: "+folderID, nil)
-		}
-		targetKey := promptEntryKey(promptEntryKindFolder, folderID)
-		if toParentID != "" {
-			if _, found := findPromptFolder(library, toParentID); !found {
-				return types.PromptFolderLibrary{}, storageInvalid("prompt folder does not exist: "+toParentID, nil)
-			}
-			if toParentID == folderID || isPromptFolderDescendant(library, folderID, toParentID) {
-				return types.PromptFolderLibrary{}, storageInvalid("prompt folder cannot be moved into its own descendant: "+toParentID, nil)
-			}
-		}
-		if fromParentID == "" {
-			index := indexOfID(library.RootFolderIDs, folderID)
-			if index < 0 {
-				return types.PromptFolderLibrary{}, storageInvalid("prompt folder is not listed under root: "+folderID, nil)
-			}
-			library.RootFolderIDs = spliceIDs(library.RootFolderIDs, index, 1)
-			if next, removed := removeEntryKey(library.RootEntryOrder, targetKey); removed {
-				library.RootEntryOrder = next
-			}
-		} else {
-			detached := false
-			for position := range library.Folders {
-				parent := &library.Folders[position]
-				if parent.ID != fromParentID {
-					continue
-				}
-				index := indexOfID(parent.FolderIDs, folderID)
-				if index < 0 {
-					return types.PromptFolderLibrary{}, storageInvalid("prompt folder "+fromParentID+" does not contain: "+folderID, nil)
-				}
-				parent.FolderIDs = spliceIDs(parent.FolderIDs, index, 1)
-				if next, removed := removeEntryKey(parent.EntryOrder, targetKey); removed {
-					parent.EntryOrder = next
-				}
-				detached = true
-				break
-			}
-			if !detached {
-				return types.PromptFolderLibrary{}, storageInvalid("prompt folder does not exist: "+fromParentID, nil)
-			}
-		}
-		if toParentID == "" {
-			library.RootFolderIDs = append(library.RootFolderIDs, folderID)
-			library.RootEntryOrder = append(library.RootEntryOrder, targetKey)
-			return library, nil
-		}
-		for position := range library.Folders {
-			parent := &library.Folders[position]
-			if parent.ID != toParentID {
-				continue
-			}
-			if indexOfID(parent.FolderIDs, folderID) >= 0 {
-				return types.PromptFolderLibrary{}, storageInvalid("prompt folder "+toParentID+" already contains: "+folderID, nil)
-			}
-			parent.FolderIDs = append(parent.FolderIDs, folderID)
-			parent.EntryOrder = append(parent.EntryOrder, targetKey)
-			break
-		}
-		return library, nil
+		return movePromptFolderInLibrary(library, folderID, fromParentID, toParentID)
 	})
+}
+
+// movePromptFolderInLibrary 在收藏夹库内完成一次移动：校验目标、从来源摘下、挂到目标。
+func movePromptFolderInLibrary(library types.PromptFolderLibrary, folderID string, fromParentID string, toParentID string) (types.PromptFolderLibrary, error) {
+	if _, found := findPromptFolder(library, folderID); !found {
+		return types.PromptFolderLibrary{}, storageInvalid("prompt folder does not exist: "+folderID, nil)
+	}
+	targetKey := promptEntryKey(promptEntryKindFolder, folderID)
+	if err := validatePromptFolderMoveTarget(library, folderID, toParentID); err != nil {
+		return types.PromptFolderLibrary{}, err
+	}
+	if err := detachPromptFolder(&library, folderID, fromParentID, targetKey); err != nil {
+		return types.PromptFolderLibrary{}, err
+	}
+	if err := attachPromptFolder(&library, folderID, toParentID, targetKey); err != nil {
+		return types.PromptFolderLibrary{}, err
+	}
+	return library, nil
+}
+
+// validatePromptFolderMoveTarget 校验移动目标：目标必须存在，且不能是自身或其后代。
+func validatePromptFolderMoveTarget(library types.PromptFolderLibrary, folderID string, toParentID string) error {
+	if toParentID == "" {
+		return nil
+	}
+	if _, found := findPromptFolder(library, toParentID); !found {
+		return storageInvalid("prompt folder does not exist: "+toParentID, nil)
+	}
+	if toParentID == folderID || isPromptFolderDescendant(library, folderID, toParentID) {
+		return storageInvalid("prompt folder cannot be moved into its own descendant: "+toParentID, nil)
+	}
+	return nil
+}
+
+// detachPromptFolder 从指定父级摘下收藏夹的索引，空父级表示根级。
+func detachPromptFolder(library *types.PromptFolderLibrary, folderID string, fromParentID string, targetKey string) error {
+	if fromParentID == "" {
+		index := indexOfID(library.RootFolderIDs, folderID)
+		if index < 0 {
+			return storageInvalid("prompt folder is not listed under root: "+folderID, nil)
+		}
+		library.RootFolderIDs = spliceIDs(library.RootFolderIDs, index, 1)
+		if next, removed := removeEntryKey(library.RootEntryOrder, targetKey); removed {
+			library.RootEntryOrder = next
+		}
+		return nil
+	}
+	for position := range library.Folders {
+		parent := &library.Folders[position]
+		if parent.ID != fromParentID {
+			continue
+		}
+		index := indexOfID(parent.FolderIDs, folderID)
+		if index < 0 {
+			return storageInvalid("prompt folder "+fromParentID+" does not contain: "+folderID, nil)
+		}
+		parent.FolderIDs = spliceIDs(parent.FolderIDs, index, 1)
+		if next, removed := removeEntryKey(parent.EntryOrder, targetKey); removed {
+			parent.EntryOrder = next
+		}
+		return nil
+	}
+	return storageInvalid("prompt folder does not exist: "+fromParentID, nil)
+}
+
+// attachPromptFolder 把收藏夹索引挂到指定父级，空父级表示根级。
+func attachPromptFolder(library *types.PromptFolderLibrary, folderID string, toParentID string, targetKey string) error {
+	if toParentID == "" {
+		library.RootFolderIDs = append(library.RootFolderIDs, folderID)
+		library.RootEntryOrder = append(library.RootEntryOrder, targetKey)
+		return nil
+	}
+	for position := range library.Folders {
+		parent := &library.Folders[position]
+		if parent.ID != toParentID {
+			continue
+		}
+		if indexOfID(parent.FolderIDs, folderID) >= 0 {
+			return storageInvalid("prompt folder "+toParentID+" already contains: "+folderID, nil)
+		}
+		parent.FolderIDs = append(parent.FolderIDs, folderID)
+		parent.EntryOrder = append(parent.EntryOrder, targetKey)
+		return nil
+	}
+	return nil
 }
 
 // AddFolderToFolder 把收藏夹收藏到另一层：只加一处索引，别处引用不动；空 id 表示收进根级。
@@ -313,62 +338,90 @@ func (s *system) MovePromptToFolder(ctx context.Context, scope string, ownerID s
 		return types.PromptFolderLibrary{}, storageInvalid("prompt already lives here: "+promptID, nil)
 	}
 	return s.mutatePromptFolders(ctx, scope, ownerID, func(library types.PromptFolderLibrary) (types.PromptFolderLibrary, error) {
-		promptKey := promptEntryKey(promptEntryKindPrompt, promptID)
-		if toFolderID != "" {
-			found := false
-			for position := range library.Folders {
-				folder := &library.Folders[position]
-				if folder.ID != toFolderID {
-					continue
-				}
-				found = true
-				if slices.Contains(folder.PromptIDs, promptID) {
-					return types.PromptFolderLibrary{}, storageInvalid("prompt folder "+toFolderID+" already contains prompt: "+promptID, nil)
-				}
-			}
-			if !found {
-				return types.PromptFolderLibrary{}, storageInvalid("prompt folder does not exist: "+toFolderID, nil)
-			}
-		}
-		if fromFolderID != "" {
-			found := false
-			for position := range library.Folders {
-				folder := &library.Folders[position]
-				if folder.ID != fromFolderID {
-					continue
-				}
-				found = true
-				if !slices.Contains(folder.PromptIDs, promptID) {
-					return types.PromptFolderLibrary{}, storageInvalid("prompt folder "+fromFolderID+" does not contain prompt: "+promptID, nil)
-				}
-				remaining := make([]string, 0, len(folder.PromptIDs)-1)
-				for _, id := range folder.PromptIDs {
-					if id != promptID {
-						remaining = append(remaining, id)
-					}
-				}
-				folder.PromptIDs = remaining
-				if next, removed := removeEntryKey(folder.EntryOrder, promptKey); removed {
-					folder.EntryOrder = next
-				}
-			}
-			if !found {
-				return types.PromptFolderLibrary{}, storageInvalid("prompt folder does not exist: "+fromFolderID, nil)
-			}
-		}
-		if toFolderID != "" {
-			for position := range library.Folders {
-				folder := &library.Folders[position]
-				if folder.ID != toFolderID {
-					continue
-				}
-				folder.PromptIDs = append(folder.PromptIDs, promptID)
-				folder.EntryOrder = append(folder.EntryOrder, promptKey)
-				break
-			}
-		}
-		return library, nil
+		return movePromptToFolderInLibrary(library, promptID, fromFolderID, toFolderID)
 	})
+}
+
+// movePromptToFolderInLibrary 在收藏夹库内完成提示词移动：校验目标、从来源摘除、追加到目标。
+func movePromptToFolderInLibrary(library types.PromptFolderLibrary, promptID string, fromFolderID string, toFolderID string) (types.PromptFolderLibrary, error) {
+	promptKey := promptEntryKey(promptEntryKindPrompt, promptID)
+	if err := validatePromptMoveTarget(library, promptID, toFolderID); err != nil {
+		return types.PromptFolderLibrary{}, err
+	}
+	if err := detachPromptFromFolder(&library, promptID, fromFolderID, promptKey); err != nil {
+		return types.PromptFolderLibrary{}, err
+	}
+	attachPromptToFolder(&library, promptID, toFolderID, promptKey)
+	return library, nil
+}
+
+// validatePromptMoveTarget 校验目标收藏夹存在且尚未收录该提示词。
+func validatePromptMoveTarget(library types.PromptFolderLibrary, promptID string, toFolderID string) error {
+	if toFolderID == "" {
+		return nil
+	}
+	found := false
+	for _, folder := range library.Folders {
+		if folder.ID != toFolderID {
+			continue
+		}
+		found = true
+		if slices.Contains(folder.PromptIDs, promptID) {
+			return storageInvalid("prompt folder "+toFolderID+" already contains prompt: "+promptID, nil)
+		}
+	}
+	if !found {
+		return storageInvalid("prompt folder does not exist: "+toFolderID, nil)
+	}
+	return nil
+}
+
+// detachPromptFromFolder 从来源收藏夹摘除提示词索引与排序项，空来源表示无需摘除。
+func detachPromptFromFolder(library *types.PromptFolderLibrary, promptID string, fromFolderID string, promptKey string) error {
+	if fromFolderID == "" {
+		return nil
+	}
+	found := false
+	for position := range library.Folders {
+		folder := &library.Folders[position]
+		if folder.ID != fromFolderID {
+			continue
+		}
+		found = true
+		if !slices.Contains(folder.PromptIDs, promptID) {
+			return storageInvalid("prompt folder "+fromFolderID+" does not contain prompt: "+promptID, nil)
+		}
+		remaining := make([]string, 0, len(folder.PromptIDs)-1)
+		for _, id := range folder.PromptIDs {
+			if id != promptID {
+				remaining = append(remaining, id)
+			}
+		}
+		folder.PromptIDs = remaining
+		if next, removed := removeEntryKey(folder.EntryOrder, promptKey); removed {
+			folder.EntryOrder = next
+		}
+	}
+	if !found {
+		return storageInvalid("prompt folder does not exist: "+fromFolderID, nil)
+	}
+	return nil
+}
+
+// attachPromptToFolder 把提示词索引与排序项追加到目标收藏夹，空目标表示无需追加。
+func attachPromptToFolder(library *types.PromptFolderLibrary, promptID string, toFolderID string, promptKey string) {
+	if toFolderID == "" {
+		return
+	}
+	for position := range library.Folders {
+		folder := &library.Folders[position]
+		if folder.ID != toFolderID {
+			continue
+		}
+		folder.PromptIDs = append(folder.PromptIDs, promptID)
+		folder.EntryOrder = append(folder.EntryOrder, promptKey)
+		return
+	}
 }
 
 // RemovePromptFromFolder 把一条提示词移出收藏夹：只摘索引与顺序，本体一条不动。
@@ -451,23 +504,6 @@ func (s *system) mutatePromptFolders(ctx context.Context, scope string, ownerID 
 	return normalized, nil
 }
 
-// locatePromptFolder 找到某个收藏夹在父级清单中的位置：parentID 为空表示根级。
-func locatePromptFolder(library types.PromptFolderLibrary, folderID string) (string, int, bool) {
-	for index, id := range library.RootFolderIDs {
-		if id == folderID {
-			return "", index, true
-		}
-	}
-	for _, folder := range library.Folders {
-		for index, id := range folder.FolderIDs {
-			if id == folderID {
-				return folder.ID, index, true
-			}
-		}
-	}
-	return "", 0, false
-}
-
 // spliceIDs 用 insert 替换 ids 中从 at 开始的一段落，返回新切片。
 func spliceIDs(ids []string, at int, count int, insert ...string) []string {
 	result := make([]string, 0, len(ids)-count+len(insert))
@@ -475,24 +511,6 @@ func spliceIDs(ids []string, at int, count int, insert ...string) []string {
 	result = append(result, insert...)
 	result = append(result, ids[at+count:]...)
 	return result
-}
-
-// sameIDSet 判定两份清单是否同一集合（顺序无关，数量一致）。
-func sameIDSet(order []string, existing []string) bool {
-	if len(order) != len(existing) {
-		return false
-	}
-	counts := make(map[string]int, len(existing))
-	for _, id := range existing {
-		counts[id]++
-	}
-	for _, id := range order {
-		if counts[id] == 0 {
-			return false
-		}
-		counts[id]--
-	}
-	return true
 }
 
 // findPromptFolder 按 id 找收藏夹。

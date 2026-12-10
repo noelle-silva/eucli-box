@@ -361,13 +361,6 @@ func candidate(kind string, id string, version string) *releasecheck.ReleaseCand
 	}
 }
 
-func localCandidate(kind string, id string, version string) *releasecheck.ReleaseCandidate {
-	result := candidate(kind, id, version)
-	result.Local = true
-	result.ReleaseURL = ""
-	return result
-}
-
 func compatibility(minimum string, maximum string) types.EucliBoxCompatibility {
 	return types.EucliBoxCompatibility{MinimumVersion: minimum, MaximumVersionExclusive: maximum}
 }

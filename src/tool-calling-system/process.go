@@ -244,24 +244,7 @@ func (s *system) finishToolProcess(control *toolcontrol.Server, process *toolPro
 	if control != nil {
 		_ = control.Close()
 	}
-	var waitErr error
-	terminationError := ""
-	if event.Kind == toolEventProcessExited {
-		waitErr = event.Err
-	} else if terminate {
-		if err := process.terminateTree(); err != nil {
-			terminationError = err.Error()
-		}
-		var exited bool
-		waitErr, exited = process.waitForExit(toolTerminationWait)
-		if !exited {
-			if terminationError == "" {
-				terminationError = "process did not exit after termination"
-			}
-		} else {
-			terminationError = ""
-		}
-	}
+	terminationError, waitErr := settleToolProcessTermination(process, event, terminate)
 	process.mu.Lock()
 	stdout := append([]byte(nil), process.stdout.Bytes()...)
 	stderr := append([]byte(nil), process.stderr.Bytes()...)
@@ -270,6 +253,35 @@ func (s *system) finishToolProcess(control *toolcontrol.Server, process *toolPro
 	if terminationError != "" {
 		outcome.FailureError = errors.New(terminationError)
 	}
+	applyProtocolFailure(&outcome, event, control, handshakeCompleted, waitErr)
+	applyEventFailure(&outcome, event, stderr)
+	return outcome
+}
+
+// settleToolProcessTermination 在需要时终止进程树并等待退出，返回终止错误文本与退出错误。
+func settleToolProcessTermination(process *toolProcess, event toolProcessEvent, terminate bool) (string, error) {
+	if event.Kind == toolEventProcessExited {
+		return "", event.Err
+	}
+	if !terminate {
+		return "", nil
+	}
+	terminationError := ""
+	if err := process.terminateTree(); err != nil {
+		terminationError = err.Error()
+	}
+	waitErr, exited := process.waitForExit(toolTerminationWait)
+	if exited {
+		return "", waitErr
+	}
+	if terminationError == "" {
+		terminationError = "process did not exit after termination"
+	}
+	return terminationError, waitErr
+}
+
+// applyProtocolFailure 按事件与握手状态补齐协议层失败事实。
+func applyProtocolFailure(outcome *toolProcessOutcome, event toolProcessEvent, control *toolcontrol.Server, handshakeCompleted bool, waitErr error) {
 	if event.Kind == toolEventProcessExited && event.FailureKind == "" && control != nil && !handshakeCompleted && waitErr == nil {
 		outcome.FailureKind = "tool_protocol_failed"
 		if outcome.FailureError == nil {
@@ -281,15 +293,19 @@ func (s *system) finishToolProcess(control *toolcontrol.Server, process *toolPro
 	if event.Kind == toolEventWatchdogFailed && outcome.FailureKind == "" {
 		outcome.FailureKind = "tool_protocol_failed"
 	}
-	if outcome.FailureKind != "" {
-		if stderrText := strings.TrimSpace(string(stderr)); stderrText != "" {
-			outcome.FailureError = errors.Join(outcome.FailureError, errors.New(stderrText))
-		}
-		if event.Err != nil {
-			outcome.FailureError = errors.Join(outcome.FailureError, event.Err)
-		}
+}
+
+// applyEventFailure 把标准错误输出与事件错误并入已判定失败的结局。
+func applyEventFailure(outcome *toolProcessOutcome, event toolProcessEvent, stderr []byte) {
+	if outcome.FailureKind == "" {
+		return
 	}
-	return outcome
+	if stderrText := strings.TrimSpace(string(stderr)); stderrText != "" {
+		outcome.FailureError = errors.Join(outcome.FailureError, errors.New(stderrText))
+	}
+	if event.Err != nil {
+		outcome.FailureError = errors.Join(outcome.FailureError, event.Err)
+	}
 }
 
 // reportedToolFailure 从工具在控制通道握手完成前输出的 ToolExecutionOutput
@@ -363,16 +379,4 @@ func replaceEnvironment(base []string, replacements map[string]string) []string 
 		result = append(result, key+"="+value)
 	}
 	return result
-}
-
-func stopTimer(timer *time.Timer) {
-	if timer == nil {
-		return
-	}
-	if !timer.Stop() {
-		select {
-		case <-timer.C:
-		default:
-		}
-	}
 }

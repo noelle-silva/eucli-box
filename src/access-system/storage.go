@@ -97,7 +97,7 @@ func atomicWriteJSON(target string, value any) error {
 		return fmt.Errorf("建立访问设置临时文件失败：%w", err)
 	}
 	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
+	defer func() { _ = os.Remove(temporaryPath) }()
 	if _, err := temporary.Write(payload); err != nil {
 		_ = temporary.Close()
 		return fmt.Errorf("写入访问设置临时文件失败：%w", err)

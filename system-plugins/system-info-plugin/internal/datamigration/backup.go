@@ -188,6 +188,24 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 	for _, file := range manifest.Files {
 		manifestPaths[file.Path] = true
 	}
+	if err := restoreBackupFiles(ctx, dataDir, dataBackupDir, manifest); err != nil {
+		return err
+	}
+	extraFiles, extraDirs, err := collectExtraneousEntries(ctx, dataDir, scope, manifestPaths)
+	if err != nil {
+		return err
+	}
+	if err := removeExtraneousFiles(dataDir, extraFiles); err != nil {
+		return err
+	}
+	if err := removeEmptyDirectories(dataDir, extraDirs); err != nil {
+		return err
+	}
+	return verifyRestoredFiles(dataDir, manifest)
+}
+
+// restoreBackupFiles 把备份清单中的文件逐个写回数据目录。
+func restoreBackupFiles(ctx context.Context, dataDir string, dataBackupDir string, manifest backupManifest) error {
 	for _, file := range manifest.Files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -198,9 +216,14 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 			return fmt.Errorf("failed to restore %s: %w", file.Path, err)
 		}
 	}
+	return nil
+}
+
+// collectExtraneousEntries 遍历数据目录，收集范围内不在清单中的文件与覆盖到的目录。
+func collectExtraneousEntries(ctx context.Context, dataDir string, scope []string, manifestPaths map[string]bool) ([]string, []string, error) {
 	extraFiles := make([]string, 0)
 	extraDirs := make([]string, 0)
-	err = filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -235,13 +258,23 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("failed to walk data directory for restore: %w", err)
+		return nil, nil, fmt.Errorf("failed to walk data directory for restore: %w", err)
 	}
+	return extraFiles, extraDirs, nil
+}
+
+// removeExtraneousFiles 删除范围内不在清单中的文件。
+func removeExtraneousFiles(dataDir string, extraFiles []string) error {
 	for _, slashPath := range extraFiles {
 		if err := os.Remove(filepath.Join(dataDir, filepath.FromSlash(slashPath))); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("failed to remove extra file %s: %w", slashPath, err)
 		}
 	}
+	return nil
+}
+
+// removeEmptyDirectories 从深到浅删除范围内已清空的目录。
+func removeEmptyDirectories(dataDir string, extraDirs []string) error {
 	sort.Slice(extraDirs, func(i int, j int) bool {
 		return strings.Count(extraDirs[i], "/") > strings.Count(extraDirs[j], "/")
 	})
@@ -264,6 +297,11 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 			return fmt.Errorf("failed to remove extra directory %s: %w", slashPath, err)
 		}
 	}
+	return nil
+}
+
+// verifyRestoredFiles 逐文件核对恢复结果与备份清单一致。
+func verifyRestoredFiles(dataDir string, manifest backupManifest) error {
 	for _, file := range manifest.Files {
 		digest, err := fileSHA256(filepath.Join(dataDir, filepath.FromSlash(file.Path)))
 		if err != nil {
@@ -336,7 +374,7 @@ func copyFileWithHash(source string, target string) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-*")
 	if err != nil {
 		return "", 0, err
@@ -371,7 +409,7 @@ func copyFileAtomic(source string, target string) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-*")
 	if err != nil {
 		return err
@@ -398,7 +436,7 @@ func fileSHA256(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	digest := sha256.New()
 	if _, err := io.Copy(digest, file); err != nil {
 		return "", err

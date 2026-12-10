@@ -8,8 +8,8 @@ import (
 func formatContent(response searchResponse, request searchRequest) (string, bool) {
 	var builder strings.Builder
 	builder.WriteString("## Web Search Results\n\n")
-	builder.WriteString(fmt.Sprintf("Provider: `%s`  \n", response.Provider))
-	builder.WriteString(fmt.Sprintf("Query: `%s`\n\n", response.Query))
+	fmt.Fprintf(&builder, "Provider: `%s`  \n", response.Provider)
+	fmt.Fprintf(&builder, "Query: `%s`\n\n", response.Query)
 	if strings.TrimSpace(response.Answer) != "" {
 		builder.WriteString("### Answer\n\n")
 		builder.WriteString(strings.TrimSpace(response.Answer))
@@ -23,12 +23,12 @@ func formatContent(response searchResponse, request searchRequest) (string, bool
 	for index, result := range response.Results {
 		title := firstNonEmpty(result.Title, result.URL, "Untitled")
 		if result.URL != "" {
-			builder.WriteString(fmt.Sprintf("%d. [%s](%s)\n", index+1, escapeMarkdownLinkText(title), result.URL))
+			fmt.Fprintf(&builder, "%d. [%s](%s)\n", index+1, escapeMarkdownLinkText(title), result.URL)
 		} else {
-			builder.WriteString(fmt.Sprintf("%d. %s\n", index+1, title))
+			fmt.Fprintf(&builder, "%d. %s\n", index+1, title)
 		}
 		if result.Score != nil {
-			builder.WriteString(fmt.Sprintf("   Score: %.4f\n", *result.Score))
+			fmt.Fprintf(&builder, "   Score: %.4f\n", *result.Score)
 		}
 		if strings.TrimSpace(result.Snippet) != "" {
 			builder.WriteString("   ")

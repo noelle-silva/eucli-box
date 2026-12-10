@@ -37,132 +37,180 @@ type searchRequest struct {
 }
 
 func parseRequest(input types.ToolExecutionInput, config Config) (searchRequest, error) {
+	var request searchRequest
+	if err := parseRequestCore(input, config, &request); err != nil {
+		return searchRequest{}, err
+	}
+	if err := parseSearchOptions(input, &request); err != nil {
+		return searchRequest{}, err
+	}
+	if err := parseSearchFilters(input, &request); err != nil {
+		return searchRequest{}, err
+	}
+	return request, nil
+}
+
+// parseRequestCore 解析必填查询、供应方与输出规模约束。
+func parseRequestCore(input types.ToolExecutionInput, config Config, request *searchRequest) error {
 	query, err := stringArgument(input.Arguments, "query", true)
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	provider, err := mergedString(input, "provider")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if strings.TrimSpace(provider) == "" {
 		provider = config.DefaultProvider
 	}
 	description, err := mergedString(input, "description")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	maxResults, err := mergedInt(input, "maxResults", config.Limits.DefaultMaxResults)
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if maxResults <= 0 || maxResults > config.Limits.MaxResults {
-		return searchRequest{}, fmt.Errorf("maxResults must be between 1 and %d", config.Limits.MaxResults)
+		return fmt.Errorf("maxResults must be between 1 and %d", config.Limits.MaxResults)
 	}
 	timeoutMs, err := intArgument(input.Arguments, "timeoutMs", 0)
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if timeoutMs < 0 {
-		return searchRequest{}, fmt.Errorf("timeoutMs must not be negative")
+		return fmt.Errorf("timeoutMs must not be negative")
 	}
 	maxOutputChars, err := mergedInt(input, "maxOutputChars", config.Limits.MaxOutputChars)
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if maxOutputChars <= 0 || maxOutputChars > config.Limits.MaxOutputChars {
-		return searchRequest{}, fmt.Errorf("maxOutputChars must be between 1 and %d", config.Limits.MaxOutputChars)
+		return fmt.Errorf("maxOutputChars must be between 1 and %d", config.Limits.MaxOutputChars)
 	}
 	includeContent, err := mergedBool(input, "includeContent", false)
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
+	request.Query = query
+	request.Provider = provider
+	request.Description = description
+	request.MaxResults = maxResults
+	request.TimeoutMs = timeoutMs
+	request.MaxOutputChars = maxOutputChars
+	request.IncludeContent = includeContent
+	return nil
+}
+
+// parseSearchOptions 解析检索深度、主题与附加内容开关。
+func parseSearchOptions(input types.ToolExecutionInput, request *searchRequest) error {
 	searchDepth, err := mergedString(input, "searchDepth")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if strings.TrimSpace(searchDepth) == "" {
 		searchDepth = "basic"
 	}
 	if !oneOf(searchDepth, "ultra-fast", "fast", "basic", "advanced") {
-		return searchRequest{}, fmt.Errorf("searchDepth must be one of ultra-fast, fast, basic, advanced")
+		return fmt.Errorf("searchDepth must be one of ultra-fast, fast, basic, advanced")
 	}
 	topic, err := mergedString(input, "topic")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if strings.TrimSpace(topic) == "" {
 		topic = "general"
 	}
 	if !oneOf(topic, "general", "news", "finance") {
-		return searchRequest{}, fmt.Errorf("topic must be one of general, news, finance")
+		return fmt.Errorf("topic must be one of general, news, finance")
 	}
 	includeAnswer, err := mergedBool(input, "includeAnswer", false)
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	includeImages, err := mergedBool(input, "includeImages", false)
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	includeImageDescriptions, err := mergedBool(input, "includeImageDescriptions", false)
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	includeRawContent, err := mergedString(input, "includeRawContent")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if includeRawContent != "" && !oneOf(includeRawContent, "text", "markdown") {
-		return searchRequest{}, fmt.Errorf("includeRawContent must be text or markdown")
+		return fmt.Errorf("includeRawContent must be text or markdown")
 	}
+	request.SearchDepth = searchDepth
+	request.Topic = topic
+	request.IncludeAnswer = includeAnswer
+	request.IncludeImages = includeImages
+	request.IncludeImageDescriptions = includeImageDescriptions
+	request.IncludeRawContent = includeRawContent
+	return nil
+}
+
+// parseSearchFilters 解析范围、时间与其他检索过滤条件。
+func parseSearchFilters(input types.ToolExecutionInput, request *searchRequest) error {
 	country, err := mergedString(input, "country")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	timeRange, err := mergedString(input, "timeRange")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if timeRange != "" && !oneOf(timeRange, "day", "week", "month", "year", "d", "w", "m", "y") {
-		return searchRequest{}, fmt.Errorf("timeRange must be one of day, week, month, year, d, w, m, y")
+		return fmt.Errorf("timeRange must be one of day, week, month, year, d, w, m, y")
 	}
 	startDate, err := mergedString(input, "startDate")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	endDate, err := mergedString(input, "endDate")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	domain, err := mergedString(input, "domain")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	tag, err := mergedString(input, "tag")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	contentTypes, err := mergedStringList(input, "contentTypes")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	zone, err := mergedString(input, "zone")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	if zone != "" && !oneOf(zone, "cn", "intl") {
-		return searchRequest{}, fmt.Errorf("zone must be cn or intl")
+		return fmt.Errorf("zone must be cn or intl")
 	}
 	language, err := mergedString(input, "language")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
 	params, err := mergedObject(input, "params")
 	if err != nil {
-		return searchRequest{}, err
+		return err
 	}
-	return searchRequest{Provider: provider, Query: query, Description: description, MaxResults: maxResults, TimeoutMs: timeoutMs, MaxOutputChars: maxOutputChars, IncludeContent: includeContent, SearchDepth: searchDepth, Topic: topic, IncludeAnswer: includeAnswer, IncludeImages: includeImages, IncludeImageDescriptions: includeImageDescriptions, IncludeRawContent: includeRawContent, Country: country, TimeRange: timeRange, StartDate: startDate, EndDate: endDate, Domain: domain, Tag: tag, ContentTypes: contentTypes, Zone: zone, Language: language, Params: params}, nil
+	request.Country = country
+	request.TimeRange = timeRange
+	request.StartDate = startDate
+	request.EndDate = endDate
+	request.Domain = domain
+	request.Tag = tag
+	request.ContentTypes = contentTypes
+	request.Zone = zone
+	request.Language = language
+	request.Params = params
+	return nil
 }
 
 func mergedString(input types.ToolExecutionInput, key string) (string, error) {

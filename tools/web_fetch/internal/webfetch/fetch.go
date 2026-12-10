@@ -166,7 +166,7 @@ func readBody(response *fhttp.Response, profileName string, config Config) (fetc
 // readCapped 最多读取 maxResponseBytes 字节。声明长度超过上限时立即拒绝；
 // 流式读取超过上限时截断并如实标记，不把已读到的有界内容丢掉。
 func readCapped(response *fhttp.Response, config Config) ([]byte, bool, error) {
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if declared := response.Header.Get("Content-Length"); declared != "" {
 		if length, err := parseContentLength(declared); err == nil && length > int64(config.MaxResponseBytes) {
 			return nil, false, fmt.Errorf("response exceeds the maximum of %d bytes", config.MaxResponseBytes)

@@ -130,11 +130,11 @@ pub fn extract_paths(command: &str, args: &[String]) -> Vec<String> {
                         continue;
                     }
                     found_non_global = true;
-                    if path_flags.contains(&arg.as_str()) || newer_pattern.is_match(&arg) {
-                        if i + 1 < args.len() {
-                            paths.push(args[i + 1].clone());
-                            i += 1;
-                        }
+                    if (path_flags.contains(&arg.as_str()) || newer_pattern.is_match(&arg))
+                        && i + 1 < args.len()
+                    {
+                        paths.push(args[i + 1].clone());
+                        i += 1;
                     }
                     i += 1;
                     continue;
@@ -277,11 +277,11 @@ pub fn extract_paths(command: &str, args: &[String]) -> Vec<String> {
             paths
         }
         "git" => {
-            if args.first().map(String::as_str) == Some("diff") {
-                if args.contains(&"--no-index".to_string()) {
-                    let file_paths = filter_out_flags(&args[1..]);
-                    return file_paths.into_iter().take(2).collect();
-                }
+            if args.first().map(String::as_str) == Some("diff")
+                && args.contains(&"--no-index".to_string())
+            {
+                let file_paths = filter_out_flags(&args[1..]);
+                return file_paths.into_iter().take(2).collect();
             }
             Vec::new()
         }
@@ -299,7 +299,7 @@ use regex::Regex;
 
 /// Claude's isDangerousRemovalPath (utils/permissions/pathValidation.ts).
 fn is_dangerous_removal_path(path: &str) -> bool {
-    let forward_slashed = path.replace(['\\', '/'], "/").replace("*", "*");
+    let forward_slashed = path.replace(['\\', '/'], "/");
     // Collapse runs: C:\\Windows -> C:/Windows.
     let mut collapsed = String::with_capacity(forward_slashed.len());
     let mut prev_slash = false;
@@ -346,10 +346,7 @@ fn is_dangerous_removal_path(path: &str) -> bool {
     }
     static DRIVE_CHILD: Lazy<Regex> =
         Lazy::new(|| Regex::new(r"^[A-Za-z]:/[^/]+$").unwrap());
-    if DRIVE_CHILD.is_match(&normalized_path) {
-        return true;
-    }
-    false
+    DRIVE_CHILD.is_match(&normalized_path)
 }
 
 fn home_dir() -> String {
@@ -378,7 +375,7 @@ fn is_absolute(path: &str) -> bool {
     std::path::Path::new(path).is_absolute()
         || (path.len() >= 3
             && path.as_bytes()[1] == b':'
-            && matches!(path.as_bytes()[0].to_ascii_uppercase(), b'A'..=b'Z'))
+            && path.as_bytes()[0].is_ascii_alphabetic())
 }
 
 fn expand_home(text: &str) -> String {
@@ -446,15 +443,7 @@ pub fn collect_file_paths(
         }
         raw_args = out;
     } else {
-        raw_args = raw_args
-            .into_iter()
-            .filter(|a| {
-                if cmd_mode && a.starts_with('/') {
-                    return false;
-                }
-                !a.starts_with('-')
-            })
-            .collect();
+        raw_args.retain(|a| !(cmd_mode && a.starts_with('/')) && !a.starts_with('-'));
     }
     let mut items = Vec::new();
     let mut outside = Vec::new();
@@ -465,7 +454,7 @@ pub fn collect_file_paths(
             if prefix.is_empty() {
                 continue;
             }
-            if is_dynamic(&prefix, ps_mode) {
+            if is_dynamic(&prefix) {
                 continue;
             }
             items.push(prefix.clone());
@@ -495,18 +484,14 @@ fn glob_prefix(text: &str) -> Option<String> {
     }
 }
 
-fn is_dynamic(text: &str, ps: bool) -> bool {
+fn is_dynamic(text: &str) -> bool {
     if text.starts_with('(') || text.starts_with("@(") {
         return true;
     }
     if text.contains("$(") || text.contains("${") || text.contains('`') {
         return true;
     }
-    if ps {
-        text.contains('$')
-    } else {
-        text.contains('$')
-    }
+    text.contains('$')
 }
 
 /// OpenCode BashArity.prefix: longest matching prefix from the ARITY table.
@@ -580,7 +565,7 @@ pub fn analyze_command_impact(
                 continue;
             }
             let resolved = resolve_path(p, workdir);
-            let outside = !contains_path(&resolved, &workdir.trim_end_matches('/'));
+            let outside = !contains_path(&resolved, workdir.trim_end_matches('/'));
             items.push(crate::protocol::ImpactItem::new(resolved.clone(), "argument"));
             if let Some(last) = items.last_mut() {
                 last.outside_workdir = outside;
@@ -613,7 +598,7 @@ pub fn analyze_command_impact(
         let mut item = crate::protocol::ImpactItem::new(r.target.clone(), "redirect");
         let resolved = resolve_path(&item.path, workdir);
         item.path = resolved;
-        item.outside_workdir = !contains_path(&item.path, &workdir.trim_end_matches('/'));
+        item.outside_workdir = !contains_path(&item.path, workdir.trim_end_matches('/'));
         item.effects.push("write".into());
         items.push(item);
     }

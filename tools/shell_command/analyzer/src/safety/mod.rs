@@ -2,7 +2,7 @@
 //! - `is_known_safe_command`: known-safe whitelist (exec direct + bash -lc
 //!   compound + Windows PowerShell safelist).
 //! - `dangerous_command_match`: dangerous blacklist with wrapper unwrapping.
-//! Rules are shared by submodules to avoid git-global-option bypasses.
+//!   Rules are shared by submodules to avoid git-global-option bypasses.
 
 pub mod common;
 pub mod dangerous;

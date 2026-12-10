@@ -109,30 +109,6 @@ type assetItem struct {
 	ModifiedMs   float64  `json:"modifiedMs"`
 }
 
-// favoriteFolder 是收藏夹文档中的一个收藏夹。
-type favoriteFolder struct {
-	ID          string  `json:"id"`
-	Title       string  `json:"title"`
-	Description string  `json:"description"`
-	CreatedAtMs float64 `json:"createdAtMs"`
-	UpdatedAtMs float64 `json:"updatedAtMs"`
-}
-
-type favoriteItemRef struct {
-	ID       string `json:"id"`
-	FolderID string `json:"folderId"`
-	Kind     string `json:"kind"`
-	TargetID string `json:"targetId"`
-}
-
-type favoritesDoc struct {
-	Version        int                          `json:"version"`
-	RootFolderID   string                       `json:"rootFolderId"`
-	Folders        map[string]favoriteFolder    `json:"folders"`
-	RefsByFolderID map[string][]favoriteItemRef `json:"refsByFolderId"`
-	UpdatedAtMs    float64                      `json:"updatedAtMs"`
-}
-
 // favoriteWriteResult 是收藏夹语义写入口的公共结果视图。
 type favoriteWriteResult struct {
 	Version      float64 `json:"version"`

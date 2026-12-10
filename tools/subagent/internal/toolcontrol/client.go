@@ -37,11 +37,11 @@ func Connect(ctx context.Context, address string, token string) (*Client, error)
 	}
 	client := &Client{conn: conn, token: token, decoder: json.NewDecoder(conn), encoder: json.NewEncoder(conn), done: make(chan struct{}), pending: map[string]chan Message{}}
 	if err := setConnectionDeadline(conn, ctx); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, err
 	}
 	if err := client.write(Message{Version: ProtocolVersion, Type: MessageHello, Token: token}); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return nil, fmt.Errorf("write tool control hello: %w", err)
 	}
 	return client, nil

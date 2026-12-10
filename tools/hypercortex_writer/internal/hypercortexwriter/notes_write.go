@@ -335,7 +335,7 @@ func renderNoteWrite(heading string, result noteSaveResult) string {
 	if stamp := displayTime(result.Manifest.UpdatedAtMs); stamp != "" {
 		fmt.Fprintf(&builder, "- 更新时间：%s（updatedAtMs=%d）\n", stamp, int64(result.Manifest.UpdatedAtMs))
 	}
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result))))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result)))
 	if len(result.Manifest.FaceOrder) > 0 {
 		fmt.Fprintf(&builder, "- 面顺序：%s\n", strings.Join(result.Manifest.FaceOrder, "、"))
 	}
@@ -353,7 +353,7 @@ func renderPatchFace(result noteSaveResult, faceID string, replaceAll bool) stri
 	} else {
 		builder.WriteString("- 替换方式：唯一匹配\n")
 	}
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result))))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result)))
 	return builder.String()
 }
 
@@ -370,7 +370,7 @@ func renderUpdateNoteMetadata(dir string, result noteMetadataResult) string {
 	} else {
 		builder.WriteString("- 结果：已更新\n")
 	}
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(result.Version)))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(result.Version))
 	return builder.String()
 }
 

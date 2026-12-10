@@ -183,11 +183,21 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 	if err != nil {
 		return err
 	}
-	dataBackupDir := w.backupDataDir(runID)
+	if err := restoreBackupFiles(ctx, dataDir, w.backupDataDir(runID), manifest); err != nil {
+		return err
+	}
 	manifestPaths := make(map[string]bool, len(manifest.Files))
 	for _, file := range manifest.Files {
 		manifestPaths[file.Path] = true
 	}
+	if err := removeExtraneousEntries(ctx, dataDir, scope, manifestPaths); err != nil {
+		return err
+	}
+	return verifyRestoredFiles(dataDir, manifest)
+}
+
+// restoreBackupFiles 按备份清单把每个文件原子写回数据目录。
+func restoreBackupFiles(ctx context.Context, dataDir string, dataBackupDir string, manifest backupManifest) error {
 	for _, file := range manifest.Files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -198,31 +208,30 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 			return fmt.Errorf("failed to restore %s: %w", file.Path, err)
 		}
 	}
+	return nil
+}
+
+// removeExtraneousEntries 删除范围内不在备份清单中的文件，再按目录深度从深到浅删除空目录。
+func removeExtraneousEntries(ctx context.Context, dataDir string, scope []string, manifestPaths map[string]bool) error {
+	extraFiles, extraDirs, err := collectExtraneousEntries(ctx, dataDir, scope, manifestPaths)
+	if err != nil {
+		return fmt.Errorf("failed to walk data directory for restore: %w", err)
+	}
+	if err := removeExtraFiles(dataDir, extraFiles); err != nil {
+		return err
+	}
+	return removeExtraDirs(dataDir, extraDirs)
+}
+
+// collectExtraneousEntries 遍历数据目录，收集范围内不在清单中的文件与目录候选（/ 分隔的相对路径）。
+func collectExtraneousEntries(ctx context.Context, dataDir string, scope []string, manifestPaths map[string]bool) ([]string, []string, error) {
 	extraFiles := make([]string, 0)
 	extraDirs := make([]string, 0)
-	err = filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		info, err := entry.Info()
+	err := filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, walkErr error) error {
+		slashPath, err := inspectRestoreEntry(ctx, dataDir, path, entry, walkErr)
 		if err != nil {
 			return err
 		}
-		reparsePoint, err := isReparsePoint(path, info)
-		if err != nil {
-			return err
-		}
-		if reparsePoint {
-			return fmt.Errorf("data directory contains a reparse point: %s", path)
-		}
-		relative, err := filepath.Rel(dataDir, path)
-		if err != nil {
-			return err
-		}
-		slashPath := filepath.ToSlash(relative)
 		if entry.IsDir() {
 			if scopeContainsDir(scope, slashPath) {
 				extraDirs = append(extraDirs, slashPath)
@@ -235,13 +244,49 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("failed to walk data directory for restore: %w", err)
+		return nil, nil, err
 	}
+	return extraFiles, extraDirs, nil
+}
+
+// inspectRestoreEntry 校验单个扫描条目并返回 / 分隔的相对路径；符号链接与重解析点立即失败。
+func inspectRestoreEntry(ctx context.Context, dataDir string, path string, entry os.DirEntry, walkErr error) (string, error) {
+	if walkErr != nil {
+		return "", walkErr
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	info, err := entry.Info()
+	if err != nil {
+		return "", err
+	}
+	reparsePoint, err := isReparsePoint(path, info)
+	if err != nil {
+		return "", err
+	}
+	if reparsePoint {
+		return "", fmt.Errorf("data directory contains a reparse point: %s", path)
+	}
+	relative, err := filepath.Rel(dataDir, path)
+	if err != nil {
+		return "", err
+	}
+	return filepath.ToSlash(relative), nil
+}
+
+// removeExtraFiles 删除不在备份清单中的范围内文件。
+func removeExtraFiles(dataDir string, extraFiles []string) error {
 	for _, slashPath := range extraFiles {
 		if err := os.Remove(filepath.Join(dataDir, filepath.FromSlash(slashPath))); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("failed to remove extra file %s: %w", slashPath, err)
 		}
 	}
+	return nil
+}
+
+// removeExtraDirs 按目录深度从深到浅删除迁移新产生的空目录。
+func removeExtraDirs(dataDir string, extraDirs []string) error {
 	sort.Slice(extraDirs, func(i int, j int) bool {
 		return strings.Count(extraDirs[i], "/") > strings.Count(extraDirs[j], "/")
 	})
@@ -249,21 +294,34 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 		if slashPath == "." {
 			continue
 		}
-		target := filepath.Join(dataDir, filepath.FromSlash(slashPath))
-		entries, err := os.ReadDir(target)
-		if err != nil {
-			if os.IsNotExist(err) {
-				continue
-			}
-			return fmt.Errorf("failed to read extra directory %s: %w", slashPath, err)
-		}
-		if len(entries) > 0 {
-			continue
-		}
-		if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("failed to remove extra directory %s: %w", slashPath, err)
+		if err := removeEmptyDir(dataDir, slashPath); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+// removeEmptyDir 删除数据目录下仍为空的目标目录。
+func removeEmptyDir(dataDir string, slashPath string) error {
+	target := filepath.Join(dataDir, filepath.FromSlash(slashPath))
+	entries, err := os.ReadDir(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("failed to read extra directory %s: %w", slashPath, err)
+	}
+	if len(entries) > 0 {
+		return nil
+	}
+	if err := os.Remove(target); err != nil && !os.IsNotExist(err) {
+		return fmt.Errorf("failed to remove extra directory %s: %w", slashPath, err)
+	}
+	return nil
+}
+
+// verifyRestoredFiles 逐文件核对恢复结果与备份清单的 SHA-256。
+func verifyRestoredFiles(dataDir string, manifest backupManifest) error {
 	for _, file := range manifest.Files {
 		digest, err := fileSHA256(filepath.Join(dataDir, filepath.FromSlash(file.Path)))
 		if err != nil {
@@ -336,7 +394,7 @@ func copyFileWithHash(source string, target string) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-*")
 	if err != nil {
 		return "", 0, err
@@ -371,7 +429,7 @@ func copyFileAtomic(source string, target string) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-*")
 	if err != nil {
 		return err
@@ -398,7 +456,7 @@ func fileSHA256(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	digest := sha256.New()
 	if _, err := io.Copy(digest, file); err != nil {
 		return "", err

@@ -23,7 +23,7 @@ func decodeWithContext(ctx context.Context, conn net.Conn, decoder *json.Decoder
 	case decoded := <-result:
 		return decoded.message, decoded.err
 	case <-ctx.Done():
-		conn.Close()
+		_ = conn.Close()
 		return Message{}, ctx.Err()
 	}
 }

@@ -291,7 +291,7 @@ func renderFaceOrder(result noteSaveResult, dir string) string {
 	if len(result.Manifest.FaceOrder) > 0 {
 		fmt.Fprintf(&builder, "- 新面顺序：%s\n", strings.Join(result.Manifest.FaceOrder, "、"))
 	}
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result))))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result)))
 	return builder.String()
 }
 
@@ -307,7 +307,7 @@ func renderFaceSettings(result noteSaveResult, dir string, faceID string, settin
 	} else {
 		builder.WriteString("- 当前设置：（空）\n")
 	}
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result))))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result)))
 	return builder.String()
 }
 
@@ -369,7 +369,7 @@ func renderDeleteFace(result noteSaveResult, dir string, faceID string, mode str
 	} else {
 		builder.WriteString("- 删除方式：移入回收站（恢复需在 HyperCortex 界面侧的回收站操作）\n")
 	}
-	builder.WriteString(fmt.Sprintf("- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result))))
+	fmt.Fprintf(&builder, "- 版本（updatedAtMs）：%d\n", int64(noteResultVersion(result)))
 	return builder.String()
 }
 

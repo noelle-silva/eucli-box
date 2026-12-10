@@ -3,6 +3,7 @@ package datamigration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -531,8 +532,8 @@ func TestMigrationCrashIsRecoveredOnNextStart(t *testing.T) {
 	command := exec.Command(os.Args[0], "-test.run", "TestMigrationCrashIsRecoveredOnNextStart", "-test.v")
 	command.Env = append(os.Environ(), crashHelperEnv+"=1", crashHelperDataDirEnv+"="+dataDir)
 	_, err := command.CombinedOutput()
-	exitErr, ok := err.(*exec.ExitError)
-	if !ok || exitErr.ExitCode() != 17 {
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 17 {
 		t.Fatalf("helper exited with %v, want exit code 17", err)
 	}
 	w, wErr := newWorkspace(dataDir)

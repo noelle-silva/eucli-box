@@ -19,10 +19,6 @@ func intFact(key string, value int) resultFact {
 	return resultFact{Key: key, Value: strconv.Itoa(value)}
 }
 
-func int64Fact(key string, value int64) resultFact {
-	return resultFact{Key: key, Value: strconv.FormatInt(value, 10)}
-}
-
 func boolFact(key string, value bool) resultFact {
 	if value {
 		return resultFact{Key: key, Value: "true"}

@@ -41,7 +41,7 @@ func (c *client) do(prepared preparedRequest) (types.HTTPResponse, error) {
 		}
 		return types.HTTPResponse{}, classifyRequestError(err)
 	}
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return normalizeResponse(resp, prepared.started, monitor)
 }
 
@@ -59,7 +59,7 @@ func (c *client) doStream(prepared preparedRequest, onChunk types.HTTPStreamHand
 		return types.HTTPResponse{}, classifyRequestError(err)
 	}
 	monitor.touch()
-	defer resp.Body.Close()
+	defer func() { _ = resp.Body.Close() }()
 	return normalizeStreamResponse(resp, prepared.started, onChunk, monitor)
 }
 

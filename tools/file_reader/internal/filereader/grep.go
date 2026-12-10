@@ -92,30 +92,13 @@ func runGrep(ctx context.Context, input types.ToolExecutionInput, config Config,
 			return failure("grep file", err, metadata)
 		}
 	} else {
-		walkErr := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
-			if err != nil {
+		walkErr := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
 				collector.Skipped++
-				return nil
+			} else if err := walkGrepEntry(ctx, path, entry, root, showHidden, compiled, includeMatcher, config, policy, collector); err != nil {
+				return err
 			}
-			if ctx.Err() != nil {
-				return ctx.Err()
-			}
-			if path == root {
-				return nil
-			}
-			if entry.IsDir() {
-				if shouldSkipWalkDir(entry.Name(), showHidden) {
-					return filepath.SkipDir
-				}
-				return nil
-			}
-			if !showHidden && isHiddenName(entry.Name()) {
-				return nil
-			}
-			if collector.Truncated {
-				return filepath.SkipAll
-			}
-			return grepFile(path, root, compiled, includeMatcher, config, policy, collector)
+			return nil
 		})
 		if walkErr != nil {
 			return failure("grep files", walkErr, metadata)
@@ -135,7 +118,7 @@ func runGrep(ctx context.Context, input types.ToolExecutionInput, config Config,
 		if truncated {
 			lineTruncated = true
 		}
-		builder.WriteString(fmt.Sprintf("%d: %s:%d: %s\n", index+1, filepath.ToSlash(match.Path), match.Line, line))
+		fmt.Fprintf(&builder, "%d: %s:%d: %s\n", index+1, filepath.ToSlash(match.Path), match.Line, line)
 	}
 	facts := []resultFact{
 		intFact("resultsCount", len(matches)),
@@ -155,6 +138,29 @@ func runGrep(ctx context.Context, input types.ToolExecutionInput, config Config,
 	return success(content, metadata)
 }
 
+// walkGrepEntry 处理一个目录项；命中结果上限时停止整次遍历。
+func walkGrepEntry(ctx context.Context, path string, entry os.DirEntry, root string, showHidden bool, compiled *regexp.Regexp, includeMatcher *globMatcher, config Config, policy PathPolicy, collector *grepCollector) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if path == root {
+		return nil
+	}
+	if entry.IsDir() {
+		if shouldSkipWalkDir(entry.Name(), showHidden) {
+			return filepath.SkipDir
+		}
+		return nil
+	}
+	if !showHidden && isHiddenName(entry.Name()) {
+		return nil
+	}
+	if collector.Truncated {
+		return filepath.SkipAll
+	}
+	return grepFile(path, root, compiled, includeMatcher, config, policy, collector)
+}
+
 func grepFile(path string, root string, compiled *regexp.Regexp, includeMatcher *globMatcher, config Config, policy PathPolicy, collector *grepCollector) error {
 	if collector.Truncated {
 		return nil
@@ -166,28 +172,41 @@ func grepFile(path string, root string, compiled *regexp.Regexp, includeMatcher 
 	if includeMatcher != nil && !includeMatcher.MatchFilter(rel) {
 		return nil
 	}
-	resolved, err := policy.ResolveExisting(path)
-	if err != nil {
+	resolved, text, ok := loadGrepTarget(path, config, policy)
+	if !ok {
 		collector.Skipped++
 		return nil
+	}
+	collectGrepMatches(resolved, text, compiled, policy, collector)
+	return nil
+}
+
+// loadGrepTarget 读取并解码待搜索文件；路径不可解析、文件不可读或内容
+// 不可解码时返回 false，由调用方计入跳过数。
+func loadGrepTarget(path string, config Config, policy PathPolicy) (ResolvedPath, string, bool) {
+	resolved, err := policy.ResolveExisting(path)
+	if err != nil {
+		return ResolvedPath{}, "", false
 	}
 	data, _, err := readTextFile(resolved.Absolute, config.MaxFileBytes)
 	if err != nil {
-		collector.Skipped++
-		return nil
+		return ResolvedPath{}, "", false
 	}
 	decoded, err := decodeText(data)
 	if err != nil {
-		collector.Skipped++
-		return nil
+		return ResolvedPath{}, "", false
 	}
-	lines := splitLines(decoded.Text)
-	for index, line := range lines {
-		if compiled.MatchString(line) {
-			if !collector.Add(grepMatch{Path: displayPath(policy.baseDir, resolved.Absolute), Line: index + 1, Text: line}) {
-				return nil
-			}
+	return resolved, decoded.Text, true
+}
+
+// collectGrepMatches 把文件中命中的行加入收集器；达到结果上限即停止。
+func collectGrepMatches(resolved ResolvedPath, text string, compiled *regexp.Regexp, policy PathPolicy, collector *grepCollector) {
+	for index, line := range splitLines(text) {
+		if !compiled.MatchString(line) {
+			continue
+		}
+		if !collector.Add(grepMatch{Path: displayPath(policy.baseDir, resolved.Absolute), Line: index + 1, Text: line}) {
+			return
 		}
 	}
-	return nil
 }

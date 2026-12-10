@@ -3,6 +3,7 @@ package toolcontrol
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net"
 	"time"
 )
@@ -23,8 +24,7 @@ func decodeWithContext(ctx context.Context, conn net.Conn, decoder *json.Decoder
 	case decoded := <-result:
 		return decoded.message, decoded.err
 	case <-ctx.Done():
-		conn.Close()
-		return Message{}, ctx.Err()
+		return Message{}, errors.Join(ctx.Err(), conn.Close())
 	}
 }
 

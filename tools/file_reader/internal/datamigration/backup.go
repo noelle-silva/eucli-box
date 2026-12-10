@@ -183,24 +183,46 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 	if err != nil {
 		return err
 	}
-	dataBackupDir := w.backupDataDir(runID)
 	manifestPaths := make(map[string]bool, len(manifest.Files))
 	for _, file := range manifest.Files {
 		manifestPaths[file.Path] = true
 	}
+	if err := restoreManifestFiles(ctx, dataDir, w.backupDataDir(runID), manifest); err != nil {
+		return err
+	}
+	extraFiles, extraDirs, err := collectRestoreExtras(ctx, dataDir, manifestPaths, scope)
+	if err != nil {
+		return err
+	}
+	if err := removeExtraFiles(dataDir, extraFiles); err != nil {
+		return err
+	}
+	if err := removeExtraDirs(dataDir, extraDirs); err != nil {
+		return err
+	}
+	return verifyRestoredFiles(dataDir, manifest)
+}
+
+// restoreManifestFiles 按清单把备份文件逐份写回数据目录；每份写回前检查上下文。
+func restoreManifestFiles(ctx context.Context, dataDir string, backupDir string, manifest backupManifest) error {
 	for _, file := range manifest.Files {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		source := filepath.Join(dataBackupDir, filepath.FromSlash(file.Path))
+		source := filepath.Join(backupDir, filepath.FromSlash(file.Path))
 		target := filepath.Join(dataDir, filepath.FromSlash(file.Path))
 		if err := copyFileAtomic(source, target); err != nil {
 			return fmt.Errorf("failed to restore %s: %w", file.Path, err)
 		}
 	}
+	return nil
+}
+
+// collectRestoreExtras 遍历数据目录，收集范围内不在备份清单中的文件与目录。
+func collectRestoreExtras(ctx context.Context, dataDir string, manifestPaths map[string]bool, scope []string) ([]string, []string, error) {
 	extraFiles := make([]string, 0)
 	extraDirs := make([]string, 0)
-	err = filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -235,13 +257,23 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("failed to walk data directory for restore: %w", err)
+		return nil, nil, fmt.Errorf("failed to walk data directory for restore: %w", err)
 	}
+	return extraFiles, extraDirs, nil
+}
+
+// removeExtraFiles 删除恢复范围内不在备份清单中的文件。
+func removeExtraFiles(dataDir string, extraFiles []string) error {
 	for _, slashPath := range extraFiles {
 		if err := os.Remove(filepath.Join(dataDir, filepath.FromSlash(slashPath))); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("failed to remove extra file %s: %w", slashPath, err)
 		}
 	}
+	return nil
+}
+
+// removeExtraDirs 从深到浅删除恢复范围内不在备份清单中的空目录。
+func removeExtraDirs(dataDir string, extraDirs []string) error {
 	sort.Slice(extraDirs, func(i int, j int) bool {
 		return strings.Count(extraDirs[i], "/") > strings.Count(extraDirs[j], "/")
 	})
@@ -264,6 +296,11 @@ func restoreFromBackup(ctx context.Context, dataDir string, w workspace, runID s
 			return fmt.Errorf("failed to remove extra directory %s: %w", slashPath, err)
 		}
 	}
+	return nil
+}
+
+// verifyRestoredFiles 逐文件核对恢复结果的 SHA-256 与备份清单一致。
+func verifyRestoredFiles(dataDir string, manifest backupManifest) error {
 	for _, file := range manifest.Files {
 		digest, err := fileSHA256(filepath.Join(dataDir, filepath.FromSlash(file.Path)))
 		if err != nil {
@@ -336,7 +373,7 @@ func copyFileWithHash(source string, target string) (string, int64, error) {
 	if err != nil {
 		return "", 0, err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-*")
 	if err != nil {
 		return "", 0, err
@@ -371,7 +408,7 @@ func copyFileAtomic(source string, target string) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	tmp, err := os.CreateTemp(filepath.Dir(target), ".tmp-*")
 	if err != nil {
 		return err
@@ -398,7 +435,7 @@ func fileSHA256(path string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	digest := sha256.New()
 	if _, err := io.Copy(digest, file); err != nil {
 		return "", err

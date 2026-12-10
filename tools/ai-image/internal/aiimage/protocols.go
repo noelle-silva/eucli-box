@@ -192,7 +192,7 @@ func callAdapterProtocol(ctx context.Context, network networkrequest.System, con
 		headers[key] = renderAdapterString(value, renderCtx)
 	}
 	var body []byte
-	bodyKind := types.HTTPBodyNone
+	var bodyKind types.HTTPBodyKind
 	if len(adapter.Request.JSON) > 0 {
 		body, err = renderAdapterJSON(adapter.Request.JSON, renderCtx)
 		if err != nil {
@@ -254,26 +254,27 @@ func doGenerationRequest(ctx context.Context, network networkrequest.System, met
 	response, err := doRequest(ctx, network, method, url, headers, bodyKind, body, timeout)
 	if err != nil {
 		if isTransientTransportError(err) {
-			if waitErr := sleepWithContext(ctx, generationRetryBackoff); waitErr == nil {
-				response, err = doRequest(ctx, network, method, url, headers, bodyKind, body, timeout)
-				if err != nil {
-					return types.HTTPResponse{}, true, generationTransportError(err)
-				}
-				return response, true, nil
-			}
+			return retryGenerationRequest(ctx, network, method, url, headers, bodyKind, body, timeout)
 		}
 		return types.HTTPResponse{}, false, generationTransportError(err)
 	}
 	if isTransientStatus(response.StatusCode) {
-		if waitErr := sleepWithContext(ctx, generationRetryBackoff); waitErr == nil {
-			retryResponse, retryErr := doRequest(ctx, network, method, url, headers, bodyKind, body, timeout)
-			if retryErr != nil {
-				return types.HTTPResponse{}, true, generationTransportError(retryErr)
-			}
-			return retryResponse, true, nil
-		}
+		return retryGenerationRequest(ctx, network, method, url, headers, bodyKind, body, timeout)
 	}
 	return response, false, nil
+}
+
+// retryGenerationRequest 退避后重发一次生图请求；退避等待被上下文取消时
+// 如实返回取消原因，由调用方终止本次生成。
+func retryGenerationRequest(ctx context.Context, network networkrequest.System, method string, url string, headers map[string]string, bodyKind types.HTTPBodyKind, body []byte, timeout time.Duration) (types.HTTPResponse, bool, error) {
+	if err := sleepWithContext(ctx, generationRetryBackoff); err != nil {
+		return types.HTTPResponse{}, false, err
+	}
+	response, err := doRequest(ctx, network, method, url, headers, bodyKind, body, timeout)
+	if err != nil {
+		return types.HTTPResponse{}, true, generationTransportError(err)
+	}
+	return response, true, nil
 }
 
 // isTransientTransportError 判定可重试的传输类瞬时故障：连接中断与请求超时。
@@ -345,17 +346,20 @@ func requireSuccess(response types.HTTPResponse, retried bool) error {
 // upstreamErrorMessage 从错误响应中取可读信息。
 func upstreamErrorMessage(body []byte) string {
 	var decoded any
-	if err := json.Unmarshal(body, &decoded); err == nil {
-		if root, ok := decoded.(map[string]any); ok {
-			if errorBox, ok := root["error"].(map[string]any); ok {
-				if message := strings.TrimSpace(stringValue(errorBox["message"])); message != "" {
-					return message
-				}
-			}
-			if message := strings.TrimSpace(stringValue(root["message"])); message != "" {
-				return message
-			}
+	if err := json.Unmarshal(body, &decoded); err != nil {
+		return trimResponseBody(body)
+	}
+	root, ok := decoded.(map[string]any)
+	if !ok {
+		return trimResponseBody(body)
+	}
+	if errorBox, ok := root["error"].(map[string]any); ok {
+		if message := strings.TrimSpace(stringValue(errorBox["message"])); message != "" {
+			return message
 		}
+	}
+	if message := strings.TrimSpace(stringValue(root["message"])); message != "" {
+		return message
 	}
 	return trimResponseBody(body)
 }

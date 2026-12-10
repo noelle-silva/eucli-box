@@ -63,7 +63,7 @@ func readText(input types.ToolExecutionInput, config Config, resolved ResolvedPa
 		if truncated {
 			lineTruncated = true
 		}
-		builder.WriteString(fmt.Sprintf("%d: %s\n", i+1, line))
+		fmt.Fprintf(&builder, "%d: %s\n", i+1, line)
 	}
 	payload := builder.String()
 	if decoded.InvalidUTF8 {

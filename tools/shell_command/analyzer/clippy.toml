@@ -1,0 +1,5 @@
+cognitive-complexity-threshold = 30
+
+disallowed-methods = [
+  { path = "std::thread::sleep", reason = "禁止在生产代码使用 std::thread::sleep 掩盖时序问题（见《禁止用延迟与定时掩盖时序问题》）；命令分析器应保持纯计算无阻塞" },
+]

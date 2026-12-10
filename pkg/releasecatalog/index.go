@@ -135,6 +135,7 @@ func validateIndexVersions(index Index, artifact IndexArtifact) error {
 	if len(artifact.Versions) == 0 {
 		return fmt.Errorf("必须包含至少一条正式版本记录")
 	}
+	identity := types.ReleaseArtifactIdentity{Kind: artifact.Kind, ID: artifact.ID}
 	versions := map[string]struct{}{}
 	for _, version := range artifact.Versions {
 		version.Version = strings.TrimSpace(version.Version)
@@ -147,57 +148,76 @@ func validateIndexVersions(index Index, artifact IndexArtifact) error {
 			return fmt.Errorf("同一发布物不能包含重复版本 %s", version.Version)
 		}
 		versions[version.Version] = struct{}{}
-		if version.PublishedAt.IsZero() {
-			return fmt.Errorf("版本 %s 缺少 publishedAt", version.Version)
+		if err := validateIndexVersion(index, identity, version); err != nil {
+			return err
 		}
-		if index.SchemaVersion == IndexSchemaVersion {
-			if err := validateSourceRevision(version.SourceRevision); err != nil {
-				return fmt.Errorf("版本 %s 的源码记录无效：%w", version.Version, err)
-			}
-		} else if version.SourceRevision != "" {
-			if err := validateSourceRevision(version.SourceRevision); err != nil {
-				return fmt.Errorf("版本 %s 的源码记录无效：%w", version.Version, err)
-			}
+	}
+	return nil
+}
+
+// validateIndexVersion 校验单条正式版本的发布时间、源码记录、发布标签、
+// 文件名、适用范围与压缩包资料。
+func validateIndexVersion(index Index, identity types.ReleaseArtifactIdentity, version IndexVersion) error {
+	if version.PublishedAt.IsZero() {
+		return fmt.Errorf("版本 %s 缺少 publishedAt", version.Version)
+	}
+	if err := validateVersionSourceRevision(index.SchemaVersion, version); err != nil {
+		return err
+	}
+	expectedTag, err := TagName(identity, version.Version)
+	if err != nil {
+		return fmt.Errorf("版本 %s 标签无效：%w", version.Version, err)
+	}
+	expectedFile, err := ArchiveName(identity, version.Version)
+	if err != nil {
+		return fmt.Errorf("版本 %s 文件名无效：%w", version.Version, err)
+	}
+	if err := validateIndexVersionFacts(identity.Kind, version); err != nil {
+		return fmt.Errorf("版本 %s 事实无效：%w", version.Version, err)
+	}
+	if len(version.Packages) == 0 {
+		return fmt.Errorf("版本 %s 缺少压缩包资料", version.Version)
+	}
+	return validateIndexVersionPackages(index, version, expectedTag, expectedFile)
+}
+
+// validateVersionSourceRevision 按索引格式版本校验源码记录：
+// 版本 1 必须提供，版本 2 允许省略，但一旦提供就必须有效。
+func validateVersionSourceRevision(schemaVersion int, version IndexVersion) error {
+	if schemaVersion != IndexSchemaVersion && version.SourceRevision == "" {
+		return nil
+	}
+	if err := validateSourceRevision(version.SourceRevision); err != nil {
+		return fmt.Errorf("版本 %s 的源码记录无效：%w", version.Version, err)
+	}
+	return nil
+}
+
+// validateIndexVersionPackages 校验版本的全部平台压缩包记录。
+func validateIndexVersionPackages(index Index, version IndexVersion, expectedTag string, expectedFile string) error {
+	platforms := map[string]struct{}{}
+	for _, pkg := range version.Packages {
+		pkg.Platform = strings.TrimSpace(pkg.Platform)
+		pkg.ReleaseTag = strings.TrimSpace(pkg.ReleaseTag)
+		pkg.FileName = strings.TrimSpace(pkg.FileName)
+		if pkg.Platform != types.ReleasePlatformWindowsX64 {
+			return fmt.Errorf("版本 %s 的平台必须为 %s", version.Version, types.ReleasePlatformWindowsX64)
 		}
-		identity := types.ReleaseArtifactIdentity{Kind: artifact.Kind, ID: artifact.ID}
-		expectedTag, err := TagName(identity, version.Version)
-		if err != nil {
-			return fmt.Errorf("版本 %s 标签无效：%w", version.Version, err)
+		if _, exists := platforms[pkg.Platform]; exists {
+			return fmt.Errorf("版本 %s 包含重复平台 %s", version.Version, pkg.Platform)
 		}
-		expectedFile, err := ArchiveName(identity, version.Version)
-		if err != nil {
-			return fmt.Errorf("版本 %s 文件名无效：%w", version.Version, err)
+		platforms[pkg.Platform] = struct{}{}
+		if err := validateIndexPackage(index, pkg, version.Version, expectedTag, expectedFile); err != nil {
+			return err
 		}
-		if err := validateIndexVersionFacts(artifact.Kind, version); err != nil {
-			return fmt.Errorf("版本 %s 事实无效：%w", version.Version, err)
+		if pkg.SizeBytes <= 0 {
+			return fmt.Errorf("版本 %s 的压缩包大小无效", version.Version)
 		}
-		if len(version.Packages) == 0 {
-			return fmt.Errorf("版本 %s 缺少压缩包资料", version.Version)
+		if len(pkg.SHA256) != sha256.Size*2 {
+			return fmt.Errorf("版本 %s 的压缩包缺少有效 SHA-256", version.Version)
 		}
-		platforms := map[string]struct{}{}
-		for _, pkg := range version.Packages {
-			pkg.Platform = strings.TrimSpace(pkg.Platform)
-			pkg.ReleaseTag = strings.TrimSpace(pkg.ReleaseTag)
-			pkg.FileName = strings.TrimSpace(pkg.FileName)
-			if pkg.Platform != types.ReleasePlatformWindowsX64 {
-				return fmt.Errorf("版本 %s 的平台必须为 %s", version.Version, types.ReleasePlatformWindowsX64)
-			}
-			if _, exists := platforms[pkg.Platform]; exists {
-				return fmt.Errorf("版本 %s 包含重复平台 %s", version.Version, pkg.Platform)
-			}
-			platforms[pkg.Platform] = struct{}{}
-			if err := validateIndexPackage(index, pkg, version.Version, expectedTag, expectedFile); err != nil {
-				return err
-			}
-			if pkg.SizeBytes <= 0 {
-				return fmt.Errorf("版本 %s 的压缩包大小无效", version.Version)
-			}
-			if len(pkg.SHA256) != sha256.Size*2 {
-				return fmt.Errorf("版本 %s 的压缩包缺少有效 SHA-256", version.Version)
-			}
-			if _, err := hex.DecodeString(pkg.SHA256); err != nil {
-				return fmt.Errorf("版本 %s 的压缩包 SHA-256 无效", version.Version)
-			}
+		if _, err := hex.DecodeString(pkg.SHA256); err != nil {
+			return fmt.Errorf("版本 %s 的压缩包 SHA-256 无效", version.Version)
 		}
 	}
 	return nil
@@ -208,26 +228,44 @@ func validateIndexVersions(index Index, artifact IndexArtifact) error {
 // 版本 2 服务普通文件服务器：允许省略标签与源码提交，但必须能给出下载地址。
 func validateIndexPackage(index Index, pkg IndexPackage, versionValue string, expectedTag string, expectedFile string) error {
 	if index.SchemaVersion == IndexSchemaVersion {
-		if strings.TrimSpace(pkg.URL) != "" {
-			return fmt.Errorf("版本 %s 的平台记录不能带下载地址（版本 %d 索引）", versionValue, IndexSchemaVersion)
+		if err := validateRepositoryIndexPackage(pkg, versionValue, expectedTag); err != nil {
+			return err
 		}
-		if pkg.ReleaseTag != expectedTag {
-			return fmt.Errorf("版本 %s 的 Release 标签必须为 %s", versionValue, expectedTag)
-		}
-	} else {
-		if pkg.ReleaseTag != "" && pkg.ReleaseTag != expectedTag {
-			return fmt.Errorf("版本 %s 的 Release 标签必须为 %s", versionValue, expectedTag)
-		}
-		if strings.TrimSpace(pkg.URL) != "" {
-			if err := ValidateSourceAddress(pkg.URL); err != nil {
-				return fmt.Errorf("版本 %s 的下载地址无效：%w", versionValue, err)
-			}
-		} else if strings.TrimSpace(index.DownloadBase) == "" {
-			return fmt.Errorf("版本 %s 缺少下载地址与下载基址", versionValue)
-		}
+	} else if err := validateStaticIndexPackage(index, pkg, versionValue, expectedTag); err != nil {
+		return err
 	}
 	if pkg.FileName != expectedFile {
 		return fmt.Errorf("版本 %s 的压缩包文件名必须为 %s", versionValue, expectedFile)
+	}
+	return nil
+}
+
+// validateRepositoryIndexPackage 校验版本 1 的平台记录：
+// 不能自带下载地址，Release 标签必须与发布身份一致。
+func validateRepositoryIndexPackage(pkg IndexPackage, versionValue string, expectedTag string) error {
+	if strings.TrimSpace(pkg.URL) != "" {
+		return fmt.Errorf("版本 %s 的平台记录不能带下载地址（版本 %d 索引）", versionValue, IndexSchemaVersion)
+	}
+	if pkg.ReleaseTag != expectedTag {
+		return fmt.Errorf("版本 %s 的 Release 标签必须为 %s", versionValue, expectedTag)
+	}
+	return nil
+}
+
+// validateStaticIndexPackage 校验版本 2 的平台记录：
+// Release 标签允许省略，下载地址与下载基址至少提供一项。
+func validateStaticIndexPackage(index Index, pkg IndexPackage, versionValue string, expectedTag string) error {
+	if pkg.ReleaseTag != "" && pkg.ReleaseTag != expectedTag {
+		return fmt.Errorf("版本 %s 的 Release 标签必须为 %s", versionValue, expectedTag)
+	}
+	if strings.TrimSpace(pkg.URL) != "" {
+		if err := ValidateSourceAddress(pkg.URL); err != nil {
+			return fmt.Errorf("版本 %s 的下载地址无效：%w", versionValue, err)
+		}
+		return nil
+	}
+	if strings.TrimSpace(index.DownloadBase) == "" {
+		return fmt.Errorf("版本 %s 缺少下载地址与下载基址", versionValue)
 	}
 	return nil
 }
@@ -337,7 +375,7 @@ func ReadIndexURL(ctx context.Context, client HTTPDoer, endpoint string, display
 	if err != nil {
 		return Index{}, fmt.Errorf("读取 %s 统一版本索引失败：%w", display, err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	payload, err := io.ReadAll(io.LimitReader(response.Body, 4<<20))
 	if err != nil {
 		return Index{}, fmt.Errorf("读取 %s 统一版本索引失败：%w", display, err)

@@ -148,9 +148,10 @@ func PutHookPromptSessionMetadata(metadata map[string]string, selection HookProm
 	out := copySessionMetadata(metadata)
 	delete(out, SessionMetadataHookPromptMode)
 	delete(out, SessionMetadataHookPromptPresetID)
-	if selection.Mode == HookPromptSelectionModeNone {
+	switch selection.Mode {
+	case HookPromptSelectionModeNone:
 		out[SessionMetadataHookPromptMode] = HookPromptSelectionModeNone
-	} else if selection.Mode == HookPromptSelectionModePreset {
+	case HookPromptSelectionModePreset:
 		out[SessionMetadataHookPromptMode] = HookPromptSelectionModePreset
 		out[SessionMetadataHookPromptPresetID] = selection.PresetID
 	}

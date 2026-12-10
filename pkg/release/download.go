@@ -103,7 +103,7 @@ func downloadFile(ctx context.Context, options DownloadFileOptions, requireDiges
 	if err != nil {
 		return types.ReleaseFileRecord{}, fmt.Errorf("下载文件失败：%w", err)
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
 		return types.ReleaseFileRecord{}, fmt.Errorf("下载文件失败：远端返回 %d", response.StatusCode)
 	}

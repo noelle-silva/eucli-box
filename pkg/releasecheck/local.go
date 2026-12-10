@@ -326,7 +326,7 @@ func recordForFile(path string) (int64, string, error) {
 	if err != nil {
 		return 0, "", err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	hasher := sha256.New()
 	written, err := io.Copy(hasher, file)
 	if err != nil {

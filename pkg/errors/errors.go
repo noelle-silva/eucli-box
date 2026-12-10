@@ -90,20 +90,26 @@ func buildErrorPayload(err error) *types.ErrorPayload {
 	if err == nil {
 		return nil
 	}
-	if coded, ok := err.(codedError); ok {
-		system, code, message := coded.ErrorIdentity()
-		payload := &types.ErrorPayload{Code: code, Message: message, System: system}
-		attachErrorPayloadCauses(payload, errorPayloadCauses(err))
-		return payload
+	payload := directErrorPayload(err)
+	if payload == nil {
+		payload = &types.ErrorPayload{Message: err.Error()}
 	}
-	if appErr, ok := err.(*AppError); ok {
-		payload := &types.ErrorPayload{Code: appErr.Code, Message: appErr.Message, System: appErr.System, Details: appErr.Details}
-		attachErrorPayloadCauses(payload, errorPayloadCauses(err))
-		return payload
-	}
-	payload := &types.ErrorPayload{Message: err.Error()}
 	attachErrorPayloadCauses(payload, errorPayloadCauses(err))
 	return payload
+}
+
+// directErrorPayload 只按错误值自身的动态类型还原身份，不沿错误链展开：
+// 包装层保留自己的正文，链上的错误身份统一由 errorPayloadCauses 还原为 cause。
+func directErrorPayload(err error) *types.ErrorPayload {
+	switch typed := any(err).(type) {
+	case codedError:
+		system, code, message := typed.ErrorIdentity()
+		return &types.ErrorPayload{Code: code, Message: message, System: system}
+	case *AppError:
+		return &types.ErrorPayload{Code: typed.Code, Message: typed.Message, System: typed.System, Details: typed.Details}
+	default:
+		return nil
+	}
 }
 
 func attachErrorPayloadCauses(payload *types.ErrorPayload, causes []*types.ErrorPayload) {

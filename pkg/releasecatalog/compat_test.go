@@ -7,13 +7,22 @@ import (
 	"eucli-box/pkg/types"
 )
 
+// 三个旧入口的命名签名锚点：删除入口或改动签名都会让本包测试无法编译。
+type (
+	indexRawURLSignature func(string, types.OfficialReleaseSource) (string, error)
+	readIndexSignature   func(context.Context, HTTPDoer, types.OfficialReleaseSource, string) (Index, error)
+	downloadURLSignature func(string, types.OfficialReleaseSource, IndexPackage) (string, error)
+)
+
 // TestLegacySignaturesStayCallable 钉住三个旧签名导出函数。
 // 删除它们或改动签名都会让本包测试无法编译，从而在提交前拦住破坏既有调用方的变更。
 // 旧入口的移除条件写在各自注释里：随下一个主版本统一移除。
 func TestLegacySignaturesStayCallable(t *testing.T) {
-	var _ func(string, types.OfficialReleaseSource) (string, error) = IndexRawURL
-	var _ func(context.Context, HTTPDoer, types.OfficialReleaseSource, string) (Index, error) = ReadIndex
-	var _ func(string, types.OfficialReleaseSource, IndexPackage) (string, error) = DownloadURL
+	var (
+		_ indexRawURLSignature = IndexRawURL
+		_ readIndexSignature   = ReadIndex
+		_ downloadURLSignature = DownloadURL
+	)
 }
 
 // TestLegacyEntriesMatchCurrentEntries 验证旧入口与新入口产出完全一致，转发层不会漂移。

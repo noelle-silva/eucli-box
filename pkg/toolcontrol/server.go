@@ -97,29 +97,29 @@ func (s *Server) AcceptAndHandshake(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.listener.Close()
+	_ = s.listener.Close()
 
 	decoder := json.NewDecoder(conn)
 	encoder := json.NewEncoder(conn)
 	message, err := decodeWithContext(ctx, conn, decoder)
 	if err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return fmt.Errorf("read tool control hello: %w", err)
 	}
 	if err := validateHello(message, s.token); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return err
 	}
 	if err := setConnectionDeadline(conn, ctx); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return err
 	}
 	if err := encoder.Encode(Message{Version: ProtocolVersion, Type: MessageReady, Token: s.token}); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return fmt.Errorf("write tool control ready: %w", err)
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
-		conn.Close()
+		_ = conn.Close()
 		return fmt.Errorf("clear tool control deadline: %w", err)
 	}
 	s.mu.Lock()
@@ -142,104 +142,139 @@ func (s *Server) Watch(ctx context.Context) <-chan FailureKind {
 		return result
 	}
 	if s.config.OnOutputUpdate != nil {
-		go func() {
-			for {
-				select {
-				case update := <-s.outputUpdateC:
-					s.config.OnOutputUpdate(update)
-				case <-s.outputUpdateStop:
-					return
-				}
-			}
-		}()
+		go s.forwardOutputUpdates()
 	}
 	go func() {
 		defer close(result)
-		defer conn.Close()
-		messages := make(chan messageResult, 1)
-		go readMessages(decoder, messages)
-
-		ticker := time.NewTicker(s.config.PingInterval)
-		defer ticker.Stop()
-		var pendingSequence uint64
-		var nextSequence uint64
-		var deadlineTimer *time.Timer
-		var deadline <-chan time.Time
-
-		fail := func(kind FailureKind) {
-			result <- kind
-		}
-		for {
-			select {
-			case <-ctx.Done():
-				stopTimer(deadlineTimer)
-				return
-			case <-ticker.C:
-				if pendingSequence != 0 {
-					continue
-				}
-				nextSequence++
-				message := Message{Version: ProtocolVersion, Type: MessagePing, Token: s.token, Sequence: nextSequence}
-				if err := s.write(message); err != nil {
-					fail(FailureProtocol)
-					return
-				}
-				pendingSequence = nextSequence
-				stopTimer(deadlineTimer)
-				deadlineTimer = time.NewTimer(s.config.Timeout)
-				deadline = deadlineTimer.C
-			case <-deadline:
-				fail(FailureUnresponsive)
-				return
-			case message := <-messages:
-				if message.err != nil {
-					if ctx.Err() != nil {
-						return
-					}
-					if errors.Is(message.err, io.EOF) || isClosedConnError(message.err) {
-						return
-					}
-					fail(FailureProtocol)
-					return
-				}
-				if message.message.Type == MessageCapabilityRequest {
-					if err := validateCapabilityRequest(message.message, s.token); err != nil {
-						fail(FailureProtocol)
-						return
-					}
-					s.serveCapabilityRequest(ctx, message.message)
-					continue
-				}
-				if message.message.Type == MessageOutputUpdate {
-					if err := validateOutputUpdate(message.message, s.token); err != nil {
-						fail(FailureProtocol)
-						return
-					}
-					s.mu.Lock()
-					if s.outputUpdates < MaxOutputUpdates {
-						s.outputUpdates++
-					}
-					s.mu.Unlock()
-					if s.config.OnOutputUpdate != nil && message.message.Update != nil {
-						select {
-						case s.outputUpdateC <- *message.message.Update:
-						default:
-						}
-					}
-					continue
-				}
-				if err := validatePong(message.message, s.token, pendingSequence); err != nil || pendingSequence == 0 {
-					fail(FailureProtocol)
-					return
-				}
-				pendingSequence = 0
-				stopTimer(deadlineTimer)
-				deadlineTimer = nil
-				deadline = nil
-			}
-		}
+		defer func() { _ = conn.Close() }()
+		s.watchConnection(ctx, conn, decoder, result)
 	}()
 	return result
+}
+
+// forwardOutputUpdates 把已接受输出更新按顺序转发给宿主，直到服务器关闭。
+func (s *Server) forwardOutputUpdates() {
+	for {
+		select {
+		case update := <-s.outputUpdateC:
+			s.config.OnOutputUpdate(update)
+		case <-s.outputUpdateStop:
+			return
+		}
+	}
+}
+
+// watchState 是连接监视循环的心跳状态。
+type watchState struct {
+	pendingSequence uint64
+	nextSequence    uint64
+	deadlineTimer   *time.Timer
+	deadline        <-chan time.Time
+}
+
+// watchConnection 在已建立的控制连接上维持心跳并处理工具入站消息；
+// 结束时向 result 写入失败类别（正常结束不写）。
+func (s *Server) watchConnection(ctx context.Context, conn net.Conn, decoder *json.Decoder, result chan<- FailureKind) {
+	messages := make(chan messageResult, 1)
+	go readMessages(decoder, messages)
+
+	ticker := time.NewTicker(s.config.PingInterval)
+	defer ticker.Stop()
+	state := &watchState{}
+	for {
+		select {
+		case <-ctx.Done():
+			stopTimer(state.deadlineTimer)
+			return
+		case <-ticker.C:
+			if err := s.sendPing(state); err != nil {
+				result <- FailureProtocol
+				return
+			}
+		case <-state.deadline:
+			result <- FailureUnresponsive
+			return
+		case message := <-messages:
+			failure, stop := s.handleIncoming(ctx, message, state)
+			if !stop {
+				continue
+			}
+			if failure != "" {
+				result <- failure
+			}
+			return
+		}
+	}
+}
+
+// sendPing 在上一条心跳仍待确认时跳过本轮；否则发送心跳并启动超时计时。
+func (s *Server) sendPing(state *watchState) error {
+	if state.pendingSequence != 0 {
+		return nil
+	}
+	state.nextSequence++
+	message := Message{Version: ProtocolVersion, Type: MessagePing, Token: s.token, Sequence: state.nextSequence}
+	if err := s.write(message); err != nil {
+		return err
+	}
+	state.pendingSequence = state.nextSequence
+	stopTimer(state.deadlineTimer)
+	state.deadlineTimer = time.NewTimer(s.config.Timeout)
+	state.deadline = state.deadlineTimer.C
+	return nil
+}
+
+// handleIncoming 处理一条工具入站消息；stop 表示监视循环应结束，
+// failure 非空表示需要向上报告对应的失败类别。
+func (s *Server) handleIncoming(ctx context.Context, incoming messageResult, state *watchState) (failure FailureKind, stop bool) {
+	if incoming.err != nil {
+		if ctx.Err() != nil || errors.Is(incoming.err, io.EOF) || isClosedConnError(incoming.err) {
+			return "", true
+		}
+		return FailureProtocol, true
+	}
+	switch incoming.message.Type {
+	case MessageCapabilityRequest:
+		return s.handleCapabilityRequestMessage(ctx, incoming.message)
+	case MessageOutputUpdate:
+		return s.handleOutputUpdateMessage(incoming.message)
+	}
+	if err := validatePong(incoming.message, s.token, state.pendingSequence); err != nil || state.pendingSequence == 0 {
+		return FailureProtocol, true
+	}
+	state.pendingSequence = 0
+	stopTimer(state.deadlineTimer)
+	state.deadlineTimer = nil
+	state.deadline = nil
+	return "", false
+}
+
+// handleCapabilityRequestMessage 校验并响应一次能力请求。
+func (s *Server) handleCapabilityRequestMessage(ctx context.Context, message Message) (FailureKind, bool) {
+	if err := validateCapabilityRequest(message, s.token); err != nil {
+		return FailureProtocol, true
+	}
+	s.serveCapabilityRequest(ctx, message)
+	return "", false
+}
+
+// handleOutputUpdateMessage 校验并接收一次输出更新。
+func (s *Server) handleOutputUpdateMessage(message Message) (FailureKind, bool) {
+	if err := validateOutputUpdate(message, s.token); err != nil {
+		return FailureProtocol, true
+	}
+	s.mu.Lock()
+	if s.outputUpdates < MaxOutputUpdates {
+		s.outputUpdates++
+	}
+	s.mu.Unlock()
+	if s.config.OnOutputUpdate != nil && message.Update != nil {
+		select {
+		case s.outputUpdateC <- *message.Update:
+		default:
+		}
+	}
+	return "", false
 }
 
 // serveCapabilityRequest 在受控范围内响应一次能力请求：
@@ -367,7 +402,7 @@ func decodeWithContext(ctx context.Context, conn net.Conn, decoder *json.Decoder
 	case decoded := <-result:
 		return decoded.message, decoded.err
 	case <-ctx.Done():
-		conn.Close()
+		_ = conn.Close()
 		return Message{}, ctx.Err()
 	}
 }
@@ -388,7 +423,7 @@ func acceptWithContext(ctx context.Context, listener net.Listener) (net.Conn, er
 	case accepted := <-result:
 		return accepted.conn, accepted.err
 	case <-ctx.Done():
-		listener.Close()
+		_ = listener.Close()
 		return nil, ctx.Err()
 	}
 }

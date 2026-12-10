@@ -40,7 +40,7 @@ func ExtractArchive(options ExtractArchiveOptions) error {
 	if err != nil {
 		return fmt.Errorf("打开压缩包失败：%w", err)
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	seen := map[string]struct{}{}
 	for _, entry := range archive.File {
 		name, err := safeArchivePath(entry.Name)
@@ -241,7 +241,7 @@ func fileRecord(path string, name string) (types.ReleaseFileRecord, error) {
 	if err != nil {
 		return types.ReleaseFileRecord{}, err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	digest := sha256.New()
 	size, err := io.Copy(digest, input)
 	if err != nil {

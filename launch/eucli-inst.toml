@@ -46,3 +46,11 @@ EUCLI_BOX_RELEASE_DOWNLOAD_BASE = "{{var.release_base}}"
 [profile.plugin_update.protect]
 paths = ["data"]
 git_clean = true
+
+[profile.api_relay]
+render_root = "temp"
+extra_ports = ["long_term"]
+
+[profile.api_relay.protect]
+paths = ["data"]
+git_clean = true

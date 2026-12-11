@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.1.33",
+      "date": "2026-12-12",
+      "changes": [
+        "修复 API 中转流式中途上游错误被静默吞噬及 Anthropic 加密思考块共存丢失问题，并新增双协议仿真上游与真机实例验收"
+      ]
+    },
+    {
       "version": "0.1.32",
       "date": "2026-12-11",
       "changes": [

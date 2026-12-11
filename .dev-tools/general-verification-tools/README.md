@@ -12,6 +12,7 @@
 
 ### 真实实例类（`eucli-inst` 托管）
 
+- [verify-api-relay](verify-api-relay/README.md)：API 中转真机实例验收：真实进程启动、Windows DPAPI 持久恢复、双协议双向转换、模型组兜底与在途流式断流。
 - `verify-background-access`：后台运行与业务端访问设置验证。
 - `verify-data-migration`：数据迁移验证。
 - `verify-dev-box`：开发态业务端链路验证。

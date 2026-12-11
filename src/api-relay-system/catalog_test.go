@@ -773,44 +773,6 @@ func TestWriteOpenAIErrorEncodesNullCodeWhenEmpty(t *testing.T) {
 	}
 }
 
-func TestPlaceholderHandlersReturnNotImplemented(t *testing.T) {
-	relay := newRelayForTest(t, &fakeProviderSystem{})
-	t.Run("openai", func(t *testing.T) {
-		recorder := httptest.NewRecorder()
-		relay.HandleOpenAIChatCompletions(recorder, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil))
-		if recorder.Code != http.StatusNotImplemented {
-			t.Fatalf("status = %d, want 501", recorder.Code)
-		}
-		var body struct {
-			Error struct {
-				Type string  `json:"type"`
-				Code *string `json:"code"`
-			} `json:"error"`
-		}
-		decodeJSONResponse(t, recorder, &body)
-		if body.Error.Type != "api_error" || body.Error.Code == nil || *body.Error.Code != "not_implemented" {
-			t.Fatalf("error body = %#v", body.Error)
-		}
-	})
-	t.Run("anthropic", func(t *testing.T) {
-		recorder := httptest.NewRecorder()
-		relay.HandleAnthropicMessages(recorder, httptest.NewRequest(http.MethodPost, "/v1/messages", nil))
-		if recorder.Code != http.StatusNotImplemented {
-			t.Fatalf("status = %d, want 501", recorder.Code)
-		}
-		var body struct {
-			Type  string `json:"type"`
-			Error struct {
-				Type string `json:"type"`
-			} `json:"error"`
-		}
-		decodeJSONResponse(t, recorder, &body)
-		if body.Type != "error" || body.Error.Type != "api_error" {
-			t.Fatalf("error body = %#v", body)
-		}
-	})
-}
-
 func upstreamServiceFailure(status int) error {
 	return apperrors.WrapWithDetails(
 		"model-provider-system",

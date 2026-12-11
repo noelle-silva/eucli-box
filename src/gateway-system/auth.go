@@ -38,6 +38,7 @@ func (s *system) requireDirectAccess(next http.HandlerFunc) http.HandlerFunc {
 // longTermAuthWrap 是长期端口连接处理入口的鉴权包装：
 // 提取请求 Key，通过长期 Key 核对后才转发到统一业务处理；验证失败立即返回 401。
 // 核对通过后在请求上下文中携带 Key ID，供持续连接登记和结束使用。
+// 该包装只核对企业长期 Key，绝不核对 API 中转专用密钥；中转路径由 LongTermHandler 直接放行给路由。
 func (s *system) longTermAuthWrap(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if s.access == nil {
@@ -124,6 +125,7 @@ func (s *system) validateRequestKey(r *http.Request) error {
 	// 1. 直连固定 Key（启动配置画像携带的网关身份）；
 	// 2. 有效长期 Key（客户端以长期 Key 直连网关的身份）。
 	// 两者都未配置时，网关处于未安装身份状态，不做鉴权。
+	// 这里只核对业务身份，绝不核对 API 中转专用密钥：中转密钥与业务 Key 双向严格隔离。
 	requestKey := extractRequestKey(r)
 	if fixedKey := strings.TrimSpace(s.config.Key); fixedKey != "" {
 		if requestKey == fixedKey {
@@ -153,6 +155,26 @@ func (s *system) accessHasAnyIdentity(ctx context.Context) bool {
 		return true
 	}
 	return len(keys) > 0
+}
+
+// isRelayPath 判断请求路径是否属于 API 中转端点。
+// 中转端点只由 relayAuthWrap 使用中转专用 Key 鉴权，业务鉴权包装一律不处理。
+func isRelayPath(path string) bool {
+	switch path {
+	case "/v1/models", "/v1/chat/completions", "/v1/messages":
+		return true
+	default:
+		return false
+	}
+}
+
+// extractRelayKey 提取中转专用密钥：优先 Authorization Bearer，其次 x-api-key。
+// 中转端点不接受 URL query 传参，遵循标准 API 安全实践。
+func extractRelayKey(r *http.Request) string {
+	if value := extractAuthorizationBearer(r); value != "" {
+		return value
+	}
+	return strings.TrimSpace(r.Header.Get("x-api-key"))
 }
 
 func extractRequestKey(r *http.Request) string {

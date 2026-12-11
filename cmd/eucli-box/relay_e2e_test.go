@@ -733,6 +733,22 @@ func (s *relayE2EStack) verifyFlowSix(t *testing.T) {
 	if err := json.Unmarshal(body, &unauthorized); err != nil || unauthorized.Error.Message != "eucli-box relay key mismatch" || unauthorized.Error.Type != "authentication_error" || unauthorized.Error.Code == nil || *unauthorized.Error.Code != "invalid_api_key" {
 		t.Fatalf("disabled relay key error body = %s", body)
 	}
+	// 等待 Flow 6 触发的异步请求留痕落盘完成，避免与 Windows 下 t.TempDir() 目录清理产生竞态。
+	recordDeadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(recordDeadline) {
+		records := relayE2EDecodeData[[]types.RequestRecordSummary](t, s.directGet(t, "/api/request-records"))
+		found := false
+		for index := range records {
+			if strings.Contains(records[index].URL, "/slow/chat/completions") {
+				found = true
+				break
+			}
+		}
+		if found {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 }
 
 // ----- 长期端口调用后的响应解码 -----

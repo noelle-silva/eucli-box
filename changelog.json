@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.1.32",
+      "date": "2026-12-11",
+      "changes": [
+        "新增 API 中转服务器，支持 OpenAI 兼容与 Anthropic Messages 协议统一转换、专用中转密钥双向隔离鉴权及模型组路由"
+      ]
+    },
+    {
       "version": "0.1.31",
       "date": "2026-12-04",
       "changes": [

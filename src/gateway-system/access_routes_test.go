@@ -12,9 +12,11 @@ import (
 
 // fakeGatewayAccess 是访问系统的测试替身。
 type fakeGatewayAccess struct {
-	ports        []types.PersistentPort
-	keys         []types.PersistentKeyView
-	verifyResult types.PersistentKeyVerifyResult
+	ports             []types.PersistentPort
+	keys              []types.PersistentKeyView
+	relayKeys         []types.RelayKeyView
+	verifyResult      types.PersistentKeyVerifyResult
+	relayVerifyResult types.RelayKeyVerifyResult
 }
 
 func (f *fakeGatewayAccess) ListPorts(ctx context.Context) ([]types.PersistentPort, error) {
@@ -118,6 +120,68 @@ func (f *fakeGatewayAccess) VerifyKey(ctx context.Context, providedKey string) t
 
 func (f *fakeGatewayAccess) RegisterConnection(keyID string, closer interface{ Close() error })   {}
 func (f *fakeGatewayAccess) UnregisterConnection(keyID string, closer interface{ Close() error }) {}
+
+func (f *fakeGatewayAccess) ListRelayKeys(ctx context.Context) ([]types.RelayKeyView, error) {
+	return f.relayKeys, nil
+}
+
+func (f *fakeGatewayAccess) CreateRelayKey(ctx context.Context, name string, expiresAt *string) (types.RelayKeyCreated, error) {
+	record := types.RelayKeyCreated{ID: "relay-key-1", Name: name, PlainKey: "plain-relay-key-value", ExpiresAt: expiresAt, CreatedAt: "2026-01-01T00:00:00Z"}
+	f.relayKeys = append(f.relayKeys, types.RelayKeyView{ID: record.ID, Name: name, Enabled: true, ExpiresAt: expiresAt, CreatedAt: record.CreatedAt})
+	return record, nil
+}
+
+func (f *fakeGatewayAccess) RevealRelayKey(ctx context.Context, id string) (string, error) {
+	if id != "relay-key-1" {
+		return "", &accessNotFoundError{}
+	}
+	return "plain-relay-key-value", nil
+}
+
+func (f *fakeGatewayAccess) SetRelayKeyEnabled(ctx context.Context, id string, enabled bool) error {
+	for i := range f.relayKeys {
+		if f.relayKeys[i].ID == id {
+			f.relayKeys[i].Enabled = enabled
+			return nil
+		}
+	}
+	return &accessNotFoundError{}
+}
+
+func (f *fakeGatewayAccess) SetRelayKeyExpiration(ctx context.Context, id string, expiresAt *string) error {
+	for i := range f.relayKeys {
+		if f.relayKeys[i].ID == id {
+			f.relayKeys[i].ExpiresAt = expiresAt
+			return nil
+		}
+	}
+	return &accessNotFoundError{}
+}
+
+func (f *fakeGatewayAccess) DeleteRelayKey(ctx context.Context, id string) error {
+	for i := range f.relayKeys {
+		if f.relayKeys[i].ID == id {
+			f.relayKeys = append(f.relayKeys[:i], f.relayKeys[i+1:]...)
+			return nil
+		}
+	}
+	return &accessNotFoundError{}
+}
+
+func (f *fakeGatewayAccess) VerifyRelayKey(ctx context.Context, providedKey string) types.RelayKeyVerifyResult {
+	if strings.TrimSpace(providedKey) == "" {
+		return types.RelayKeyVerifyResult{Valid: false}
+	}
+	if f.relayVerifyResult.Valid && f.relayVerifyResult.KeyID != "" {
+		return f.relayVerifyResult
+	}
+	return types.RelayKeyVerifyResult{Valid: false}
+}
+
+func (f *fakeGatewayAccess) RegisterRelayConnection(keyID string, closer interface{ Close() error }) {
+}
+func (f *fakeGatewayAccess) UnregisterRelayConnection(keyID string, closer interface{ Close() error }) {
+}
 
 type accessNotFoundError struct{}
 
@@ -297,5 +361,138 @@ func TestDirectGatewayRequiresIdentityOnceAnyKeyExists(t *testing.T) {
 	system.Handler().ServeHTTP(rec, accessRequest(http.MethodGet, "/api/box/info", ""))
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("已配置身份后无 Key status = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// 网关直连身份下完整走通 7 条中转密钥管理路由。
+func TestRelayKeyManagementRoutesLifecycle(t *testing.T) {
+	fakes := newGatewayFakes()
+	access := &fakeGatewayAccess{}
+	system := newAccessTestGateway(t, fakes, access)
+	credential := "session-credential-0000000000000000000000000000000000000000000000000000000000000000"
+
+	rec := httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequestWithBody(http.MethodPost, "/api/access/relay-keys", credential, `{"name":"测试中转 Key"}`))
+	if rec.Code != http.StatusCreated || !strings.Contains(rec.Body.String(), "plainKey") || !strings.Contains(rec.Body.String(), "plain-relay-key-value") {
+		t.Fatalf("创建中转 Key status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequest(http.MethodGet, "/api/access/relay-keys", credential))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "relay-key-1") || !strings.Contains(rec.Body.String(), "测试中转 Key") {
+		t.Fatalf("列出中转 Key status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequest(http.MethodGet, "/api/access/relay-keys/relay-key-1/reveal", credential))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "plainKey") || !strings.Contains(rec.Body.String(), "plain-relay-key-value") {
+		t.Fatalf("查看中转 Key status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	for _, test := range []struct {
+		action      string
+		wantEnabled string
+	}{
+		{action: "disable", wantEnabled: `"enabled":false`},
+		{action: "enable", wantEnabled: `"enabled":true`},
+	} {
+		rec = httptest.NewRecorder()
+		system.Handler().ServeHTTP(rec, accessRequest(http.MethodPut, "/api/access/relay-keys/relay-key-1/"+test.action, credential))
+		if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), test.wantEnabled) {
+			t.Fatalf("%s 中转 Key status = %d body=%s", test.action, rec.Code, rec.Body.String())
+		}
+	}
+
+	rec = httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequestWithBody(http.MethodPut, "/api/access/relay-keys/relay-key-1/expiration", credential, `{"expiresAt":null}`))
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "relay-key-1") {
+		t.Fatalf("设置中转 Key 有效期 status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequest(http.MethodDelete, "/api/access/relay-keys/relay-key-1", credential))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("删除中转 Key status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequest(http.MethodGet, "/api/access/relay-keys", credential))
+	if rec.Code != http.StatusOK || strings.Contains(rec.Body.String(), "relay-key-1") {
+		t.Fatalf("删除后列出中转 Key status = %d body=%s", rec.Code, rec.Body.String())
+	}
+}
+
+// 创建名称不能为空白；操作不存在的 ID 必须如实返回错误。
+func TestRelayKeyManagementRoutesValidation(t *testing.T) {
+	fakes := newGatewayFakes()
+	access := &fakeGatewayAccess{}
+	system := newAccessTestGateway(t, fakes, access)
+	credential := "session-credential-0000000000000000000000000000000000000000000000000000000000000000"
+
+	rec := httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequestWithBody(http.MethodPost, "/api/access/relay-keys", credential, `{"name":"   "}`))
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "中转 Key 名称不能为空") {
+		t.Fatalf("空名称创建中转 Key status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	rec = httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequest(http.MethodGet, "/api/access/relay-keys/missing/reveal", credential))
+	if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), "gateway.dependency_failed") {
+		t.Fatalf("查看不存在中转 Key status = %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	for _, test := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{method: http.MethodPut, path: "/api/access/relay-keys/missing/enable"},
+		{method: http.MethodPut, path: "/api/access/relay-keys/missing/disable"},
+		{method: http.MethodPut, path: "/api/access/relay-keys/missing/expiration", body: `{"expiresAt":null}`},
+		{method: http.MethodDelete, path: "/api/access/relay-keys/missing"},
+	} {
+		rec = httptest.NewRecorder()
+		system.Handler().ServeHTTP(rec, accessRequestWithBody(test.method, test.path, credential, test.body))
+		if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "gateway.invalid_request") {
+			t.Fatalf("%s %s status = %d body=%s", test.method, test.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// 长期端口入口是纯业务访问身份：长期 Key 即使有效，也不能管理任何中转密钥路由。
+func TestLongTermHandlerCannotManageRelayKeys(t *testing.T) {
+	fakes := newGatewayFakes()
+	access := &fakeGatewayAccess{verifyResult: types.PersistentKeyVerifyResult{Valid: true, KeyID: "key-1"}}
+	system := newAccessTestGateway(t, fakes, access)
+	for _, test := range []struct {
+		method string
+		path   string
+		body   string
+	}{
+		{method: http.MethodGet, path: "/api/access/relay-keys"},
+		{method: http.MethodPost, path: "/api/access/relay-keys", body: `{"name":"测试中转 Key"}`},
+		{method: http.MethodGet, path: "/api/access/relay-keys/relay-key-1/reveal"},
+		{method: http.MethodPut, path: "/api/access/relay-keys/relay-key-1/enable"},
+		{method: http.MethodPut, path: "/api/access/relay-keys/relay-key-1/disable"},
+		{method: http.MethodPut, path: "/api/access/relay-keys/relay-key-1/expiration", body: `{"expiresAt":null}`},
+		{method: http.MethodDelete, path: "/api/access/relay-keys/relay-key-1"},
+	} {
+		rec := httptest.NewRecorder()
+		system.LongTermHandler().ServeHTTP(rec, accessRequestWithBody(test.method, test.path, "some-long-term-key", test.body))
+		if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "长期 Key 无权管理访问设置") {
+			t.Fatalf("LongTermHandler() %s %s status = %d body=%s", test.method, test.path, rec.Code, rec.Body.String())
+		}
+	}
+}
+
+// 仅持有效中转 Key 的客户端不是网关管理身份，无权访问 /api/access/relay-keys。
+func TestRelayKeyCannotAccessManagementRoutes(t *testing.T) {
+	fakes := newGatewayFakes()
+	access := &fakeGatewayAccess{relayVerifyResult: types.RelayKeyVerifyResult{Valid: true, KeyID: "relay-key-1"}}
+	system := newAccessTestGateway(t, fakes, access)
+	rec := httptest.NewRecorder()
+	system.Handler().ServeHTTP(rec, accessRequest(http.MethodGet, "/api/access/relay-keys", "plain-relay-key-value"))
+	if rec.Code != http.StatusUnauthorized || !strings.Contains(rec.Body.String(), "gateway.unauthorized") {
+		t.Fatalf("仅持中转 Key 访问管理路由 status = %d body=%s", rec.Code, rec.Body.String())
 	}
 }

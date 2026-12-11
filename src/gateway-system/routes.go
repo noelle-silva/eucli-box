@@ -19,6 +19,13 @@ func (s *system) registerAccessRoutes() {
 	s.mux.HandleFunc("PUT /api/access/persistent-keys/{id}/disable", s.requireDirectAccess(s.authWrap(s.handleDisablePersistentKey)))
 	s.mux.HandleFunc("PUT /api/access/persistent-keys/{id}/expiration", s.requireDirectAccess(s.authWrap(s.handleSetPersistentKeyExpiration)))
 	s.mux.HandleFunc("DELETE /api/access/persistent-keys/{id}", s.requireDirectAccess(s.authWrap(s.handleDeletePersistentKey)))
+	s.mux.HandleFunc("GET /api/access/relay-keys", s.requireDirectAccess(s.authWrap(s.handleListRelayKeys)))
+	s.mux.HandleFunc("POST /api/access/relay-keys", s.requireDirectAccess(s.authWrap(s.handleAddRelayKey)))
+	s.mux.HandleFunc("GET /api/access/relay-keys/{id}/reveal", s.requireDirectAccess(s.authWrap(s.handleRevealRelayKey)))
+	s.mux.HandleFunc("PUT /api/access/relay-keys/{id}/enable", s.requireDirectAccess(s.authWrap(s.handleEnableRelayKey)))
+	s.mux.HandleFunc("PUT /api/access/relay-keys/{id}/disable", s.requireDirectAccess(s.authWrap(s.handleDisableRelayKey)))
+	s.mux.HandleFunc("PUT /api/access/relay-keys/{id}/expiration", s.requireDirectAccess(s.authWrap(s.handleSetRelayKeyExpiration)))
+	s.mux.HandleFunc("DELETE /api/access/relay-keys/{id}", s.requireDirectAccess(s.authWrap(s.handleDeleteRelayKey)))
 }
 
 // registerBoxRoutes 注册业务端信息展示路由。

@@ -288,7 +288,7 @@ func (s *system) installSourceFor(kind string) (InstallSourceSystem, bool) {
 }
 
 // AccessSystem 是业务端长期访问能力的网关视图：
-// 长期端口与长期 Key 的 CRUD 以及长期 Key 核对。
+// 长期端口与长期 Key 的 CRUD 以及长期 Key 核对；API 中转密钥的 CRUD 与核对。
 type AccessSystem interface {
 	ListPorts(ctx context.Context) ([]types.PersistentPort, error)
 	AddPort(ctx context.Context, name string, port int) (types.PersistentPort, error)
@@ -306,6 +306,16 @@ type AccessSystem interface {
 	VerifyKey(ctx context.Context, providedKey string) types.PersistentKeyVerifyResult
 	RegisterConnection(keyID string, closer interface{ Close() error })
 	UnregisterConnection(keyID string, closer interface{ Close() error })
+
+	ListRelayKeys(ctx context.Context) ([]types.RelayKeyView, error)
+	CreateRelayKey(ctx context.Context, name string, expiresAt *string) (types.RelayKeyCreated, error)
+	RevealRelayKey(ctx context.Context, id string) (string, error)
+	SetRelayKeyEnabled(ctx context.Context, id string, enabled bool) error
+	SetRelayKeyExpiration(ctx context.Context, id string, expiresAt *string) error
+	DeleteRelayKey(ctx context.Context, id string) error
+	VerifyRelayKey(ctx context.Context, providedKey string) types.RelayKeyVerifyResult
+	RegisterRelayConnection(keyID string, closer interface{ Close() error })
+	UnregisterRelayConnection(keyID string, closer interface{ Close() error })
 }
 
 type Config struct {

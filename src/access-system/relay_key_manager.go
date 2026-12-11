@@ -108,8 +108,8 @@ func (m *RelayKeyManager) Create(ctx context.Context, name string, expiresAt *st
 		return types.RelayKeyCreated{}, err
 	}
 	// 新建记录允许在不可用状态下重建记录文件。
-	m.keys = append(m.keys, record)
-	if err := m.persistLocked(); err != nil {
+	next := append(m.snapshotLocked(), record)
+	if err := m.commitLocked(next); err != nil {
 		return types.RelayKeyCreated{}, err
 	}
 	return types.RelayKeyCreated{ID: record.ID, Name: record.Name, PlainKey: plainKey, ExpiresAt: record.ExpiresAt, CreatedAt: record.CreatedAt}, nil
@@ -186,14 +186,13 @@ func (m *RelayKeyManager) Delete(ctx context.Context, id string) error {
 	if !m.keyExistsLocked(id) {
 		return fmt.Errorf("中转 Key 不存在")
 	}
-	filtered := m.keys[:0]
+	next := make([]types.RelayKey, 0, len(m.keys)-1)
 	for _, key := range m.keys {
 		if key.ID != id {
-			filtered = append(filtered, key)
+			next = append(next, key)
 		}
 	}
-	m.keys = filtered
-	if err := m.persistLocked(); err != nil {
+	if err := m.commitLocked(next); err != nil {
 		return err
 	}
 	m.terminateConnectionsLocked(id)
@@ -294,7 +293,8 @@ func (m *RelayKeyManager) CloseAllConnections() {
 	}
 }
 
-// mutateKeyLocked 在记录可用时找到指定 Key、执行修改并落盘（调用方持有锁）。
+// mutateKeyLocked 在记录可用时找到指定 Key，在副本上执行修改并落盘（调用方持有锁）。
+// 落盘成功后才替换内存状态；落盘失败时内存记录保持原样。
 func (m *RelayKeyManager) mutateKeyLocked(ctx context.Context, id string, mutate func(*types.RelayKey)) (*types.RelayKey, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
@@ -302,22 +302,31 @@ func (m *RelayKeyManager) mutateKeyLocked(ctx context.Context, id string, mutate
 	if m.problem != nil {
 		return nil, m.problemLocked()
 	}
-	key := findRelayKeyPtr(m.keys, id)
+	next := m.snapshotLocked()
+	key := findRelayKeyPtr(next, id)
 	if key == nil {
 		return nil, fmt.Errorf("中转 Key 不存在")
 	}
 	mutate(key)
-	if err := m.persistLocked(); err != nil {
+	if err := m.commitLocked(next); err != nil {
 		return nil, err
 	}
 	return key, nil
 }
 
-// persistLocked 落盘当前记录并解除不可用状态（调用方持有锁）。
-func (m *RelayKeyManager) persistLocked() error {
-	if err := writeRelayKeys(m.dataDir, types.RelayKeysConfig{Keys: m.keys}); err != nil {
+// snapshotLocked 复制当前记录切片，供变更前构造新状态（调用方持有锁）。
+func (m *RelayKeyManager) snapshotLocked() []types.RelayKey {
+	next := make([]types.RelayKey, len(m.keys))
+	copy(next, m.keys)
+	return next
+}
+
+// commitLocked 先落盘候选状态，成功后才替换内存记录并解除不可用状态（调用方持有锁）。
+func (m *RelayKeyManager) commitLocked(next []types.RelayKey) error {
+	if err := writeRelayKeys(m.dataDir, types.RelayKeysConfig{Keys: next}); err != nil {
 		return err
 	}
+	m.keys = next
 	m.problem = nil
 	return nil
 }

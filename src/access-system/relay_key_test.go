@@ -389,6 +389,65 @@ func TestRelayKeyCorruptionRecoversByCreate(t *testing.T) {
 	}
 }
 
+func TestRelayKeyWriteFailureKeepsMemoryState(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	manager := newTestRelayKeyManager(t, dir)
+	existing, err := manager.Create(ctx, "原有 Key", nil)
+	if err != nil {
+		t.Fatalf("Create() error = %v", err)
+	}
+	breakRelayKeyStorage(t, dir)
+
+	if _, err := manager.Create(ctx, "失败 Key", nil); err == nil {
+		t.Fatalf("Create() 落盘失败时未报错")
+	}
+	assertRelayKeysUnchanged(t, manager, existing)
+
+	if err := manager.SetEnabled(ctx, existing.ID, false); err == nil {
+		t.Fatalf("SetEnabled() 落盘失败时未报错")
+	}
+	assertRelayKeysUnchanged(t, manager, existing)
+
+	future := time.Now().UTC().Add(time.Hour).Format(time.RFC3339Nano)
+	if err := manager.SetExpiration(ctx, existing.ID, &future); err == nil {
+		t.Fatalf("SetExpiration() 落盘失败时未报错")
+	}
+	assertRelayKeysUnchanged(t, manager, existing)
+
+	if err := manager.Delete(ctx, existing.ID); err == nil {
+		t.Fatalf("Delete() 落盘失败时未报错")
+	}
+	assertRelayKeysUnchanged(t, manager, existing)
+}
+
+// breakRelayKeyStorage 用同名目录替换 relay-keys.json，使原子替换落盘必定失败。
+func breakRelayKeyStorage(t *testing.T, dataDir string) {
+	t.Helper()
+	target := relayKeysPath(dataDir)
+	if err := os.Remove(target); err != nil {
+		t.Fatalf("移除 relay-keys.json 失败：%v", err)
+	}
+	if err := os.Mkdir(target, 0o755); err != nil {
+		t.Fatalf("建立同名目录失败：%v", err)
+	}
+}
+
+// assertRelayKeysUnchanged 验证内存记录仍保持指定 Key 的原始启用、永不过期状态。
+func assertRelayKeysUnchanged(t *testing.T, manager *RelayKeyManager, expected types.RelayKeyCreated) {
+	t.Helper()
+	views, err := manager.List(context.Background())
+	if err != nil {
+		t.Fatalf("List() error = %v", err)
+	}
+	if len(views) != 1 || views[0].ID != expected.ID {
+		t.Fatalf("List() = %#v，期望仅保留原记录", views)
+	}
+	if !views[0].Enabled || views[0].ExpiresAt != nil {
+		t.Fatalf("List() = %#v，内存状态被落盘失败污染", views)
+	}
+}
+
 func TestPortManagerEnableWithRelayKeyOnly(t *testing.T) {
 	ctx := context.Background()
 	system, err := NewSystemWithProtector(t.TempDir(), fakeProtector{})

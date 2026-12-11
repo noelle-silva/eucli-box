@@ -287,6 +287,14 @@ func (s *system) installSourceFor(kind string) (InstallSourceSystem, bool) {
 	return source, ok && source != nil
 }
 
+// RelaySystem 是 API 中转子系统（api-relay-system）的网关视图：
+// 网关只负责鉴权隔离与路由接线，协议转换与模型调度全部归中转子系统。
+type RelaySystem interface {
+	HandleListModels(w http.ResponseWriter, r *http.Request)
+	HandleOpenAIChatCompletions(w http.ResponseWriter, r *http.Request)
+	HandleAnthropicMessages(w http.ResponseWriter, r *http.Request)
+}
+
 // AccessSystem 是业务端长期访问能力的网关视图：
 // 长期端口与长期 Key 的 CRUD 以及长期 Key 核对；API 中转密钥的 CRUD 与核对。
 type AccessSystem interface {
@@ -325,6 +333,7 @@ type Config struct {
 	ReadTimeout    time.Duration
 	WriteTimeout   time.Duration
 	Access         AccessSystem
+	Relay          RelaySystem
 	InstallSources map[string]InstallSourceSystem
 	SessionChanges SessionChangeSource
 }
@@ -348,6 +357,7 @@ type system struct {
 	requestRecords RequestRecordSystem
 	sessionChanges SessionChangeSource
 	access         AccessSystem
+	relay          RelaySystem
 	mux            *http.ServeMux
 	server         *http.Server
 	upgrader       websocket.Upgrader
@@ -463,6 +473,7 @@ func NewSystem(config Config, runtime RuntimeSystem, roles RoleSystem, groups Ch
 		placeholders:   placeholders,
 		systemPlugins:  systemPlugins,
 		access:         config.Access,
+		relay:          config.Relay,
 		mux:            http.NewServeMux(),
 		upgrader:       websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
 		connections:    map[*websocket.Conn]struct{}{},
@@ -480,7 +491,17 @@ func (s *system) Handler() http.Handler {
 	return s.mux
 }
 
-// LongTermHandler 供长期端口连接转发使用。它使用长期 Key 鉴权包装。
+// LongTermHandler 供长期端口连接转发使用。
+// 业务路径使用长期 Key 鉴权包装；中转路径由路由自身的 relayAuthWrap 仅使用中转专用 Key 鉴权，
+// 实现业务 Key 与中转 Key 的双向严格隔离。
 func (s *system) LongTermHandler() http.Handler {
-	return s.longTermAuthWrap(s.mux.ServeHTTP)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if isRelayPath(r.URL.Path) {
+			// 中转路径由路由自身的 relayAuthWrap 仅使用中转专用 Key 鉴权，
+			// 不走业务长期 Key 鉴权，实现业务 Key 与中转 Key 的双向严格隔离。
+			s.mux.ServeHTTP(w, r)
+			return
+		}
+		s.longTermAuthWrap(s.mux.ServeHTTP)(w, r)
+	})
 }

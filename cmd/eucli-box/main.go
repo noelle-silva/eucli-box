@@ -28,6 +28,7 @@ import (
 	accesssystem "eucli-box/src/access-system"
 	agentruntime "eucli-box/src/agent-runtime-system"
 	aiassist "eucli-box/src/ai-assist-system"
+	apirelay "eucli-box/src/api-relay-system"
 	datamigration "eucli-box/src/data-migration-system"
 	datastorage "eucli-box/src/data-storage-system"
 	gateway "eucli-box/src/gateway-system"
@@ -245,6 +246,7 @@ type coreSystems struct {
 	storage       datastorage.System
 	requestRecord requestrecord.System
 	provider      modelprovider.System
+	relay         apirelay.System
 	roles         roleprompt.System
 	permission    permission.System
 	tools         toolcalling.System
@@ -268,6 +270,11 @@ func startCoreSystems(ctx context.Context, networkSystem networkrequest.System, 
 		return nil, fmt.Errorf("start model provider system: %w", err)
 	}
 	log.Printf("[4/13] model-provider-system   ✓")
+
+	if systems.relay, err = apirelay.NewSystem(systems.provider); err != nil {
+		return nil, fmt.Errorf("start api relay system: %w", err)
+	}
+	log.Printf("[4.5/13] api-relay-system        ✓")
 
 	if systems.roles, err = roleprompt.NewSystem(roleprompt.Config{}, storageSystem, systems.provider); err != nil {
 		return nil, fmt.Errorf("start role prompt system: %w", err)
@@ -372,6 +379,7 @@ func startGateway(dataDir string, portOverride *int, boxVersion string, systems 
 		Key:            profile.Key,
 		BoxVersion:     boxVersion,
 		Access:         accessSystem,
+		Relay:          systems.relay,
 		SessionChanges: systems.storage,
 		InstallSources: map[string]gateway.InstallSourceSystem{
 			types.ReleaseArtifactKindTool:   install.toolState,

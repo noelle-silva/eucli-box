@@ -32,4 +32,4 @@
 - 使用前注入两个变量：`--var box_exe=<可执行程序路径>` 与 `--var key=<访问钥匙>`。编译归本仓负责，`eucli-inst` 只做托管。
 - 离线校验：`eucli-inst validate --repo . --json`；画像校验追加 `--profile verify`。
 
-<!-- edm-dep: launch/launch.example.json @ ab341e5d3178 -->
+<!-- edm-dep: launch/launch.example.json @ 4dbd26ba4783 -->

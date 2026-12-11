@@ -33,6 +33,6 @@ go -C .dev-tools run ./eucli-version -root .. -target eucli-box
 go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
 ```
 
-<!-- edm-dep: go.work @ ca1004519327 -->
-<!-- edm-dep: fw-app.json @ 6228316dbe9c -->
-<!-- edm-dep: eucli-run.json @ 69fba4226ff7 -->
+<!-- edm-dep: go.work @ 428e853a9d84 -->
+<!-- edm-dep: fw-app.json @ 0a5554972203 -->
+<!-- edm-dep: eucli-run.json @ 48ef903b27b2 -->

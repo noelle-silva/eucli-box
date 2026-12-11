@@ -24,5 +24,5 @@
 | [common](common/README.md) | 工具族私有共享模块与随包通知文本资产 | 修改多工具共用的辅助代码或随包模板时 |
 | [general-verification-tools](general-verification-tools/README.md) | 长期自动化验证工具专区 | 运行端到端专项验证或新增长期验证工具时 |
 
-<!-- edm-dep: .dev-tools/adapter.toml @ ab341e5d3178 -->
-<!-- edm-dep: .dev-tools/go.mod @ ca1004519327 -->
+<!-- edm-dep: .dev-tools/adapter.toml @ 4dbd26ba4783 -->
+<!-- edm-dep: .dev-tools/go.mod @ 428e853a9d84 -->

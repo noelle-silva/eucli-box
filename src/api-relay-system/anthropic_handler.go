@@ -82,19 +82,21 @@ func anthropicMessageFromResponse(model string, response types.ModelResponse) an
 }
 
 // anthropicReasoningContent 把上游思维链还原为 thinking / redacted_thinking 块。
-// 明文与签名都非空时输出 thinking；只有加密载体时输出 redacted_thinking。
+// 加密载体与可见思考同时存在时依次输出两个块（先 redacted_thinking，再 thinking）；
+// 只有其一存在时只输出对应块。
 func anthropicReasoningContent(response types.ModelResponse) []any {
+	var blocks []any
+	if response.ReasoningSource == "an" && response.ReasoningData != "" {
+		blocks = append(blocks, anthropicRedactedThinkingBlock{Type: "redacted_thinking", Data: response.ReasoningData})
+	}
 	if response.Reasoning != "" || response.ReasoningSignature != "" {
-		return []any{anthropicThinkingBlock{
+		blocks = append(blocks, anthropicThinkingBlock{
 			Type:      "thinking",
 			Thinking:  response.Reasoning,
 			Signature: response.ReasoningSignature,
-		}}
+		})
 	}
-	if response.ReasoningSource == "an" && response.ReasoningData != "" {
-		return []any{anthropicRedactedThinkingBlock{Type: "redacted_thinking", Data: response.ReasoningData}}
-	}
-	return nil
+	return blocks
 }
 
 // anthropicUsageFromTokenUsage 取统一用量中的输入与输出真值，缺失按 0 处理。

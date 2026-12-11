@@ -1118,3 +1118,131 @@ func TestAnthropicStreamingRedactedThinking(t *testing.T) {
 	}
 	assertBlockIndex(t, events[2], "content_block_stop", 0)
 }
+
+// TestAnthropicReasoningBlocksCoexist 守卫加密思考块与可见思考块共存：
+// 非流式与流式都必须同时下发 redacted_thinking 与 thinking，互不吞并、不重复。
+func TestAnthropicReasoningBlocksCoexist(t *testing.T) {
+	const (
+		cipher    = "opaque-combined"
+		reasoning = "visible combined thoughts"
+		signature = "sig-combined"
+		content   = "combined final answer"
+	)
+	postBody := fmt.Sprintf(`{
+		"model": %q,
+		"max_tokens": 128,
+		"messages": [{"role": "user", "content": "hi"}]
+	}`, anthropicTestModelID)
+	streamBody := fmt.Sprintf(`{
+		"model": %q,
+		"max_tokens": 128,
+		"messages": [{"role": "user", "content": "hi"}],
+		"stream": true
+	}`, anthropicTestModelID)
+
+	t.Run("non stream", func(t *testing.T) {
+		providers := anthropicFakeFixture()
+		providers.completeResponse = types.ModelResponse{
+			Reasoning:          reasoning,
+			ReasoningSignature: signature,
+			ReasoningData:      cipher,
+			ReasoningSource:    "an",
+			Content:            content,
+		}
+		relay := newRelayForTest(t, providers)
+		recorder := postAnthropicMessages(t, relay, postBody)
+		response := decodeAnthropicMessageResponse(t, recorder)
+		if blockTypes := anthropicResponseBlockTypes(response.Content); strings.Join(blockTypes, ",") != "redacted_thinking,thinking,text" {
+			t.Fatalf("content block types = %v, want redacted_thinking,thinking,text", blockTypes)
+		}
+		if response.Content[0]["data"] != cipher {
+			t.Fatalf("redacted block = %#v", response.Content[0])
+		}
+		thinking := response.Content[1]
+		if thinking["thinking"] != reasoning || thinking["signature"] != signature {
+			t.Fatalf("thinking block = %#v", thinking)
+		}
+		if response.Content[2]["text"] != content {
+			t.Fatalf("text block = %#v", response.Content[2])
+		}
+	})
+
+	t.Run("stream redacted before thinking", func(t *testing.T) {
+		providers := anthropicFakeFixture()
+		providers.streamEvents = []types.ModelStreamEvent{
+			{Type: types.ModelStreamEventReasoningDelta, ReasoningSource: "an", ReasoningData: cipher},
+			{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: reasoning, Reasoning: reasoning, ReasoningSource: "an", ReasoningData: cipher},
+			{Type: types.ModelStreamEventReasoningDelta, Reasoning: reasoning, ReasoningSource: "an", ReasoningData: cipher, ReasoningSignature: signature},
+			{Type: types.ModelStreamEventContentDelta, ContentDelta: content, Content: content},
+		}
+		providers.streamResponse = types.ModelResponse{Content: content}
+		relay := newRelayForTest(t, providers)
+		recorder := postAnthropicMessages(t, relay, streamBody)
+		requireAnthropicCoexistingReasoningBlocks(t, parseAnthropicSSE(t, recorder), cipher, reasoning, signature)
+	})
+
+	t.Run("stream redacted carries new signature", func(t *testing.T) {
+		providers := anthropicFakeFixture()
+		providers.streamEvents = []types.ModelStreamEvent{
+			{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: reasoning, Reasoning: reasoning, ReasoningSource: "an", ReasoningData: cipher, ReasoningSignature: signature},
+			{Type: types.ModelStreamEventContentDelta, ContentDelta: content, Content: content},
+		}
+		providers.streamResponse = types.ModelResponse{Content: content}
+		relay := newRelayForTest(t, providers)
+		recorder := postAnthropicMessages(t, relay, streamBody)
+		requireAnthropicCoexistingReasoningBlocks(t, parseAnthropicSSE(t, recorder), cipher, reasoning, signature)
+	})
+}
+
+// anthropicResponseBlockTypes 返回非流式响应内容块的类型序列。
+func anthropicResponseBlockTypes(content []map[string]any) []string {
+	types := make([]string, 0, len(content))
+	for _, block := range content {
+		blockType, _ := block["type"].(string)
+		types = append(types, blockType)
+	}
+	return types
+}
+
+// requireAnthropicCoexistingReasoningBlocks 核验流式事件中 redacted_thinking 与 thinking
+// 各出现一次，且加密载体、明文与签名完整。
+func requireAnthropicCoexistingReasoningBlocks(t *testing.T, events []anthropicParsedSSEEvent, cipher string, reasoning string, signature string) {
+	t.Helper()
+	blockTypes := make([]string, 0)
+	redactedCount := 0
+	var thinkingText strings.Builder
+	thinkingSignature := ""
+	for _, event := range events {
+		switch event.Event {
+		case "content_block_start":
+			block, _ := event.Data["content_block"].(map[string]any)
+			blockType, _ := block["type"].(string)
+			blockTypes = append(blockTypes, blockType)
+			if blockType != "redacted_thinking" {
+				continue
+			}
+			redactedCount++
+			if block["data"] != cipher {
+				t.Fatalf("redacted data = %#v, want %q", block["data"], cipher)
+			}
+		case "content_block_delta":
+			delta, _ := event.Data["delta"].(map[string]any)
+			switch delta["type"] {
+			case "thinking_delta":
+				text, _ := delta["thinking"].(string)
+				thinkingText.WriteString(text)
+			case "signature_delta":
+				thinkingSignature, _ = delta["signature"].(string)
+			}
+		}
+	}
+	if redactedCount != 1 {
+		t.Fatalf("redacted_thinking block count = %d, want 1", redactedCount)
+	}
+	if joined := strings.Join(blockTypes, ","); joined != "redacted_thinking,thinking,text" {
+		t.Fatalf("content block types = %v, want redacted_thinking,thinking,text", blockTypes)
+	}
+	if thinkingText.String() != reasoning || thinkingSignature != signature {
+		t.Fatalf("thinking = %q signature = %q", thinkingText.String(), thinkingSignature)
+	}
+}

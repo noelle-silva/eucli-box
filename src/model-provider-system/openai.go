@@ -52,6 +52,54 @@ type openAIStreamResponse struct {
 	ID      string               `json:"id"`
 	Usage   *openAIUsagePayload  `json:"usage"`
 	Choices []openAIStreamChoice `json:"choices"`
+	// Error 是上游在流内下发的错误体（如 data: {"error":{...}}），
+	// 出现即代表本次生成失败，必须立刻中断而不是当作正常结束。
+	Error *openAIStreamErrorPayload `json:"error"`
+}
+
+// openAIStreamErrorPayload 是 OpenAI 兼容流内错误事件的错误体。
+type openAIStreamErrorPayload struct {
+	Message string `json:"message"`
+	Type    string `json:"type"`
+	Code    any    `json:"code"`
+}
+
+// providerStreamErrorFallbackMessage 是流内错误体没有任何可读消息时的兜底文案。
+const providerStreamErrorFallbackMessage = "provider stream returned error"
+
+// providerStreamFailure 把上游流内错误事件转换为服务失败错误。
+// 双协议适配器共用：错误经中转层分类后，以对应协议的流内 error 事件下发给客户端。
+func providerStreamFailure(event sseEvent, structuredMessage string, errorType string) error {
+	return providerServiceFailedWithDetails(
+		providerStreamErrorMessage(event, structuredMessage),
+		nil,
+		providerStreamErrorDetails(event, errorType),
+	)
+}
+
+// providerStreamErrorMessage 提取流内错误事件的可读消息：
+// 优先结构化错误体的消息，其次从整帧 JSON 中提取，最后退回固定文案。
+func providerStreamErrorMessage(event sseEvent, structuredMessage string) string {
+	if message := strings.TrimSpace(structuredMessage); message != "" {
+		return message
+	}
+	if message := strings.TrimSpace(upstreamErrorMessage([]byte(event.Data))); message != "" {
+		return message
+	}
+	return providerStreamErrorFallbackMessage
+}
+
+// providerStreamErrorDetails 组装流内错误事件的诊断细节：
+// 原始帧、可解析的 JSON 与可用的错误类型。
+func providerStreamErrorDetails(event sseEvent, errorType string) map[string]any {
+	details := map[string]any{"body": event.Data}
+	if decoded := decodeJSONBody([]byte(event.Data)); decoded != nil {
+		details["json"] = decoded
+	}
+	if errorType = strings.TrimSpace(errorType); errorType != "" {
+		details["type"] = errorType
+	}
+	return details
 }
 
 type openAIStreamChoice struct {
@@ -315,6 +363,15 @@ func (p *openAIStreamParser) acceptEvent(event sseEvent) error {
 	var payload openAIStreamResponse
 	if err := json.Unmarshal([]byte(event.Data), &payload); err != nil {
 		return providerParseFailed("failed to parse OpenAI stream event", err)
+	}
+	// 流内错误事件必须立刻失败：继续把后续帧当成正常结束会伪造 finish_reason 与 [DONE]。
+	if payload.Error != nil || event.Event == "error" {
+		message, errorType := "", ""
+		if payload.Error != nil {
+			message = payload.Error.Message
+			errorType = payload.Error.Type
+		}
+		return providerStreamFailure(event, message, errorType)
 	}
 	if p.id == "" {
 		p.id = payload.ID

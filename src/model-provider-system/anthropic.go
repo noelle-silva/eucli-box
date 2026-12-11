@@ -147,6 +147,14 @@ type anthropicStreamPayload struct {
 		// StopReason 随 message_delta 事件下发，标记本轮生成为何结束。
 		StopReason string `json:"stop_reason"`
 	} `json:"delta"`
+	// Error 是上游在流内下发的错误体（event: error），出现即代表本次生成失败。
+	Error *anthropicStreamErrorPayload `json:"error"`
+}
+
+// anthropicStreamErrorPayload 是 Anthropic 流内错误事件的错误体。
+type anthropicStreamErrorPayload struct {
+	Type    string `json:"type"`
+	Message string `json:"message"`
 }
 
 type anthropicToolUseBuilder struct {
@@ -323,6 +331,10 @@ func (p *anthropicStreamParser) acceptEvent(event sseEvent) error {
 	if err := json.Unmarshal([]byte(event.Data), &payload); err != nil {
 		return providerParseFailed("failed to parse Anthropic stream event", err)
 	}
+	// 流内错误事件必须立刻失败：继续解析会伪造 message_delta(end_turn) 与 message_stop。
+	if payload.Type == "error" || event.Event == "error" || payload.Error != nil {
+		return anthropicStreamFailure(event, payload)
+	}
 	if p.id == "" {
 		p.id = payload.Message.ID
 	}
@@ -343,14 +355,34 @@ func (p *anthropicStreamParser) acceptEvent(event sseEvent) error {
 	return nil
 }
 
+// anthropicStreamFailure 把流内错误事件转换为服务失败错误：
+// 优先错误体自身的类型与消息，缺失时回退事件类型与整帧 JSON 的消息。
+func anthropicStreamFailure(event sseEvent, payload anthropicStreamPayload) error {
+	message, errorType := "", ""
+	if payload.Error != nil {
+		message = payload.Error.Message
+		errorType = payload.Error.Type
+	}
+	if strings.TrimSpace(errorType) == "" {
+		errorType = payload.Type
+	}
+	return providerStreamFailure(event, message, errorType)
+}
+
 // acceptContentBlockStart 处理一个内容块的起始事件。
 func (p *anthropicStreamParser) acceptContentBlockStart(payload anthropicStreamPayload) error {
 	switch payload.ContentBlock.Type {
 	case "text":
 		return p.appendText(payload.ContentBlock.Text)
 	case "thinking":
-		p.reasoningSignature = strings.TrimSpace(payload.ContentBlock.Signature)
-		p.reasoningData = strings.TrimSpace(payload.ContentBlock.Data)
+		// 只接收上游实际给出的字段：thinking 块起始事件里的空 signature/data
+		// 不能覆盖此前 redacted_thinking 已记录的加密载体。
+		if signature := strings.TrimSpace(payload.ContentBlock.Signature); signature != "" {
+			p.reasoningSignature = signature
+		}
+		if data := strings.TrimSpace(payload.ContentBlock.Data); data != "" {
+			p.reasoningData = data
+		}
 		return p.appendReasoning(payload.ContentBlock.Thinking)
 	case "redacted_thinking":
 		return p.acceptRedactedThinking(payload.ContentBlock.Data)
@@ -533,8 +565,14 @@ func (anthropicAdapter) ParseCompleteResponse(response types.HTTPResponse) (type
 			} else {
 				result.Reasoning += item.Thinking
 			}
-			result.ReasoningSignature = strings.TrimSpace(item.Signature)
-			result.ReasoningData = strings.TrimSpace(item.Data)
+			// 只接收上游实际给出的字段：thinking 块里的空 signature/data
+			// 不能覆盖此前 redacted_thinking 已记录的加密载体。
+			if signature := strings.TrimSpace(item.Signature); signature != "" {
+				result.ReasoningSignature = signature
+			}
+			if data := strings.TrimSpace(item.Data); data != "" {
+				result.ReasoningData = data
+			}
 		case "redacted_thinking":
 			result.ReasoningData = strings.TrimSpace(item.Data)
 			result.ReasoningSource = "an"

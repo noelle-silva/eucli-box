@@ -22,6 +22,7 @@
 
 - `verify-command-execution-limit-protection`：命令执行时限保护验证。
 - `verify-rust-analyzer`：命令安全分析器 Rust 单测。
+- [verify-secret-scan](verify-secret-scan/README.md)：基于 `gitleaks` 的工作区、暂存区与全量历史静态密钥扫描原子（配置见仓库根 `.gitleaks.toml`）。
 - `verify-static-lint`：静态检查原子：主仓与开发工具模块经 `golangci-lint`（配置见仓库根 `.golangci.yml`，含缺陷防护、复杂度控制与分层/禁延迟规矩），命令安全分析器经 `cargo clippy`（含 `[lints.clippy]` 与 `clippy.toml`）检查。
 - `verify-tool-import-boundary`：AI 工具与系统插件仅引用自身目录内代码的导入约束验证。
 

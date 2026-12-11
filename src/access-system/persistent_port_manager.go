@@ -120,10 +120,10 @@ func (m *PersistentPortManager) AddPort(ctx context.Context, name string, port i
 	return record, nil
 }
 
-// EnablePort 启用长期端口：必须存在有效长期 Key；改期望状态后尝试开放监听。
+// EnablePort 启用长期端口：必须存在有效长期 Key 或有效中转 Key；改期望状态后尝试开放监听。
 func (m *PersistentPortManager) EnablePort(ctx context.Context, id string) (types.PersistentPort, error) {
 	if m.keys == nil || !m.keys.HasValidKey() {
-		return types.PersistentPort{}, fmt.Errorf("无法启用端口：当前没有有效的长期 Key")
+		return types.PersistentPort{}, fmt.Errorf("无法启用端口：当前没有有效的长期 Key 或中转 Key")
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()

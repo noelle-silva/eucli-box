@@ -75,3 +75,45 @@ type PersistentKeyVerifyResult struct {
 	Valid bool   `json:"valid"`
 	KeyID string `json:"keyId,omitempty"`
 }
+
+// RelayKey 是 API 中转专用密钥记录：encryptedKey 使用 Windows DPAPI 按当前用户加密保存。
+// 与 PersistentKey 严格分离，仅用于 /v1/* 中转端点鉴权，无权访问任何业务或管理路由。
+type RelayKey struct {
+	ID           string  `json:"id"`
+	Name         string  `json:"name"`
+	EncryptedKey string  `json:"encryptedKey"`
+	Enabled      bool    `json:"enabled"`
+	ExpiresAt    *string `json:"expiresAt"`
+	CreatedAt    string  `json:"createdAt"`
+	LastUsedAt   *string `json:"lastUsedAt"`
+}
+
+// RelayKeysConfig 是 API 中转密钥记录文件容器。
+type RelayKeysConfig struct {
+	Keys []RelayKey `json:"keys"`
+}
+
+// RelayKeyView 是返回给客户端的 API 中转密钥摘要，不包含加密内容。
+type RelayKeyView struct {
+	ID         string  `json:"id"`
+	Name       string  `json:"name"`
+	Enabled    bool    `json:"enabled"`
+	ExpiresAt  *string `json:"expiresAt"`
+	CreatedAt  string  `json:"createdAt"`
+	LastUsedAt *string `json:"lastUsedAt"`
+}
+
+// RelayKeyCreated 是创建 API 中转密钥的一次性响应：明文完整 Key 仅在此返回。
+type RelayKeyCreated struct {
+	ID        string  `json:"id"`
+	Name      string  `json:"name"`
+	PlainKey  string  `json:"plainKey"`
+	ExpiresAt *string `json:"expiresAt"`
+	CreatedAt string  `json:"createdAt"`
+}
+
+// RelayKeyVerifyResult 是 API 中转密钥核对结果。
+type RelayKeyVerifyResult struct {
+	Valid bool   `json:"valid"`
+	KeyID string `json:"keyId,omitempty"`
+}

@@ -45,18 +45,28 @@ type anthropicThinkingBuilder struct {
 //
 // effort 为空表示本次调用不需要思考（模型未开启推理能力），
 // auto 表示不表态。这两种情况都不得发送任何思考字段。
-func (b anthropicThinkingBuilder) apply(body map[string]any, effort types.ReasoningEffort) int {
+//
+// requestedMaxTokens 是调用方指定的输出上限（可为空，保持与旧签名的兼容）；
+// 为正时以它为准，否则回落到统一上限。legacy 轨道写入了 budget_tokens 时，
+// 始终保证 max_tokens > budget_tokens，不足则自动抬升到预算之上。
+func (b anthropicThinkingBuilder) apply(body map[string]any, effort types.ReasoningEffort, requestedMaxTokens ...*int) int {
+	maxTokens := anthropicMaxOutputTokens
+	if len(requestedMaxTokens) > 0 && requestedMaxTokens[0] != nil && *requestedMaxTokens[0] > 0 {
+		maxTokens = *requestedMaxTokens[0]
+	}
 	normalized := types.NormalizeReasoningEffort(effort, types.DefaultReasoningEffort)
 	if effort == "" || normalized == types.ReasoningEffortAuto {
-		return anthropicMaxOutputTokens
+		return maxTokens
 	}
 	switch b.mode {
 	case anthropicThinkingBudget:
-		b.applyBudget(body, normalized)
+		if budget := b.applyBudget(body, normalized); maxTokens <= budget {
+			maxTokens = budget + 1
+		}
 	default:
 		b.applyAdaptive(body, normalized)
 	}
-	return anthropicMaxOutputTokens
+	return maxTokens
 }
 
 // applyAdaptive 落成新一代形态：思考程度由 effort 表达，没有预算概念。
@@ -65,13 +75,15 @@ func (b anthropicThinkingBuilder) applyAdaptive(body map[string]any, effort type
 	body["output_config"] = map[string]any{"effort": string(effort)}
 }
 
-// applyBudget 落成老一代形态：思考预算由 budget_tokens 表达。
-// 预算必须小于 max_tokens，统一上限远大于任何档位的预算，因此始终成立。
-func (b anthropicThinkingBuilder) applyBudget(body map[string]any, effort types.ReasoningEffort) {
+// applyBudget 落成老一代形态：思考预算由 budget_tokens 表达，并返回该预算。
+// Anthropic 要求 max_tokens 严格大于预算，由调用方按返回值校验并抬升。
+func (b anthropicThinkingBuilder) applyBudget(body map[string]any, effort types.ReasoningEffort) int {
+	budget := anthropicThinkingBudgetTokens(effort)
 	body["thinking"] = map[string]any{
 		"type":          "enabled",
-		"budget_tokens": anthropicThinkingBudgetTokens(effort),
+		"budget_tokens": budget,
 	}
+	return budget
 }
 
 // anthropicThinkingBudgetTokens 把统一档位换算成老一代的预算 token 数。

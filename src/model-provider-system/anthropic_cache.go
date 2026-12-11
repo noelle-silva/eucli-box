@@ -19,8 +19,9 @@ func anthropicSystemContent(systemText string) []map[string]any {
 }
 
 // anthropicToolsWithCacheBreakpoint 在工具列表非空时只标记最后一个工具。
-func anthropicToolsWithCacheBreakpoint(tools []types.ToolDefinition) []map[string]any {
-	converted := anthropicTools(tools)
+// raw 决定工具描述与 Schema 是否原样保真，语义与 anthropicTools 一致。
+func anthropicToolsWithCacheBreakpoint(tools []types.ToolDefinition, raw bool) []map[string]any {
+	converted := anthropicTools(tools, raw)
 	if len(converted) == 0 {
 		return converted
 	}

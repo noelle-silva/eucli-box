@@ -43,6 +43,9 @@ func toolResultText(part types.MessagePart) string {
 	if part.Result == nil {
 		return ""
 	}
+	if part.Result.RawContent {
+		return part.Result.Content
+	}
 	payload := map[string]any{
 		"status": part.Result.Status,
 	}

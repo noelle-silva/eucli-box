@@ -143,13 +143,36 @@ type ModelGroupMember struct {
 	Weight     int    `json:"weight"`
 }
 
+const (
+	ModelToolChoiceAuto = "auto"
+	ModelToolChoiceNone = "none"
+	ModelToolChoiceAny  = "any"
+	ModelToolChoiceTool = "tool"
+)
+
+// ModelToolChoice 是跨协议归一的工具选择约束：
+//   - auto：模型自行决定是否调用工具
+//   - none：禁止调用工具
+//   - any ：必须调用至少一个工具（OpenAI 侧对应 required，Anthropic 侧对应 any）
+//   - tool：强制调用 ToolName 指定的工具
+type ModelToolChoice struct {
+	Mode     string `json:"mode"`
+	ToolName string `json:"toolName,omitempty"`
+}
+
 type ModelRequest struct {
-	Coordinate      ModelCoordinate  `json:"coordinate"`
-	Messages        []PromptMessage  `json:"messages"`
-	Temperature     *float64         `json:"temperature,omitempty"`
-	ReasoningEffort ReasoningEffort  `json:"reasoningEffort,omitempty"`
-	Tools           []ToolDefinition `json:"tools,omitempty"`
-	Stream          bool             `json:"stream,omitempty"`
+	Coordinate       ModelCoordinate  `json:"coordinate"`
+	Messages         []PromptMessage  `json:"messages"`
+	Temperature      *float64         `json:"temperature,omitempty"`
+	TopP             *float64         `json:"topP,omitempty"`
+	MaxTokens        *int             `json:"maxTokens,omitempty"`
+	Stop             []string         `json:"stop,omitempty"`
+	ReasoningEffort  ReasoningEffort  `json:"reasoningEffort,omitempty"`
+	DisableReasoning bool             `json:"disableReasoning,omitempty"`
+	Tools            []ToolDefinition `json:"tools,omitempty"`
+	ToolChoice       *ModelToolChoice `json:"toolChoice,omitempty"`
+	RawTools         bool             `json:"rawTools,omitempty"`
+	Stream           bool             `json:"stream,omitempty"`
 }
 
 const (
@@ -209,6 +232,7 @@ type ModelStreamEventType string
 const (
 	ModelStreamEventContentDelta   ModelStreamEventType = "content_delta"
 	ModelStreamEventReasoningDelta ModelStreamEventType = "reasoning_delta"
+	ModelStreamEventToolCallDelta  ModelStreamEventType = "tool_call_delta"
 )
 
 type ModelStreamEvent struct {
@@ -220,6 +244,10 @@ type ModelStreamEvent struct {
 	ReasoningSource    string               `json:"reasoningSource,omitempty"`
 	ReasoningSignature string               `json:"reasoningSignature,omitempty"`
 	ReasoningData      string               `json:"reasoningData,omitempty"`
+	ToolCallIndex      int                  `json:"toolCallIndex,omitempty"`
+	ToolCallID         string               `json:"toolCallId,omitempty"`
+	ToolName           string               `json:"toolName,omitempty"`
+	ToolArgumentsDelta string               `json:"toolArgumentsDelta,omitempty"`
 	CreatedAt          time.Time            `json:"createdAt"`
 }
 

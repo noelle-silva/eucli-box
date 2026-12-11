@@ -178,11 +178,14 @@ type ToolDecision struct {
 }
 
 type ToolPartResult struct {
-	ID         string         `json:"id"`
-	ActionID   string         `json:"actionId"`
-	ToolName   string         `json:"toolName"`
-	Status     ToolStatus     `json:"status"`
-	Content    string         `json:"content,omitempty"`
+	ID       string     `json:"id"`
+	ActionID string     `json:"actionId"`
+	ToolName string     `json:"toolName"`
+	Status   ToolStatus `json:"status"`
+	Content  string     `json:"content,omitempty"`
+	// RawContent 为 true 时，模型协议层直接原样发送 Content，不包裹 {"status":...} JSON 外壳。
+	// 用于外部 API 中转调用方提供的原始工具结果文本。
+	RawContent bool           `json:"rawContent,omitempty"`
 	Metadata   map[string]any `json:"metadata,omitempty"`
 	Error      string         `json:"error,omitempty"`
 	DurationMs int64          `json:"durationMs,omitempty"`

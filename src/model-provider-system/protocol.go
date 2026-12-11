@@ -277,6 +277,32 @@ func parsePromptImageDataURL(dataURL string) (promptImageData, error) {
 	}
 }
 
+// toolSchemaForRequest 按调用方声明选择工具 Schema 的落成方式：
+// raw 为 true 时原样保真，否则走本系统统一的注入逻辑。
+func toolSchemaForRequest(schema map[string]any, raw bool) map[string]any {
+	if raw {
+		return rawToolSchema(schema)
+	}
+	return toolSchema(schema)
+}
+
+// rawToolSchema 原样保真外部调用方提供的工具 Schema：
+// 只补齐顶层 type，绝不注入 eucliInvocationMode。
+func rawToolSchema(schema map[string]any) map[string]any {
+	out := make(map[string]any, len(schema)+1)
+	if schema == nil {
+		out["properties"] = map[string]any{}
+	} else {
+		for key, value := range schema {
+			out[key] = value
+		}
+	}
+	if value, exists := out["type"]; !exists || value == nil || strings.TrimSpace(fmt.Sprint(value)) == "" {
+		out["type"] = "object"
+	}
+	return out
+}
+
 func toolSchema(schema map[string]any) map[string]any {
 	if schema == nil {
 		return toolSchemaWithInvocationMode(map[string]any{"type": "object", "properties": map[string]any{}})

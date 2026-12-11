@@ -166,8 +166,12 @@ type anthropicStreamParser struct {
 	reasoningSignature string
 	reasoningData      string
 	toolUses           map[int]*anthropicToolUseBuilder
-	usage              *anthropicUsagePayload
-	createdAt          time.Time
+	// toolOrdinals 把 Anthropic 的内容块下标（可能从 1 或 2 开始）映射为
+	// 连续 0-based 的工具序号；nextToolOrdinal 是下一个待分配的序号。
+	toolOrdinals    map[int]int
+	nextToolOrdinal int
+	usage           *anthropicUsagePayload
+	createdAt       time.Time
 }
 
 func (anthropicAdapter) BuildListModelsRequest(provider types.Provider, timeout int64) (types.HTTPRequest, error) {
@@ -214,9 +218,18 @@ func (a anthropicAdapter) BuildCompleteRequest(provider types.Provider, request 
 	}
 	// 思考参数按轨道形态构造，输出上限随之推导。
 	// auto 档位与未开启推理都不发送思考字段，由模型默认行为决定。
-	body["max_tokens"] = a.thinking.apply(body, request.ReasoningEffort)
-	if request.ReasoningEffort == "" && request.Temperature != nil {
-		body["temperature"] = *request.Temperature
+	body["max_tokens"] = a.thinking.apply(body, request.ReasoningEffort, request.MaxTokens)
+	// 温度与 top_p 是同一组采样参数，与思考参数互斥：思考开启时不发送。
+	if request.ReasoningEffort == "" {
+		if request.Temperature != nil {
+			body["temperature"] = *request.Temperature
+		}
+		if request.TopP != nil {
+			body["top_p"] = *request.TopP
+		}
+	}
+	if len(request.Stop) > 0 {
+		body["stop_sequences"] = request.Stop
 	}
 	if request.Stream {
 		body["stream"] = true
@@ -225,7 +238,14 @@ func (a anthropicAdapter) BuildCompleteRequest(provider types.Provider, request 
 		body["system"] = anthropicSystemContent(systemText)
 	}
 	if len(request.Tools) > 0 {
-		body["tools"] = anthropicToolsWithCacheBreakpoint(request.Tools)
+		body["tools"] = anthropicToolsWithCacheBreakpoint(request.Tools, request.RawTools)
+	}
+	if request.ToolChoice != nil && len(request.Tools) > 0 {
+		toolChoice, err := anthropicToolChoice(*request.ToolChoice)
+		if err != nil {
+			return types.HTTPRequest{}, err
+		}
+		body["tool_choice"] = toolChoice
 	}
 	anthropicMarkLastMessageCacheBreakpoint(messages)
 	payload, err := encodeJSONBody(body)
@@ -247,7 +267,7 @@ func (a anthropicAdapter) BuildCompleteRequest(provider types.Provider, request 
 }
 
 func (anthropicAdapter) NewCompleteStreamParser(onEvent types.ModelStreamHandler) completeStreamParser {
-	parser := &anthropicStreamParser{onEvent: onEvent, toolUses: map[int]*anthropicToolUseBuilder{}, createdAt: time.Now().UTC()}
+	parser := &anthropicStreamParser{onEvent: onEvent, toolUses: map[int]*anthropicToolUseBuilder{}, toolOrdinals: map[int]int{}, createdAt: time.Now().UTC()}
 	parser.sse = newSSEParser(parser.acceptEvent)
 	return parser
 }
@@ -316,46 +336,126 @@ func (p *anthropicStreamParser) acceptEvent(event sseEvent) error {
 	}
 	switch payload.Type {
 	case "content_block_start":
-		if payload.ContentBlock.Type == "text" && payload.ContentBlock.Text != "" {
-			return p.appendText(payload.ContentBlock.Text)
-		}
-		if payload.ContentBlock.Type == "thinking" {
-			p.reasoningSignature = strings.TrimSpace(payload.ContentBlock.Signature)
-			p.reasoningData = strings.TrimSpace(payload.ContentBlock.Data)
-			return p.appendReasoning(payload.ContentBlock.Thinking)
-		}
-		if payload.ContentBlock.Type == "tool_use" {
-			builder := p.toolUses[payload.Index]
-			if builder == nil {
-				builder = &anthropicToolUseBuilder{}
-				p.toolUses[payload.Index] = builder
-			}
-			builder.ID = payload.ContentBlock.ID
-			builder.Name = payload.ContentBlock.Name
-			builder.Input = payload.ContentBlock.Input
-		}
+		return p.acceptContentBlockStart(payload)
 	case "content_block_delta":
-		switch payload.Delta.Type {
-		case "text_delta":
-			return p.appendText(payload.Delta.Text)
-		case "thinking_delta":
-			return p.appendReasoning(payload.Delta.Thinking)
-		case "signature_delta":
-			p.reasoningSignature += payload.Delta.Signature
-			if p.onEvent == nil {
-				return nil
-			}
-			return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "an", ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
-		case "input_json_delta":
-			builder := p.toolUses[payload.Index]
-			if builder == nil {
-				builder = &anthropicToolUseBuilder{}
-				p.toolUses[payload.Index] = builder
-			}
-			builder.PartialJSON.WriteString(payload.Delta.PartialJSON)
-		}
+		return p.acceptContentBlockDelta(payload)
 	}
 	return nil
+}
+
+// acceptContentBlockStart 处理一个内容块的起始事件。
+func (p *anthropicStreamParser) acceptContentBlockStart(payload anthropicStreamPayload) error {
+	switch payload.ContentBlock.Type {
+	case "text":
+		return p.appendText(payload.ContentBlock.Text)
+	case "thinking":
+		p.reasoningSignature = strings.TrimSpace(payload.ContentBlock.Signature)
+		p.reasoningData = strings.TrimSpace(payload.ContentBlock.Data)
+		return p.appendReasoning(payload.ContentBlock.Thinking)
+	case "redacted_thinking":
+		return p.acceptRedactedThinking(payload.ContentBlock.Data)
+	case "tool_use":
+		return p.acceptToolUseStart(payload)
+	default:
+		return nil
+	}
+}
+
+// acceptRedactedThinking 记录不可见思考载体；有数据时实时通知调用方。
+func (p *anthropicStreamParser) acceptRedactedThinking(data string) error {
+	p.reasoningData = strings.TrimSpace(data)
+	if p.reasoningData == "" || p.onEvent == nil {
+		return nil
+	}
+	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "an", ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
+}
+
+// acceptToolUseStart 登记一次工具调用并发出起始增量事件。
+// 起始块自带参数（非空）时一并编码进事件；常见的空 {} 不发参数。
+func (p *anthropicStreamParser) acceptToolUseStart(payload anthropicStreamPayload) error {
+	builder := p.toolUses[payload.Index]
+	if builder == nil {
+		builder = &anthropicToolUseBuilder{}
+		p.toolUses[payload.Index] = builder
+	}
+	builder.ID = payload.ContentBlock.ID
+	builder.Name = payload.ContentBlock.Name
+	builder.Input = payload.ContentBlock.Input
+	ordinal := p.toolOrdinal(payload.Index)
+	if p.onEvent == nil {
+		return nil
+	}
+	argumentsDelta := ""
+	if len(payload.ContentBlock.Input) > 0 {
+		encoded, err := json.Marshal(payload.ContentBlock.Input)
+		if err != nil {
+			return providerParseFailed("failed to encode Anthropic tool input", err)
+		}
+		argumentsDelta = string(encoded)
+	}
+	return p.onEvent(types.ModelStreamEvent{
+		Type:               types.ModelStreamEventToolCallDelta,
+		ToolCallIndex:      ordinal,
+		ToolCallID:         payload.ContentBlock.ID,
+		ToolName:           payload.ContentBlock.Name,
+		ToolArgumentsDelta: argumentsDelta,
+		CreatedAt:          time.Now().UTC(),
+	})
+}
+
+// acceptContentBlockDelta 处理一个内容块的增量事件。
+func (p *anthropicStreamParser) acceptContentBlockDelta(payload anthropicStreamPayload) error {
+	switch payload.Delta.Type {
+	case "text_delta":
+		return p.appendText(payload.Delta.Text)
+	case "thinking_delta":
+		return p.appendReasoning(payload.Delta.Thinking)
+	case "signature_delta":
+		return p.acceptSignatureDelta(payload.Delta.Signature)
+	case "input_json_delta":
+		return p.acceptInputJSONDelta(payload)
+	default:
+		return nil
+	}
+}
+
+// acceptSignatureDelta 累积思考签名并实时通知调用方。
+func (p *anthropicStreamParser) acceptSignatureDelta(signature string) error {
+	p.reasoningSignature += signature
+	if p.onEvent == nil {
+		return nil
+	}
+	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "an", ReasoningSignature: p.reasoningSignature, ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
+}
+
+// acceptInputJSONDelta 累积工具参数增量并实时通知调用方。
+func (p *anthropicStreamParser) acceptInputJSONDelta(payload anthropicStreamPayload) error {
+	builder := p.toolUses[payload.Index]
+	if builder == nil {
+		builder = &anthropicToolUseBuilder{}
+		p.toolUses[payload.Index] = builder
+	}
+	builder.PartialJSON.WriteString(payload.Delta.PartialJSON)
+	if p.onEvent == nil || payload.Delta.PartialJSON == "" {
+		return nil
+	}
+	return p.onEvent(types.ModelStreamEvent{
+		Type:               types.ModelStreamEventToolCallDelta,
+		ToolCallIndex:      p.toolOrdinal(payload.Index),
+		ToolArgumentsDelta: payload.Delta.PartialJSON,
+		CreatedAt:          time.Now().UTC(),
+	})
+}
+
+// toolOrdinal 取出内容块下标对应的连续工具序号；首次见到该下标时分配下一个序号。
+func (p *anthropicStreamParser) toolOrdinal(index int) int {
+	if ordinal, ok := p.toolOrdinals[index]; ok {
+		return ordinal
+	}
+	ordinal := p.nextToolOrdinal
+	p.nextToolOrdinal++
+	p.toolOrdinals[index] = ordinal
+	return ordinal
 }
 
 // mergeUsage 把一次事件带到的用量字段并入已累积的用量：只覆盖上游本次给出的项。
@@ -435,6 +535,9 @@ func (anthropicAdapter) ParseCompleteResponse(response types.HTTPResponse) (type
 			}
 			result.ReasoningSignature = strings.TrimSpace(item.Signature)
 			result.ReasoningData = strings.TrimSpace(item.Data)
+		case "redacted_thinking":
+			result.ReasoningData = strings.TrimSpace(item.Data)
+			result.ReasoningSource = "an"
 		case "tool_use":
 			result.ToolIntents = append(result.ToolIntents, types.ToolIntent{ID: item.ID, ToolName: item.Name, Arguments: item.Input, CreatedAt: createdAt})
 		}
@@ -495,18 +598,26 @@ func anthropicMessages(messages []types.PromptMessage) ([]map[string]any, string
 // 明文与签名必须同源：两者都只取 source 为 "an" 的片段，别家的思考一概不搬，
 // 否则 Claude 会把别家的思路当成自己的，且明文与签名互相对不上。
 // 该消息没有任何 "an" 来源的思维链记录时直接返回原 content，不伪造 thinking 块。
+// 只有加密数据而没有明文与签名时，它是 redacted_thinking 载体，按原形态回传。
 func appendAnthropicReasoningContent(content any, message types.PromptMessage) any {
 	thinkingText := promptReasoningTextForSource(message, "an")
 	carrierPart, hasCarrier := firstPromptReasoningPartForSource(message, "an")
 	if thinkingText == "" && !hasCarrier {
 		return content
 	}
-	block := map[string]any{"type": "thinking", "thinking": thinkingText}
-	if signature := strings.TrimSpace(carrierPart.Signature); signature != "" {
-		block["signature"] = signature
-	}
-	if data := strings.TrimSpace(carrierPart.Data); data != "" {
-		block["data"] = data
+	signature := strings.TrimSpace(carrierPart.Signature)
+	data := strings.TrimSpace(carrierPart.Data)
+	var block map[string]any
+	if thinkingText == "" && signature == "" && data != "" {
+		block = map[string]any{"type": "redacted_thinking", "data": data}
+	} else {
+		block = map[string]any{"type": "thinking", "thinking": thinkingText}
+		if signature != "" {
+			block["signature"] = signature
+		}
+		if data != "" {
+			block["data"] = data
+		}
 	}
 	blocks, ok := content.([]map[string]any)
 	if ok {
@@ -591,14 +702,35 @@ func anthropicMessageContent(message types.PromptMessage) (any, error) {
 	return parts, nil
 }
 
-func anthropicTools(tools []types.ToolDefinition) []map[string]any {
+func anthropicTools(tools []types.ToolDefinition, raw bool) []map[string]any {
 	converted := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {
 		converted = append(converted, map[string]any{
 			"name":         tool.Name,
-			"description":  modelToolDescription(tool),
-			"input_schema": toolSchema(tool.InputSchema),
+			"description":  modelToolDescriptionForRequest(tool, raw),
+			"input_schema": toolSchemaForRequest(tool.InputSchema, raw),
 		})
 	}
 	return converted
+}
+
+// anthropicToolChoice 把跨协议的工具选择约束落成 Anthropic 的 tool_choice 形态。
+// tool 必须点名一个工具。
+func anthropicToolChoice(choice types.ModelToolChoice) (map[string]any, error) {
+	switch strings.TrimSpace(choice.Mode) {
+	case types.ModelToolChoiceAuto:
+		return map[string]any{"type": "auto"}, nil
+	case types.ModelToolChoiceNone:
+		return map[string]any{"type": "none"}, nil
+	case types.ModelToolChoiceAny:
+		return map[string]any{"type": "any"}, nil
+	case types.ModelToolChoiceTool:
+		name := strings.TrimSpace(choice.ToolName)
+		if name == "" {
+			return nil, providerInvalid("tool choice tool name is required", nil)
+		}
+		return map[string]any{"type": "tool", "name": name}, nil
+	default:
+		return nil, providerInvalid("tool choice mode is invalid", nil)
+	}
 }

@@ -155,6 +155,10 @@ func (s *system) buildCompleteRequest(request types.ModelRequest, candidate plan
 }
 
 func applyResolvedReasoning(request *types.ModelRequest, resolved types.ModelInfo) error {
+	if request.DisableReasoning {
+		request.ReasoningEffort = ""
+		return nil
+	}
 	effort := types.TrimReasoningEffort(request.ReasoningEffort)
 	if effort != "" && !types.IsReasoningEffort(effort) {
 		return providerInvalid("reasoningEffort is invalid", nil)

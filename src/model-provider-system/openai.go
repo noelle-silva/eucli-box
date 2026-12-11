@@ -187,11 +187,23 @@ func (openAIAdapter) BuildCompleteRequest(provider types.Provider, request types
 		"model":    request.Coordinate.ModelID,
 		"messages": messages,
 	}
+	if request.MaxTokens != nil && *request.MaxTokens > 0 {
+		body["max_tokens"] = *request.MaxTokens
+	}
 	// auto 档位表示不表态：不发送 reasoning_effort，交给模型默认行为。
+	// 温度与 top_p 是同一组采样参数，与推理参数互斥：开启推理时不发送。
 	if effort := openAIReasoningEffort(request.ReasoningEffort); effort != "" {
 		body["reasoning_effort"] = effort
-	} else if request.Temperature != nil {
-		body["temperature"] = *request.Temperature
+	} else {
+		if request.Temperature != nil {
+			body["temperature"] = *request.Temperature
+		}
+		if request.TopP != nil {
+			body["top_p"] = *request.TopP
+		}
+	}
+	if len(request.Stop) > 0 {
+		body["stop"] = request.Stop
 	}
 	if request.Stream {
 		body["stream"] = true
@@ -199,7 +211,14 @@ func (openAIAdapter) BuildCompleteRequest(provider types.Provider, request types
 		body["stream_options"] = map[string]any{"include_usage": true}
 	}
 	if len(request.Tools) > 0 {
-		body["tools"] = openAITools(request.Tools)
+		body["tools"] = openAITools(request.Tools, request.RawTools)
+	}
+	if request.ToolChoice != nil && len(request.Tools) > 0 {
+		toolChoice, err := openAIToolChoice(*request.ToolChoice)
+		if err != nil {
+			return types.HTTPRequest{}, err
+		}
+		body["tool_choice"] = toolChoice
 	}
 	payload, err := encodeJSONBody(body)
 	if err != nil {
@@ -213,6 +232,27 @@ func (openAIAdapter) BuildCompleteRequest(provider types.Provider, request types
 		Body:     payload,
 		Timeout:  time.Duration(timeout),
 	}, nil
+}
+
+// openAIToolChoice 把跨协议的工具选择约束落成 OpenAI 的 tool_choice 形态。
+// any 在 OpenAI 侧的字面量是 required；tool 必须点名一个工具。
+func openAIToolChoice(choice types.ModelToolChoice) (any, error) {
+	switch strings.TrimSpace(choice.Mode) {
+	case types.ModelToolChoiceAuto:
+		return "auto", nil
+	case types.ModelToolChoiceNone:
+		return "none", nil
+	case types.ModelToolChoiceAny:
+		return "required", nil
+	case types.ModelToolChoiceTool:
+		name := strings.TrimSpace(choice.ToolName)
+		if name == "" {
+			return nil, providerInvalid("tool choice tool name is required", nil)
+		}
+		return map[string]any{"type": "function", "function": map[string]any{"name": name}}, nil
+	default:
+		return nil, providerInvalid("tool choice mode is invalid", nil)
+	}
 }
 
 // openAIReasoningEffort 把统一档位映射成 reasoning_effort 字面量。
@@ -298,8 +338,7 @@ func (p *openAIStreamParser) acceptChoiceDelta(delta openAIStreamDelta) error {
 	if err := p.acceptReasoningDelta(delta.ReasoningContent, delta.Reasoning); err != nil {
 		return err
 	}
-	p.acceptToolCallDeltas(delta.ToolCalls)
-	return nil
+	return p.acceptToolCallDeltas(delta.ToolCalls)
 }
 
 // acceptContentDelta 累积正文增量并通知流事件回调。
@@ -338,8 +377,9 @@ func (p *openAIStreamParser) acceptReasoningDelta(reasoningContent string, rawRe
 	return p.onEvent(types.ModelStreamEvent{Type: types.ModelStreamEventReasoningDelta, ReasoningDelta: reasoningDelta, Reasoning: p.reasoning.String(), ReasoningSource: "op", ReasoningData: p.reasoningData, CreatedAt: time.Now().UTC()})
 }
 
-// acceptToolCallDeltas 把工具调用增量累积到按索引对应的构建器。
-func (p *openAIStreamParser) acceptToolCallDeltas(toolCalls []openAIToolCallDelta) {
+// acceptToolCallDeltas 把工具调用增量累积到按索引对应的构建器，
+// 并在本条增量有实际内容时实时通知流事件回调。
+func (p *openAIStreamParser) acceptToolCallDeltas(toolCalls []openAIToolCallDelta) error {
 	for _, toolCall := range toolCalls {
 		builder := p.toolCalls[toolCall.Index]
 		if builder == nil {
@@ -355,7 +395,21 @@ func (p *openAIStreamParser) acceptToolCallDeltas(toolCalls []openAIToolCallDelt
 		if toolCall.Function.Arguments != "" {
 			builder.Arguments.WriteString(toolCall.Function.Arguments)
 		}
+		if p.onEvent == nil || (toolCall.ID == "" && toolCall.Function.Name == "" && toolCall.Function.Arguments == "") {
+			continue
+		}
+		if err := p.onEvent(types.ModelStreamEvent{
+			Type:               types.ModelStreamEventToolCallDelta,
+			ToolCallIndex:      toolCall.Index,
+			ToolCallID:         toolCall.ID,
+			ToolName:           toolCall.Function.Name,
+			ToolArgumentsDelta: toolCall.Function.Arguments,
+			CreatedAt:          time.Now().UTC(),
+		}); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func (openAIAdapter) ParseCompleteResponse(response types.HTTPResponse) (types.ModelResponse, error) {
@@ -511,15 +565,15 @@ func openAIMessageContent(message types.PromptMessage) any {
 	return parts
 }
 
-func openAITools(tools []types.ToolDefinition) []map[string]any {
+func openAITools(tools []types.ToolDefinition, raw bool) []map[string]any {
 	converted := make([]map[string]any, 0, len(tools))
 	for _, tool := range tools {
 		converted = append(converted, map[string]any{
 			"type": "function",
 			"function": map[string]any{
 				"name":        tool.Name,
-				"description": modelToolDescription(tool),
-				"parameters":  toolSchema(tool.InputSchema),
+				"description": modelToolDescriptionForRequest(tool, raw),
+				"parameters":  toolSchemaForRequest(tool.InputSchema, raw),
 			},
 		})
 	}

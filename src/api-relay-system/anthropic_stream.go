@@ -34,6 +34,9 @@ type anthropicStreamWriter struct {
 	activeToolOrdinal   int
 	emittedToolOrdinals map[int]bool
 	lastSignature       string
+	// lastRedactedData 记录已下发的加密思考载体：解析器会在后续每个思考事件里
+	// 重复携带整份数据，按值去重，保证 redacted_thinking 块只发送一次。
+	lastRedactedData string
 }
 
 func newAnthropicStreamWriter(w http.ResponseWriter, id string, model string) *anthropicStreamWriter {
@@ -113,14 +116,17 @@ func (w *anthropicStreamWriter) writeRawEvent(eventType string, payload any) err
 	return nil
 }
 
-// handleReasoningDelta 处理思考增量：明文增量与签名增量分别下发；
-// 只有加密载体时落成一个独立的 redacted_thinking 块。
+// handleReasoningDelta 处理思考增量：加密载体落成一个独立的 redacted_thinking 块，
+// 明文增量与签名增量则归入 thinking 块。二者可出现在同一事件中，各自独立下发。
 func (w *anthropicStreamWriter) handleReasoningDelta(event types.ModelStreamEvent) error {
+	if event.ReasoningSource == "an" && event.ReasoningData != "" && event.ReasoningData != w.lastRedactedData {
+		if err := w.emitRedactedThinking(event.ReasoningData); err != nil {
+			return err
+		}
+		w.lastRedactedData = event.ReasoningData
+	}
 	signatureDelta := w.nextSignatureDelta(event.ReasoningSignature)
 	if event.ReasoningDelta == "" && signatureDelta == "" {
-		if event.ReasoningSignature == "" && event.ReasoningSource == "an" && event.ReasoningData != "" {
-			return w.emitRedactedThinking(event.ReasoningData)
-		}
 		return nil
 	}
 	if w.activeBlockKind != anthropicBlockKindThinking {

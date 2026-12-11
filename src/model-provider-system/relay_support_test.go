@@ -3,9 +3,11 @@ package modelprovider
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
+	apperrors "eucli-box/pkg/errors"
 	"eucli-box/pkg/types"
 )
 
@@ -616,4 +618,157 @@ data: {"type":"message_stop"}
 			t.Fatalf("redacted block must not carry thinking text: %#v", block)
 		}
 	})
+}
+
+// TestRelayAnthropicRedactedThinkingWithVisibleThinking 守卫加密思考块与可见思考块共存：
+// 非流式与流式解析都必须完整保留加密载体、明文、签名与正文，互不覆盖。
+func TestRelayAnthropicRedactedThinkingWithVisibleThinking(t *testing.T) {
+	const (
+		cipher    = "cipher-combined"
+		reasoning = "visible-combined-reasoning"
+		signature = "sig-combined"
+		content   = "combined-answer"
+	)
+	requireCombined := func(t *testing.T, response types.ModelResponse) {
+		t.Helper()
+		if response.ReasoningData != cipher || response.Reasoning != reasoning ||
+			response.ReasoningSignature != signature || response.Content != content {
+			t.Fatalf("response = %#v", response)
+		}
+		if response.ReasoningSource != "an" {
+			t.Fatalf("ReasoningSource = %q, want an", response.ReasoningSource)
+		}
+	}
+
+	t.Run("parse response", func(t *testing.T) {
+		storage := newFakeProviderStorage()
+		storage.providers["anthropic-main"] = testAnthropicProvider()
+		body := `{"id":"msg-combined","content":[` +
+			`{"type":"redacted_thinking","data":"` + cipher + `"},` +
+			`{"type":"thinking","thinking":"` + reasoning + `","signature":"` + signature + `"},` +
+			`{"type":"text","text":"` + content + `"}],"stop_reason":"end_turn"}`
+		network := &fakeNetwork{response: types.HTTPResponse{StatusCode: 200, Body: []byte(body)}}
+		system := newTestProviderSystem(t, network, storage)
+		response, err := system.Complete(context.Background(), types.ModelRequest{
+			Coordinate: types.ModelCoordinate{ProviderID: "anthropic-main", ModelID: "claude-3-5-sonnet"},
+			Messages:   []types.PromptMessage{{Role: "user", Content: "hi"}},
+		})
+		if err != nil {
+			t.Fatalf("Complete() error = %v", err)
+		}
+		requireCombined(t, response)
+	})
+
+	t.Run("stream response", func(t *testing.T) {
+		streamBody := `data: {"type":"message_start","message":{"id":"msg-combined-stream"}}
+
+data: {"type":"content_block_start","index":0,"content_block":{"type":"redacted_thinking","data":"` + cipher + `"}}
+
+data: {"type":"content_block_stop","index":0}
+
+data: {"type":"content_block_start","index":1,"content_block":{"type":"thinking","thinking":""}}
+
+data: {"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"` + reasoning + `"}}
+
+data: {"type":"content_block_delta","index":1,"delta":{"type":"signature_delta","signature":"` + signature + `"}}
+
+data: {"type":"content_block_stop","index":1}
+
+data: {"type":"content_block_start","index":2,"content_block":{"type":"text","text":""}}
+
+data: {"type":"content_block_delta","index":2,"delta":{"type":"text_delta","text":"` + content + `"}}
+
+data: {"type":"content_block_stop","index":2}
+
+data: {"type":"message_delta","delta":{"stop_reason":"end_turn"}}
+
+data: {"type":"message_stop"}
+
+`
+		response := relayStreamResponse(t, testAnthropicProvider(), types.ModelRequest{
+			Messages: []types.PromptMessage{{Role: "user", Content: "hi"}},
+		}, streamBody, nil)
+		requireCombined(t, response)
+	})
+}
+
+// requireProviderStreamFailure 核验错误是带指定消息的 provider.service_failed，
+// 并返回其诊断细节。
+func requireProviderStreamFailure(t *testing.T, err error, wantMessage string) map[string]any {
+	t.Helper()
+	if err == nil {
+		t.Fatal("expected provider stream failure, got nil")
+	}
+	var appErr *apperrors.AppError
+	if !errors.As(err, &appErr) {
+		t.Fatalf("error %v is not AppError", err)
+	}
+	if appErr.Code != "provider.service_failed" {
+		t.Fatalf("code = %s, want provider.service_failed", appErr.Code)
+	}
+	if appErr.Message != wantMessage {
+		t.Fatalf("message = %q, want %q", appErr.Message, wantMessage)
+	}
+	details, ok := appErr.Details.(map[string]any)
+	if !ok {
+		t.Fatalf("details = %#v", appErr.Details)
+	}
+	return details
+}
+
+// TestRelayOpenAIStreamErrorEventFails 守卫 OpenAI 上游流内错误事件立刻失败：
+// 解析必须返回 provider.service_failed 并保留可读消息，而不是当成正常结束。
+func TestRelayOpenAIStreamErrorEventFails(t *testing.T) {
+	const errorFrame = `{"error":{"message":"mock upstream stream failure","type":"api_error"}}`
+	streamBody := `data: {"id":"chatcmpl-error","choices":[{"delta":{"content":"partial"}}]}
+
+data: ` + errorFrame + `
+
+`
+	storage := newFakeProviderStorage()
+	storage.providers["openai-main"] = testOpenAIProvider()
+	network := &fakeNetwork{response: types.HTTPResponse{StatusCode: 200, Body: []byte(streamBody)}}
+	system := newTestProviderSystem(t, network, storage)
+	_, err := system.CompleteStream(context.Background(), types.ModelRequest{
+		Coordinate: types.ModelCoordinate{ProviderID: "openai-main", ModelID: "gpt-4.1"},
+		Messages:   []types.PromptMessage{{Role: "user", Content: "hi"}},
+	}, nil)
+	details := requireProviderStreamFailure(t, err, "mock upstream stream failure")
+	if details["type"] != "api_error" || details["body"] != errorFrame {
+		t.Fatalf("details = %#v", details)
+	}
+	if decoded, ok := details["json"].(map[string]any); !ok || decoded["error"] == nil {
+		t.Fatalf("details[json] = %#v", details["json"])
+	}
+}
+
+// TestRelayAnthropicStreamErrorEventFails 守卫 Anthropic 上游流内错误事件立刻失败：
+// 解析必须返回 provider.service_failed 并保留可读消息，而不是伪造正常收尾。
+func TestRelayAnthropicStreamErrorEventFails(t *testing.T) {
+	const errorData = `{"type":"error","error":{"type":"api_error","message":"mock anthropic stream failure"}}`
+	streamBody := `data: {"type":"message_start","message":{"id":"msg-error"}}
+
+data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"partial"}}
+
+event: error
+data: ` + errorData + `
+
+`
+	storage := newFakeProviderStorage()
+	storage.providers["anthropic-main"] = testAnthropicProvider()
+	network := &fakeNetwork{response: types.HTTPResponse{StatusCode: 200, Body: []byte(streamBody)}}
+	system := newTestProviderSystem(t, network, storage)
+	_, err := system.CompleteStream(context.Background(), types.ModelRequest{
+		Coordinate: types.ModelCoordinate{ProviderID: "anthropic-main", ModelID: "claude-3-5-sonnet"},
+		Messages:   []types.PromptMessage{{Role: "user", Content: "hi"}},
+	}, nil)
+	details := requireProviderStreamFailure(t, err, "mock anthropic stream failure")
+	if details["type"] != "api_error" || details["body"] != errorData {
+		t.Fatalf("details = %#v", details)
+	}
+	if decoded, ok := details["json"].(map[string]any); !ok || decoded["type"] != "error" {
+		t.Fatalf("details[json] = %#v", details["json"])
+	}
 }

@@ -174,21 +174,37 @@ func TestGrepMarksTruncatedAtResultLimit(t *testing.T) {
 	}
 }
 
-func TestGrepSearchesOrdinaryBuildDirectory(t *testing.T) {
+func TestGrepSkipsBuildDirectoryByDefaultAndSearchesWhenIncludeIgnored(t *testing.T) {
 	root := t.TempDir()
 	writeTestFile(t, filepath.Join(root, "build", "artifact.txt"), "needle\n")
+	writeTestFile(t, filepath.Join(root, "src", "main.txt"), "needle\n")
 
-	output := Execute(context.Background(), toolInput(root, map[string]any{
+	defaultOut := Execute(context.Background(), toolInput(root, map[string]any{
 		"action": "grep",
 		"path":   ".",
 		"query":  "needle",
 	}))
-
-	if output.Status != types.ToolStatusSuccess {
-		t.Fatalf("status = %s, error = %s", output.Status, output.Error)
+	if defaultOut.Status != types.ToolStatusSuccess {
+		t.Fatalf("status = %s, error = %s", defaultOut.Status, defaultOut.Error)
 	}
-	if !strings.Contains(output.Content, "build/artifact.txt") {
-		t.Fatalf("expected build directory result, got %q", output.Content)
+	if strings.Contains(defaultOut.Content, "build/artifact.txt") {
+		t.Fatalf("expected build directory skipped by default, got %q", defaultOut.Content)
+	}
+	if !strings.Contains(defaultOut.Content, "src/main.txt") {
+		t.Fatalf("expected src/main.txt match, got %q", defaultOut.Content)
+	}
+
+	forcedOut := Execute(context.Background(), toolInput(root, map[string]any{
+		"action":         "grep",
+		"path":           ".",
+		"query":          "needle",
+		"includeIgnored": true,
+	}))
+	if forcedOut.Status != types.ToolStatusSuccess {
+		t.Fatalf("forced status = %s, error = %s", forcedOut.Status, forcedOut.Error)
+	}
+	if !strings.Contains(forcedOut.Content, "build/artifact.txt") || !strings.Contains(forcedOut.Content, "src/main.txt") {
+		t.Fatalf("expected both build and src matches when includeIgnored=true, got %q", forcedOut.Content)
 	}
 }
 

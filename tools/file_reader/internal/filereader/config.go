@@ -1,10 +1,12 @@
 package filereader
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"eucli-box/tools/file_reader/internal/types"
 )
@@ -16,6 +18,7 @@ const (
 	defaultMaxLineChars    = 2000
 	defaultMaxOutputChars  = 50000
 	defaultMaxSearchResult = 100
+	defaultSearchTimeoutMs = 3 * 60 * 1000
 )
 
 type Config struct {
@@ -25,6 +28,7 @@ type Config struct {
 	MaxLineChars     int
 	MaxOutputChars   int
 	MaxSearchResults int
+	SearchTimeoutMs  int64
 }
 
 func loadConfig(input types.ToolExecutionInput) (Config, error) {
@@ -35,6 +39,7 @@ func loadConfig(input types.ToolExecutionInput) (Config, error) {
 		MaxLineChars:     defaultMaxLineChars,
 		MaxOutputChars:   defaultMaxOutputChars,
 		MaxSearchResults: defaultMaxSearchResult,
+		SearchTimeoutMs:  defaultSearchTimeoutMs,
 	}
 	var err error
 	if config.MaxFileBytes, err = mergedInt64(input, "maxFileBytes", config.MaxFileBytes); err != nil {
@@ -55,28 +60,69 @@ func loadConfig(input types.ToolExecutionInput) (Config, error) {
 	if config.MaxSearchResults, err = mergedInt(input, "maxSearchResults", config.MaxSearchResults); err != nil {
 		return Config{}, err
 	}
+	if config.SearchTimeoutMs, err = mergedInt64(input, "searchTimeoutMs", config.SearchTimeoutMs); err != nil {
+		return Config{}, err
+	}
+	if err := validateConfig(&config); err != nil {
+		return Config{}, err
+	}
+	return config, nil
+}
+
+func validateConfig(config *Config) error {
 	if config.MaxFileBytes <= 0 {
-		return Config{}, fmt.Errorf("maxFileBytes must be greater than zero")
+		return fmt.Errorf("maxFileBytes must be greater than zero")
 	}
 	if config.DefaultReadLines <= 0 {
-		return Config{}, fmt.Errorf("defaultReadLines must be greater than zero")
+		return fmt.Errorf("defaultReadLines must be greater than zero")
 	}
 	if config.MaxReadLines <= 0 {
-		return Config{}, fmt.Errorf("maxReadLines must be greater than zero")
+		return fmt.Errorf("maxReadLines must be greater than zero")
 	}
 	if config.DefaultReadLines > config.MaxReadLines {
 		config.DefaultReadLines = config.MaxReadLines
 	}
 	if config.MaxLineChars <= 0 {
-		return Config{}, fmt.Errorf("maxLineChars must be greater than zero")
+		return fmt.Errorf("maxLineChars must be greater than zero")
 	}
 	if config.MaxOutputChars <= 0 {
-		return Config{}, fmt.Errorf("maxOutputChars must be greater than zero")
+		return fmt.Errorf("maxOutputChars must be greater than zero")
 	}
 	if config.MaxSearchResults <= 0 {
-		return Config{}, fmt.Errorf("maxSearchResults must be greater than zero")
+		return fmt.Errorf("maxSearchResults must be greater than zero")
 	}
-	return config, nil
+	if config.SearchTimeoutMs <= 0 {
+		return fmt.Errorf("searchTimeoutMs must be greater than zero")
+	}
+	return nil
+}
+
+func effectiveSearchTimeoutMs(input types.ToolExecutionInput, config Config) (int64, error) {
+	if raw, ok := argumentValue(input, "timeoutMs"); ok {
+		requested, err := int64Value(raw, "timeoutMs")
+		if err != nil {
+			return 0, err
+		}
+		if requested <= 0 {
+			return 0, fmt.Errorf("argument %q must be greater than zero", "timeoutMs")
+		}
+		if requested > config.SearchTimeoutMs {
+			return config.SearchTimeoutMs, nil
+		}
+		return requested, nil
+	}
+	if input.TimeoutMs > 0 && input.TimeoutMs < config.SearchTimeoutMs {
+		return input.TimeoutMs, nil
+	}
+	return config.SearchTimeoutMs, nil
+}
+
+func searchContext(parent context.Context, timeoutMs int64) (context.Context, context.CancelFunc) {
+	const maxMilliseconds = math.MaxInt64 / int64(time.Millisecond)
+	if timeoutMs > maxMilliseconds {
+		timeoutMs = maxMilliseconds
+	}
+	return context.WithTimeout(parent, time.Duration(timeoutMs)*time.Millisecond)
 }
 
 func mergedValue(input types.ToolExecutionInput, key string) (any, bool) {
@@ -96,6 +142,7 @@ func rejectConfigArguments(input types.ToolExecutionInput) error {
 		"maxReadLines",
 		"maxLineChars",
 		"maxSearchResults",
+		"searchTimeoutMs",
 	}
 	for _, key := range configKeys {
 		if _, ok := argumentValue(input, key); ok {
@@ -157,11 +204,33 @@ func mergedInt64(input types.ToolExecutionInput, key string, fallback int64) (in
 	if !ok {
 		return fallback, nil
 	}
-	parsed, err := intValue(value, key)
-	if err != nil {
-		return 0, err
+	return int64Value(value, key)
+}
+
+func int64Value(value any, key string) (int64, error) {
+	switch typed := value.(type) {
+	case int:
+		return int64(typed), nil
+	case int64:
+		return typed, nil
+	case float64:
+		if math.Trunc(typed) != typed {
+			return 0, fmt.Errorf("argument %q must be an integer", key)
+		}
+		return int64(typed), nil
+	case string:
+		trimmed := strings.TrimSpace(typed)
+		if trimmed == "" {
+			return 0, fmt.Errorf("argument %q must be an integer", key)
+		}
+		parsed, err := strconv.ParseInt(trimmed, 10, 64)
+		if err != nil {
+			return 0, fmt.Errorf("argument %q must be an integer", key)
+		}
+		return parsed, nil
+	default:
+		return 0, fmt.Errorf("argument %q must be an integer", key)
 	}
-	return int64(parsed), nil
 }
 
 func stringValue(value any, key string) (string, error) {

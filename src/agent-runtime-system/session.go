@@ -272,8 +272,8 @@ func ensureRunAssistantMessage(record *runRecord) {
 		return
 	}
 	appendRunAssistantReply(record, "")
-	// 空正文的工具回合：助手消息在工具挂载时才诞生，本轮模型耗时在诞生点承接。
-	applyRunModelTiming(record)
+	// 空正文的工具回合：助手消息在工具挂载时才诞生，在诞生点一次性承接本轮完整模型事实。
+	applyRunPendingModelFacts(record)
 }
 
 func updateRunAssistantContent(record *runRecord, content string) {
@@ -601,10 +601,14 @@ func userMessage(content string) types.Message {
 func asyncToolResultMessage(task types.AsyncToolTask) types.Message {
 	now := time.Now().UTC()
 	toolID := ""
+	var toolDurationMs int64
 	if task.Result != nil {
 		toolID = strings.TrimSpace(task.Result.ID)
+		if task.Result.DurationMs > 0 {
+			toolDurationMs = task.Result.DurationMs
+		}
 	}
-	return types.Message{ID: utils.NewID("message"), Type: types.MessageTypeAsyncToolResult, Content: asyncToolResultContent(task), BranchID: defaultRuntimeBranchID, ToolID: toolID, ToolName: asyncToolResultToolName(task), AsyncToolTaskID: strings.TrimSpace(task.ID), CreatedAt: now, UpdatedAt: now}
+	return types.Message{ID: utils.NewID("message"), Type: types.MessageTypeAsyncToolResult, Content: asyncToolResultContent(task), BranchID: defaultRuntimeBranchID, ToolID: toolID, ToolName: asyncToolResultToolName(task), AsyncToolTaskID: strings.TrimSpace(task.ID), ToolDurationMs: toolDurationMs, CreatedAt: now, UpdatedAt: now}
 }
 
 func assistantMessage(content string) types.Message {

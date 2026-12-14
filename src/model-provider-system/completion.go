@@ -73,6 +73,7 @@ func (s *system) completeOnce(ctx context.Context, request types.ModelRequest, c
 	if err != nil {
 		return types.ModelResponse{}, err
 	}
+	startedAt := time.Now().UTC()
 	httpResp, err := s.network.Do(ctx, httpReq)
 	if err != nil {
 		return types.ModelResponse{}, providerNetworkFailed("failed to request provider completion", err)
@@ -82,6 +83,8 @@ func (s *system) completeOnce(ctx context.Context, request types.ModelRequest, c
 		return types.ModelResponse{}, parseErr
 	}
 	response.RequestModel = requestModel
+	response.CallStartedAt = startedAt
+	response.CallFinishedAt = time.Now().UTC()
 	return response, nil
 }
 
@@ -106,6 +109,7 @@ func (s *system) completeStreamOnce(ctx context.Context, request types.ModelRequ
 	}
 	parser := adapter.NewCompleteStreamParser(handler)
 	var streamParseErr error
+	startedAt := time.Now().UTC()
 	httpResp, err := s.network.DoStream(ctx, httpReq, func(chunk types.HTTPStreamChunk) error {
 		if acceptErr := parser.Accept(chunk.Data); acceptErr != nil {
 			streamParseErr = acceptErr
@@ -124,6 +128,8 @@ func (s *system) completeStreamOnce(ctx context.Context, request types.ModelRequ
 		return types.ModelResponse{}, dispatched, parseErr
 	}
 	response.RequestModel = requestModel
+	response.CallStartedAt = startedAt
+	response.CallFinishedAt = time.Now().UTC()
 	return response, dispatched, nil
 }
 

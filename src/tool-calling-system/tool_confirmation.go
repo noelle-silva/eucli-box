@@ -3,6 +3,7 @@ package toolcalling
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"eucli-box/pkg/toolcontrol"
 	"eucli-box/pkg/types"
@@ -18,7 +19,9 @@ func (c *capabilitySession) relayToolConfirmation(ctx context.Context, payload j
 	if c.confirmations == nil {
 		return capabilityFailed("宿主未接入确认转呈能力")
 	}
+	waitStartedAt := time.Now()
 	outcome, err := c.confirmations.RelayToolConfirmation(ctx, c.plan, fact)
+	c.recordConfirmationWait(time.Since(waitStartedAt))
 	if err != nil {
 		return capabilityFailed(err.Error())
 	}

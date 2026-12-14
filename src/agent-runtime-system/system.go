@@ -136,6 +136,7 @@ type runRecord struct {
 	streamReasoningSignature    string
 	streamReasoningData         string
 	modelTiming                 modelCallTiming
+	pendingModelFacts           *modelCallFacts
 	commandName                 string
 	modelOverride               types.ModelCoordinate
 	modelOverridePersistPending bool

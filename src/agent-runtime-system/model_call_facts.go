@@ -6,7 +6,7 @@ import (
 	"eucli-box/pkg/types"
 )
 
-// modelCallFacts 是一次模型调用需要落到消息上的用量真值。
+// modelCallFacts 是一次模型调用需要落到消息上的用量与坐标真值。
 // 空值表示上游没给这一项，落账时保持消息原值不动，绝不推算。
 type modelCallFacts struct {
 	cacheRate          *float64
@@ -15,50 +15,36 @@ type modelCallFacts struct {
 	requestModel       *types.RequestModel
 }
 
-// applyRunModelFacts 把一个模型响应的全部事实落到本轮消息上：
-// 调用耗时与阶段跨度、本次缓存率、本次输入上下文规模、回复完成后的上下文规模。
-func applyRunModelFacts(record *runRecord, response types.ModelResponse) {
-	settleRunModelFacts(record, modelCallFacts{
+func modelCallFactsFromResponse(response types.ModelResponse) modelCallFacts {
+	return modelCallFacts{
 		cacheRate:          response.CacheRate,
 		contextTokens:      response.ContextTokens,
 		contextTotalTokens: response.ContextTotalTokens,
 		requestModel:       response.RequestModel,
-	})
+	}
 }
 
-// applyRunModelTiming 只在助手消息诞生点承接耗时事实：
-// 此刻消息刚刚出现，还没有可承接的用量真值，只落时间。
-func applyRunModelTiming(record *runRecord) {
-	settleRunModelFacts(record, modelCallFacts{})
-}
-
-// settleRunModelFacts 是模型调用事实的唯一落账点：
-// 输入侧上下文归属本轮起点消息，回复后总量、缓存率与耗时归属本轮助手消息。
-func settleRunModelFacts(record *runRecord, facts modelCallFacts) {
+// applyRunModelFacts 把一个模型响应的全部事实落到本轮消息上：
+// 输入侧上下文归属起点用户消息；助手侧耗时、首字、缓存率、上下文与实际模型归属本轮活跃助手消息。
+// 若本轮是纯工具调用回合（助手消息在挂载工具部件时才诞生），则整份事实暂存到本轮记录，
+// 待助手消息诞生瞬间一次性完整落账，绝不回退覆写上一条历史助手消息。
+func applyRunModelFacts(record *runRecord, response types.ModelResponse) {
 	if record == nil {
 		return
 	}
+	facts := modelCallFactsFromResponse(response)
 	inputApplied := settleInputMessageContext(record, facts.contextTokens)
 	message := runFactsTargetMessage(record)
-	applied := false
-	if message != nil {
-		applied = applyModelDuration(message, record.modelTiming)
-		if facts.cacheRate != nil {
-			rate := *facts.cacheRate
-			message.CacheRate = &rate
-			applied = true
+	if message == nil {
+		stashed := facts
+		record.pendingModelFacts = &stashed
+		if inputApplied {
+			advanceRunSessionTimestamps(record)
 		}
-		if facts.contextTotalTokens != nil {
-			tokens := *facts.contextTotalTokens
-			message.ContextTokens = &tokens
-			applied = true
-		}
-		if facts.requestModel != nil {
-			requestModel := *facts.requestModel
-			message.RequestModel = &requestModel
-			applied = true
-		}
+		return
 	}
+	record.pendingModelFacts = nil
+	applied := applyAssistantModelFacts(message, record.modelTiming, facts)
 	switch {
 	case applied:
 		advanceRunFactsMessage(record, message)
@@ -67,15 +53,65 @@ func settleRunModelFacts(record *runRecord, facts modelCallFacts) {
 	}
 }
 
-// settleInputMessageContext 把「发出去的这一刻模型读到的上下文」记在本轮起点消息上。
-// 只在该消息还没有这份事实时写入：它是这条消息发出那一刻的记录，
-// 同一条消息后续引发的工具回合不再改写它。
+// applyRunPendingModelFacts 在纯工具回合的新助手消息诞生点承接本轮完整模型事实
+// （耗时、首字、缓存率、上下文与实际模型坐标），落账后立即清空暂存，防止串台到下一轮。
+func applyRunPendingModelFacts(record *runRecord) {
+	if record == nil {
+		return
+	}
+	message := runFactsTargetMessage(record)
+	if message == nil {
+		return
+	}
+	facts := modelCallFacts{}
+	if record.pendingModelFacts != nil {
+		facts = *record.pendingModelFacts
+		record.pendingModelFacts = nil
+	}
+	if applyAssistantModelFacts(message, record.modelTiming, facts) {
+		advanceRunFactsMessage(record, message)
+	}
+}
+
+// resetRunTurnModelFacts 在一轮模型-工具循环收尾时清零本轮计时与暂存事实，
+// 确保上一轮的任何模型事实都不可能泄漏到下一轮。
+func resetRunTurnModelFacts(record *runRecord) {
+	if record == nil {
+		return
+	}
+	record.modelTiming = modelCallTiming{}
+	record.pendingModelFacts = nil
+}
+
+// applyAssistantModelFacts 将单轮模型调用的耗时、首字与用量坐标统一写入目标助手消息。
+func applyAssistantModelFacts(message *types.Message, timing modelCallTiming, facts modelCallFacts) bool {
+	applied := applyModelDuration(message, timing)
+	if facts.cacheRate != nil {
+		rate := *facts.cacheRate
+		message.CacheRate = &rate
+		applied = true
+	}
+	if facts.contextTotalTokens != nil {
+		tokens := *facts.contextTotalTokens
+		message.ContextTokens = &tokens
+		applied = true
+	}
+	if facts.requestModel != nil {
+		requestModel := *facts.requestModel
+		message.RequestModel = &requestModel
+		applied = true
+	}
+	return applied
+}
+
+// settleInputMessageContext 把「发出去的这一刻模型读到的上下文」记在本轮起点用户消息上。
+// 仅作用于用户消息且该消息尚无此真值时写入：绝不覆盖助手或工具消息，同一条用户消息后续工具回合不再改写。
 func settleInputMessageContext(record *runRecord, tokens *int) bool {
 	if tokens == nil {
 		return false
 	}
 	message := runFactsInputMessage(record)
-	if message == nil || message.ContextTokens != nil {
+	if message == nil || message.Type != "user" || message.ContextTokens != nil {
 		return false
 	}
 	value := *tokens
@@ -97,18 +133,15 @@ func runFactsInputMessage(record *runRecord) *types.Message {
 	return &record.session.Messages[index]
 }
 
-// runFactsTargetMessage 返回用量事实的落点消息：优先当前活跃助手消息，
-// 没有活跃标识时退回本轮父消息（须本身是助手消息）。
+// runFactsTargetMessage 返回本轮模型事实的唯一合法落点：当前活跃助手消息。
+// 绝不回退到 record.messageParent（它可能是上一轮的历史助手消息，回退会导致跨轮污染）。
 func runFactsTargetMessage(record *runRecord) *types.Message {
 	messageID := strings.TrimSpace(record.activeAssistantID)
-	if messageID == "" && record.messageParent.Type == "assistant" {
-		messageID = strings.TrimSpace(record.messageParent.ID)
-	}
 	if messageID == "" {
 		return nil
 	}
 	index := sessionMessageIndex(record.session.Messages, messageID)
-	if index < 0 {
+	if index < 0 || record.session.Messages[index].Type != "assistant" {
 		return nil
 	}
 	return &record.session.Messages[index]

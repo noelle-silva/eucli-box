@@ -166,6 +166,7 @@ func clearAssistantOutput(message *types.Message) {
 	message.FirstTokenMs = 0
 	message.CacheRate = nil
 	message.ContextTokens = nil
+	message.RequestModel = nil
 }
 
 func sessionMessageIndex(messages []types.Message, messageID string) int {
@@ -193,20 +194,21 @@ func sleepModelRetry(ctx context.Context, delay time.Duration) error {
 }
 
 func (s *system) callModelOnce(ctx context.Context, record *runRecord, request types.ModelRequest) (types.ModelResponse, error) {
+	record.pendingModelFacts = nil
 	record.modelTiming.begin(nowUTC())
 	if record.stream {
 		response, err := s.callModelStream(ctx, record, request)
 		if err != nil {
 			return types.ModelResponse{}, err
 		}
-		record.modelTiming.finish(nowUTC())
+		record.modelTiming.finishWithWindow(nowUTC(), response.CallStartedAt, response.CallFinishedAt)
 		return response, nil
 	}
 	response, err := s.providers.Complete(ctx, request)
 	if err != nil {
 		return types.ModelResponse{}, runtimeProviderFailed("failed to complete model request", err)
 	}
-	record.modelTiming.finish(nowUTC())
+	record.modelTiming.finishWithWindow(nowUTC(), response.CallStartedAt, response.CallFinishedAt)
 	return response, nil
 }
 
@@ -221,6 +223,11 @@ func (s *system) callModelStream(ctx context.Context, record *runRecord, request
 			return s.applyStreamContentDelta(ctx, record, event)
 		case types.ModelStreamEventReasoningDelta:
 			return s.applyStreamReasoningDelta(ctx, record, event)
+		case types.ModelStreamEventToolCallDelta:
+			if strings.TrimSpace(event.ToolCallID) != "" || strings.TrimSpace(event.ToolName) != "" || event.ToolArgumentsDelta != "" {
+				record.modelTiming.markToken(nowUTC())
+			}
+			return nil
 		default:
 			return nil
 		}

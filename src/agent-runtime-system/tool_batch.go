@@ -72,16 +72,12 @@ func (s *system) handleToolIntents(ctx context.Context, record *runRecord, conte
 	}
 
 	ready := readyToolEntries(entries)
-	for _, entry := range ready {
-		upsertRunToolPart(record, entry.Action, "running", &entry.Plan.Decision, nil)
+	if len(ready) == 0 {
+		// 全部工具均已落定（如被拒绝、参数错误或显式异步受理），不进入同步执行循环：
+		// 此处发布完整助手消息快照，确保纯工具回合的模型事实（模型、缓存率、上下文、耗时）实时送达订阅方。
+		s.publishAssistantMessageUpdate(record)
+		return orderedToolResults(entries, nil)
 	}
-	if err := s.setRunMessageIDs(record.runID, record.inputMessageID, record.lastMessageID); err != nil {
-		return nil, err
-	}
-	if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
-		return nil, err
-	}
-	s.publishAssistantMessageDelta(record)
 	executed, updateErr := s.executeReadyTools(ctx, record, ready, func(result toolExecutionResult) error {
 		// 临界区由 executeReadyTools 统一持有：这里只写部件并落盘，绝不自行加锁。
 		upsertRunToolPart(record, result.Entry.Action, toolResultPartState(result), &result.Entry.Plan.Decision, &result.Result)
@@ -225,6 +221,11 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 				resultCh <- toolExecutionResult{Entry: entry, Err: cancellationErr}
 				return
 			}
+			// 拿到真实并发执行槽位后才把部件切入 running，避免把并行排队等待算进实时秒表。
+			if err := s.markToolEntryRunning(ctx, record, entry); err != nil {
+				resultCh <- toolExecutionResult{Entry: entry, Err: err}
+				return
+			}
 			resultCh <- s.runToolEntry(ctx, entry, taskScaffold, autoAsync, outputContext)
 		}(index, entry)
 	}
@@ -278,6 +279,22 @@ func (s *system) commitToolExecutionResult(ctx context.Context, record *runRecor
 	return onResult(result)
 }
 
+// markToolEntryRunning 在工具拿到并发执行槽位后把部件切换为 running 并落盘通知：
+// 持锁顺序与 commitToolExecutionResult / projectToolConfirmation 一致（sessionMu → s.mu）。
+func (s *system) markToolEntryRunning(ctx context.Context, record *runRecord, entry toolRunEntry) error {
+	record.sessionMu.Lock()
+	defer record.sessionMu.Unlock()
+	upsertRunToolPart(record, entry.Action, "running", &entry.Plan.Decision, nil)
+	if err := s.setRunMessageIDs(record.runID, record.inputMessageID, record.lastMessageID); err != nil {
+		return err
+	}
+	if err := s.saveRunSession(ctx, record, types.RunStatusRunning); err != nil {
+		return err
+	}
+	s.publishAssistantMessageDelta(record)
+	return nil
+}
+
 // runToolEntry 执行一次就绪工具：在到点之前跑完就按普通结果交回；
 // 到点还在跑就把它接手到后台，本轮拿到的是到点前已产出的输出 + 宿主标记。
 func (s *system) runToolEntry(ctx context.Context, entry toolRunEntry, scaffold asyncToolTaskScaffold, policy toolAutoAsyncPolicy, outputContext toolOutputContext) toolExecutionResult {
@@ -287,6 +304,7 @@ func (s *system) runToolEntry(ctx context.Context, entry toolRunEntry, scaffold 
 		})
 		return settledToolExecutionResult(entry, toolExecutionOutcome{Result: result, Err: err}, ctx)
 	}
+	startedAt := time.Now().UTC()
 	attempt := newToolExecutionAttempt(ctx, entry)
 	go func() {
 		result, err := s.tools.ExecuteWithOutputUpdate(attempt.handoff.ctx, entry.Plan, func(update types.ToolOutputUpdate) {
@@ -304,14 +322,14 @@ func (s *system) runToolEntry(ctx context.Context, entry toolRunEntry, scaffold 
 		return settledToolExecutionResult(entry, <-attempt.outcome, ctx)
 	case <-timer.C:
 	}
-	takeOver, ok := takeOverToolExecution(entry, attempt, scaffold, policy)
+	takeOver, ok := takeOverToolExecution(entry, attempt, scaffold, policy, startedAt)
 	if !ok {
 		// 到点这一刻本轮已经在取消它，或执行刚好结束：回到普通终局处理。
 		return settledToolExecutionResult(entry, <-attempt.outcome, ctx)
 	}
 	return toolExecutionResult{
 		Entry:     entry,
-		Result:    autoAsyncTakeOverResult(entry, takeOver.task.ID, takeOver.produced, takeOver.timeoutMs),
+		Result:    autoAsyncTakeOverResult(entry, takeOver),
 		PartState: toolPartStateAsyncPending,
 		TakeOver:  &takeOver,
 	}

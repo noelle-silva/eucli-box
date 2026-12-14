@@ -101,7 +101,7 @@ func runReleasePublishRemote(ctx context.Context, root string, paths runPaths, r
 	} else {
 		recorder.pass("新版、无新版、来源失败和不下载成品", "隔离官方记录场景全部通过")
 	}
-	credentials, err := releasecredentials.Load(root)
+	credentials, err := releasecredentials.LoadWithOptions(ctx, releasecredentials.Options{RepositoryRoot: root})
 	if err != nil {
 		recorder.fail("读取远端复核凭据", err)
 		return

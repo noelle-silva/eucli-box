@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -58,8 +59,11 @@ func printJSON(value any) error {
 	return nil
 }
 
-func githubToken(root string, kind string) (string, error) {
-	credentials, err := releasecredentials.Load(root)
+func githubToken(ctx context.Context, root string, authMode string, kind string) (string, error) {
+	credentials, err := releasecredentials.LoadWithOptions(ctx, releasecredentials.Options{
+		RepositoryRoot: root,
+		AuthMode:       authMode,
+	})
 	if err != nil {
 		return "", err
 	}

@@ -28,6 +28,7 @@ func runRemote(ctx context.Context, args []string) error {
 	target := flags.String("target", "", "release target")
 	version := flags.String("version", "", "released version; defaults to local version")
 	workspaceValue := flags.String("workspace", "", "remote verification workspace")
+	authMode := flags.String("auth-mode", "", "GitHub 认证方式：gh（默认，复用 gh CLI 登录）或 env-file（读取本地 github.env）")
 	resultFile := flags.String("result-file", "", "write result JSON")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -53,6 +54,10 @@ func runRemote(ctx context.Context, args []string) error {
 	if err := toolruntime.ValidateWorkLocation(root, *workspaceValue); err != nil {
 		return err
 	}
+	token, err := githubToken(ctx, root, *authMode, identity.Kind)
+	if err != nil {
+		return fmt.Errorf("读取远端复核凭据失败：%w", err)
+	}
 	workRoot := strings.TrimSpace(*workspaceValue)
 	if workRoot == "" {
 		workRoot, err = toolruntime.PrepareRunDir(toolruntime.Root(root, "eucli-release"), "work", "remote")
@@ -67,10 +72,6 @@ func runRemote(ctx context.Context, args []string) error {
 		if err := os.MkdirAll(workRoot, 0o755); err != nil {
 			return err
 		}
-	}
-	token, err := githubToken(root, identity.Kind)
-	if err != nil {
-		return fmt.Errorf("读取远端复核凭据失败：%w", err)
 	}
 	publisher, err := releasepublish.New(releasepublish.Config{Token: token})
 	if err != nil {

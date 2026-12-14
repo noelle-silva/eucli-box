@@ -17,6 +17,7 @@ func runDelist(ctx context.Context, args []string) error {
 	rootValue := flags.String("root", ".", "repository root")
 	target := flags.String("target", "", "release target (tool:<id> or plugin:<id>; whitelist not required)")
 	version := flags.String("version", "", "specific formal version; empty removes the whole artifact")
+	authMode := flags.String("auth-mode", "", "GitHub 认证方式：gh（默认，复用 gh CLI 登录）或 env-file（读取本地 github.env）")
 	confirmed := flags.Bool("confirm-delist", false, "explicitly allow a real GitHub delist")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -39,7 +40,7 @@ func runDelist(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := githubToken(root, identity.Kind)
+	token, err := githubToken(ctx, root, *authMode, identity.Kind)
 	if err != nil {
 		return fmt.Errorf("读取正式下架凭据失败：%w", err)
 	}

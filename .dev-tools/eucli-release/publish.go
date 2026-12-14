@@ -27,6 +27,7 @@ func runPublish(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("eucli-release publish", flag.ContinueOnError)
 	rootValue := flags.String("root", ".", "repository root")
 	target := flags.String("target", "", "release target")
+	authMode := flags.String("auth-mode", "", "GitHub 认证方式：gh（默认，复用 gh CLI 登录）或 env-file（读取本地 github.env）")
 	confirmed := flags.Bool("confirm-publish", false, "explicitly allow a real GitHub release")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -49,7 +50,7 @@ func runPublish(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	token, err := githubToken(root, identity.Kind)
+	token, err := githubToken(ctx, root, *authMode, identity.Kind)
 	if err != nil {
 		return fmt.Errorf("读取正式发布凭据失败：%w", err)
 	}

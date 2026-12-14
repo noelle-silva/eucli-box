@@ -9,7 +9,10 @@
 ```powershell
 .dev-tools\eucli-release\release.cmd -h
 go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
+go -C .dev-tools run ./eucli-release publish -root .. -target tool:file_reader -confirm-publish
 ```
+
+认证方式（`publish / remote / delist`）：默认通过本机已登录的 GitHub CLI（`-auth-mode gh`）获取凭据；需要切回本地双令牌凭据文件（`.dev-workspace/.release/config/github.env`）时，显式传 `-auth-mode env-file` 或设置 `EUCLI_RELEASE_AUTH_MODE=env-file`。
 
 ## 读写边界与产物落点
 

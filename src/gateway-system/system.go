@@ -39,6 +39,8 @@ type RuntimeSystem interface {
 	SaveConversationImageConfig(ctx context.Context, config types.ConversationImageConfig) (types.ConversationImageConfig, error)
 	LoadToolAutoAsyncConfig(ctx context.Context) (types.ToolAutoAsyncConfig, error)
 	SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error)
+	LoadToolParallelLimitConfig(ctx context.Context) (types.ToolParallelLimitConfig, error)
+	SaveToolParallelLimitConfig(ctx context.Context, config types.ToolParallelLimitConfig) (types.ToolParallelLimitConfig, error)
 }
 
 type RoleSystem interface {

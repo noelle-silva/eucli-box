@@ -1769,8 +1769,10 @@ type fakeGatewayRuntime struct {
 	started           types.RunRequest
 	runs              map[string]types.RunState
 	subscribers       []chan types.RunEvent
-	conversationImage types.ConversationImageConfig
-	toolAutoAsync     types.ToolAutoAsyncConfig
+	conversationImage    types.ConversationImageConfig
+	toolAutoAsync        types.ToolAutoAsyncConfig
+	toolParallelLimit    types.ToolParallelLimitConfig
+	toolParallelLimitSet bool
 }
 
 func newFakeGatewayRuntime() *fakeGatewayRuntime {
@@ -1850,6 +1852,27 @@ func (f *fakeGatewayRuntime) SaveToolAutoAsyncConfig(ctx context.Context, config
 	}
 	f.toolAutoAsync = types.NormalizeToolAutoAsyncConfig(config)
 	return f.toolAutoAsync, nil
+}
+
+func (f *fakeGatewayRuntime) LoadToolParallelLimitConfig(ctx context.Context) (types.ToolParallelLimitConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !f.toolParallelLimitSet {
+		return types.DefaultToolParallelLimitConfig(), nil
+	}
+	return f.toolParallelLimit, nil
+}
+
+func (f *fakeGatewayRuntime) SaveToolParallelLimitConfig(ctx context.Context, config types.ToolParallelLimitConfig) (types.ToolParallelLimitConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if !types.ToolParallelLimitValid(config.MaxParallelTools) {
+		return types.ToolParallelLimitConfig{}, apperrors.New("agent-runtime-system", "runtime.invalid_request", "max parallel tools must be at least 1")
+	}
+	f.toolParallelLimitSet = true
+	f.toolParallelLimit = types.NormalizeToolParallelLimitConfig(config)
+	f.toolParallelLimit.UpdatedAt = time.Now().UTC()
+	return f.toolParallelLimit, nil
 }
 
 func (f *fakeGatewayRuntime) Subscribe(ctx context.Context) (<-chan types.RunEvent, func(), error) {

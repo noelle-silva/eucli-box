@@ -108,6 +108,10 @@ func (p paths) toolAutoAsyncConfigFile() string {
 	return datapaths.ToolAutoAsyncFile(p.root)
 }
 
+func (p paths) toolParallelLimitConfigFile() string {
+	return datapaths.ToolParallelLimitFile(p.root)
+}
+
 func (p paths) modelGroupsFile() string {
 	return datapaths.ModelGroupsFile(p.root)
 }

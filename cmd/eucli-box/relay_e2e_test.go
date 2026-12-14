@@ -1259,6 +1259,14 @@ func (relayE2EUnusedSystems) SaveToolAutoAsyncConfig(ctx context.Context, config
 	return config, nil
 }
 
+func (relayE2EUnusedSystems) LoadToolParallelLimitConfig(ctx context.Context) (types.ToolParallelLimitConfig, error) {
+	return types.ToolParallelLimitConfig{}, nil
+}
+
+func (relayE2EUnusedSystems) SaveToolParallelLimitConfig(ctx context.Context, config types.ToolParallelLimitConfig) (types.ToolParallelLimitConfig, error) {
+	return config, nil
+}
+
 func (relayE2EUnusedSystems) SaveTool(ctx context.Context, tool types.ToolDefinition) error {
 	return nil
 }

@@ -161,6 +161,8 @@ type System interface {
 	SaveConversationImageConfig(ctx context.Context, config types.ConversationImageConfig) (types.ConversationImageConfig, error)
 	LoadToolAutoAsyncConfig(ctx context.Context) (types.ToolAutoAsyncConfig, error)
 	SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error)
+	LoadToolParallelLimitConfig(ctx context.Context) (types.ToolParallelLimitConfig, error)
+	SaveToolParallelLimitConfig(ctx context.Context, config types.ToolParallelLimitConfig) (types.ToolParallelLimitConfig, error)
 	LoadToolWorkDirectoryConfig(ctx context.Context) (types.ToolWorkDirectoryConfig, error)
 	SaveToolWorkDirectoryConfig(ctx context.Context, config types.ToolWorkDirectoryConfig) (types.ToolWorkDirectoryConfig, error)
 	LoadModelGroups(ctx context.Context) ([]types.ModelGroup, error)

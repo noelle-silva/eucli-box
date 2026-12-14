@@ -369,7 +369,7 @@ func asyncToolTaskMatchesRun(record *runRecord, task types.AsyncToolTask) bool {
 	return strings.TrimSpace(record.roleID) == strings.TrimSpace(task.RoleID) &&
 		strings.TrimSpace(record.groupID) == strings.TrimSpace(task.GroupID) &&
 		strings.TrimSpace(record.workspaceID) == strings.TrimSpace(task.WorkspaceID) &&
-		strings.TrimSpace(record.session.ID) == strings.TrimSpace(task.SessionID)
+		strings.TrimSpace(record.state.SessionID) == strings.TrimSpace(task.SessionID)
 }
 
 func asyncContinuationKeyFromTask(task types.AsyncToolTask) asyncContinuationKey {
@@ -419,7 +419,7 @@ func (s *system) hasActiveAsyncContinuationTarget(key asyncContinuationKey) bool
 		if record == nil || !isActiveRunStatus(record.state.Status) {
 			continue
 		}
-		if strings.TrimSpace(record.roleID) == key.roleID && strings.TrimSpace(record.groupID) == key.groupID && strings.TrimSpace(record.workspaceID) == key.workspaceID && strings.TrimSpace(record.session.ID) == key.sessionID {
+		if strings.TrimSpace(record.roleID) == key.roleID && strings.TrimSpace(record.groupID) == key.groupID && strings.TrimSpace(record.workspaceID) == key.workspaceID && strings.TrimSpace(record.state.SessionID) == key.sessionID {
 			return true
 		}
 	}

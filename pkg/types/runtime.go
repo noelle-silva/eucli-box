@@ -43,6 +43,9 @@ type Message struct {
 	Reason          string `json:"reason,omitempty"`
 	TokenEstimate   int    `json:"tokenEstimate,omitempty"`
 	ModelDurationMs int64  `json:"modelDurationMs,omitempty"`
+	// ToolDurationMs 是异步工具返回消息对应的工具真实执行耗时（毫秒）；
+	// 仅归属异步工具结果消息，与模型调用耗时严格分离。
+	ToolDurationMs int64 `json:"toolDurationMs,omitempty"`
 	// FirstTokenMs 是本条回复那次模型调用从发起到首个真实增量到达的等待时长；
 	// 思考与正文增量都算首字，谁先到就是谁。非流式或本次调用没有产生增量时为零，不推算。
 	FirstTokenMs int64 `json:"firstTokenMs,omitempty"`

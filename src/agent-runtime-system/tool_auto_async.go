@@ -161,17 +161,19 @@ func (attempt *toolExecutionAttempt) settled() bool {
 }
 
 // autoAsyncTakeOver 是一次「到点转后台」的接手事实：
-// 任务身份、仍在跑的这次执行，以及到点前已产出的输出。
+// 任务身份、仍在跑的这次执行、真实启动时刻、转后台前已执行的同步时长，以及到点前已产出的输出。
 type autoAsyncTakeOver struct {
 	task      types.AsyncToolTask
 	attempt   *toolExecutionAttempt
 	produced  string
 	timeoutMs int64
+	startedAt time.Time
+	elapsedMs int64
 }
 
 // takeOverToolExecution 判定到点时能不能接手这次执行。
 // 接手成立的前提有两个，缺一不可：执行真的还在跑，而且本轮没有正在取消它。
-func takeOverToolExecution(entry toolRunEntry, attempt *toolExecutionAttempt, scaffold asyncToolTaskScaffold, policy toolAutoAsyncPolicy) (autoAsyncTakeOver, bool) {
+func takeOverToolExecution(entry toolRunEntry, attempt *toolExecutionAttempt, scaffold asyncToolTaskScaffold, policy toolAutoAsyncPolicy, startedAt time.Time) (autoAsyncTakeOver, bool) {
 	if attempt.settled() {
 		return autoAsyncTakeOver{}, false
 	}
@@ -182,28 +184,47 @@ func takeOverToolExecution(entry toolRunEntry, attempt *toolExecutionAttempt, sc
 	if attempt.settled() {
 		return autoAsyncTakeOver{}, false
 	}
-	return autoAsyncTakeOver{task: scaffold.newTask(entry.Action, entry.Plan), attempt: attempt, produced: attempt.live.snapshot(), timeoutMs: policy.timeoutMs}, true
+	var elapsedMs int64
+	if !startedAt.IsZero() {
+		if ms := time.Since(startedAt).Milliseconds(); ms > 0 {
+			elapsedMs = ms
+		}
+	}
+	return autoAsyncTakeOver{
+		task:      scaffold.newTask(entry.Action, entry.Plan),
+		attempt:   attempt,
+		produced:  attempt.live.snapshot(),
+		timeoutMs: policy.timeoutMs,
+		startedAt: startedAt,
+		elapsedMs: elapsedMs,
+	}, true
 }
 
 // autoAsyncTakeOverResult 是到点交回本轮的结果：
-// 正文是到点前已产出的输出 + 宿主标记，元数据带任务身份，与现有异步受理同一套事实。
-func autoAsyncTakeOverResult(entry toolRunEntry, taskID string, produced string, timeoutMs int64) types.ToolResult {
+// 正文是到点前已产出的输出 + 宿主标记，DurationMs 如实记下转后台前已经执行的同步时长，
+// 元数据带任务身份，与现有异步受理同一套事实。
+func autoAsyncTakeOverResult(entry toolRunEntry, takeOver autoAsyncTakeOver) types.ToolResult {
 	return types.ToolResult{
-		ID:        newRuntimeID("tool-result"),
-		ActionID:  entry.Action.ID,
-		ToolName:  entry.Action.ToolName,
-		Status:    types.ToolStatusSuccess,
-		Content:   types.AppendToolExecutionMarker(produced, types.ToolExecutionStateAccepted, types.ToolExecutionNoticeAutoAsync(timeoutMs)),
-		Metadata:  map[string]any{"asyncTaskId": taskID, "asyncAccepted": true},
-		CreatedAt: time.Now().UTC(),
+		ID:         newRuntimeID("tool-result"),
+		ActionID:   entry.Action.ID,
+		ToolName:   entry.Action.ToolName,
+		Status:     types.ToolStatusSuccess,
+		Content:    types.AppendToolExecutionMarker(takeOver.produced, types.ToolExecutionStateAccepted, types.ToolExecutionNoticeAutoAsync(takeOver.timeoutMs)),
+		Metadata:   map[string]any{"asyncTaskId": takeOver.task.ID, "asyncAccepted": true},
+		DurationMs: takeOver.elapsedMs,
+		CreatedAt:  time.Now().UTC(),
 	}
 }
 
 // registerAutoAsyncToolTask 在运行主干受理一次到点转后台：
-// 任务登记进会话副本与运行期台账，状态从「已在跑」开始，随后的部件落盘会一并写下它。
+// 任务登记进会话副本与运行期台账，保留工具真实开始执行的时刻，随后的部件落盘会一并写下它。
 func (s *system) registerAutoAsyncToolTask(record *runRecord, takeOver *autoAsyncTakeOver) {
 	takeOver.task.Status = types.AsyncToolTaskStatusRunning
-	takeOver.task.StartedAt = time.Now().UTC()
+	startedAt := takeOver.startedAt
+	if startedAt.IsZero() {
+		startedAt = time.Now().UTC()
+	}
+	takeOver.task.StartedAt = startedAt
 	record.session.AsyncToolTasks = upsertAsyncToolTask(record.session.AsyncToolTasks, takeOver.task)
 	s.upsertRuntimeAsyncToolTask(takeOver.task)
 }

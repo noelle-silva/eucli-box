@@ -28,10 +28,11 @@ type capabilitySession struct {
 	messages      MessageSystem
 	confirmations ConfirmationBridge
 
-	mu               sync.Mutex
-	produced         []types.MessageAttachment
-	attachmentBudget int
-	attachmentQuota  int
+	mu                    sync.Mutex
+	produced              []types.MessageAttachment
+	attachmentBudget      int
+	attachmentQuota       int
+	confirmationWaitTotal time.Duration
 }
 
 func newCapabilitySession(plan types.ToolRunPlan, storage StorageSystem, messages MessageSystem, confirmations ConfirmationBridge) *capabilitySession {
@@ -85,6 +86,26 @@ func (c *capabilitySession) attachments() []types.MessageAttachment {
 		return nil
 	}
 	return append([]types.MessageAttachment(nil), c.produced...)
+}
+
+// recordConfirmationWait 累计工具在执行期间转呈外部确认等待人工裁决的耗时。
+func (c *capabilitySession) recordConfirmationWait(wait time.Duration) {
+	if c == nil || wait <= 0 {
+		return
+	}
+	c.mu.Lock()
+	c.confirmationWaitTotal += wait
+	c.mu.Unlock()
+}
+
+// confirmationWait 返回本次工具执行期间累计等待外部人工确认的耗时。
+func (c *capabilitySession) confirmationWait() time.Duration {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.confirmationWaitTotal
 }
 
 func capabilitySuccess(payload any) toolcontrol.CapabilityResult {

@@ -223,8 +223,11 @@ type ModelResponse struct {
 	ContextTotalTokens *int `json:"contextTotalTokens,omitempty"`
 	// RequestModel 是这次实际发出去的供应商与模型：坐标是模型组时也已落成具体一家。
 	RequestModel *RequestModel `json:"requestModel,omitempty"`
-	Raw          []byte        `json:"raw,omitempty"`
-	CreatedAt    time.Time     `json:"createdAt"`
+	// CallStartedAt / CallFinishedAt 是最终成功那一次候选调用的墙钟起止时刻（进程内计时事实，不序列化）。
+	CallStartedAt  time.Time `json:"-"`
+	CallFinishedAt time.Time `json:"-"`
+	Raw            []byte    `json:"raw,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
 }
 
 type ModelStreamEventType string

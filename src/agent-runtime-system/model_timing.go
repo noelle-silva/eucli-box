@@ -24,6 +24,20 @@ func (t *modelCallTiming) finish(at time.Time) {
 	t.finishedAt = at
 }
 
+// finishWithWindow 在调用成功返回时落定最终计时窗口：
+// 若底层给出了实际成功候选的起止时刻（例如模型组兜底切换后的最终候选），
+// 采纳该候选窗口，避免把前序失败候选的超时等待混进成功候选。
+func (t *modelCallTiming) finishWithWindow(at time.Time, attemptStart time.Time, attemptFinish time.Time) {
+	if !attemptStart.IsZero() {
+		t.startedAt = attemptStart
+	}
+	if !attemptFinish.IsZero() {
+		t.finishedAt = attemptFinish
+		return
+	}
+	t.finishedAt = at
+}
+
 // markReasoning 以真实推进的思考增量为界：首个增量定起点，每个增量推进终点。
 func (t *modelCallTiming) markReasoning(at time.Time) {
 	t.markToken(at)

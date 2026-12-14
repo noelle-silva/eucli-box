@@ -83,8 +83,18 @@ func (s *system) ExecuteWithOutputUpdate(ctx context.Context, plan types.ToolRun
 	// 产出附件随结果返回：附件在写入时已由宿主校验与落盘，
 	// 即使本次执行随后失败，已完成的附件仍是有效产物。
 	result.ProducedAttachments = capabilities.attachments()
-	result.DurationMs = time.Since(startedAt).Milliseconds()
+	result.DurationMs = executionDurationMs(time.Since(startedAt), capabilities.confirmationWait())
 	return result, nil
+}
+
+// executionDurationMs 计算工具真实执行耗时（毫秒）：扣除期间等待外部人工确认的时长，
+// 极端时钟抖动下不出现负数。
+func executionDurationMs(elapsed time.Duration, confirmationWait time.Duration) int64 {
+	net := elapsed - confirmationWait
+	if net <= 0 {
+		return 0
+	}
+	return net.Milliseconds()
 }
 
 // workspaceIdentityForTool 只对声明了工作区身份能力的工具注入工作区标识；

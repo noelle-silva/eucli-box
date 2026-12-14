@@ -347,6 +347,7 @@ func (s *system) runToolTurn(ctx context.Context, record *runRecord, contextSess
 	record.messageParent = assistantParent
 	*contextSession = upsertSessionMessage(*contextSession, assistantParent)
 	record.activeAssistantID = ""
+	resetRunTurnModelFacts(record)
 	if err := s.setRunMessageIDs(record.runID, record.inputMessageID, assistantParent.ID); err != nil {
 		return s.settleRunFailure(record, err)
 	}
@@ -411,6 +412,7 @@ func (s *system) resetSessionTailRun(ctx context.Context, record *runRecord) (ty
 	record.messageParent = assistantParent
 	record.anchorMessageID = assistantParent.ID
 	record.activeAssistantID = ""
+	resetRunTurnModelFacts(record)
 	record.ownedMessageIDs = nil
 	record.deletedMessageIDs = nil
 	record.dependencyIDs = nil

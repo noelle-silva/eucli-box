@@ -39,6 +39,7 @@ type messageStorageRecord struct {
 	Reason          string                    `json:"reason,omitempty"`
 	TokenEstimate   int                       `json:"tokenEstimate,omitempty"`
 	ModelDurationMs int64                     `json:"modelDurationMs,omitempty"`
+	ToolDurationMs  int64                     `json:"toolDurationMs,omitempty"`
 	FirstTokenMs    int64                     `json:"firstTokenMs,omitempty"`
 	CacheRate       *float64                  `json:"cacheRate,omitempty"`
 	ContextTokens   *int                      `json:"contextTokens,omitempty"`
@@ -91,6 +92,7 @@ func toMessageStorageRecord(message types.Message) messageStorageRecord {
 		Reason:          message.Reason,
 		TokenEstimate:   message.TokenEstimate,
 		ModelDurationMs: message.ModelDurationMs,
+		ToolDurationMs:  message.ToolDurationMs,
 		FirstTokenMs:    message.FirstTokenMs,
 		CacheRate:       message.CacheRate,
 		ContextTokens:   message.ContextTokens,

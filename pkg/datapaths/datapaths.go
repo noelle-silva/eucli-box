@@ -26,6 +26,7 @@ const (
 	RelModelRequestFile        = ".meta/model-request.json"
 	RelConversationImageFile   = ".meta/conversation-image.json"
 	RelToolAutoAsyncFile       = ".meta/tool-auto-async.json"
+	RelToolParallelLimitFile   = ".meta/tool-parallel-limit.json"
 	RelToolWorkDirectoryFile   = ".meta/tool-work-directory.json"
 	RelModelGroupsFile         = ".meta/model-groups.json"
 	RelHookPromptsFile         = ".meta/hook-prompts.json"
@@ -155,6 +156,11 @@ func ToolWorkDirectoryFile(root string) string {
 // ToolAutoAsyncFile 返回同步工具自动转异步配置文件。
 func ToolAutoAsyncFile(root string) string {
 	return Join(root, RelToolAutoAsyncFile)
+}
+
+// ToolParallelLimitFile 返回工具并行调用上限配置文件。
+func ToolParallelLimitFile(root string) string {
+	return Join(root, RelToolParallelLimitFile)
 }
 
 // ModelGroupsFile 返回模型组配置文件。

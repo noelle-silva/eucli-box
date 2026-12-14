@@ -190,13 +190,17 @@ func (s *system) executeReadyTools(ctx context.Context, record *runRecord, entri
 	if len(entries) == 0 {
 		return toolExecutionBatch{}, nil
 	}
-	// 「同步工具自动转异步」的判定依据整批取一次：同一批里的工具按同一份上限计时。
+	// 「同步工具自动转异步」与「并行调用上限」均整批取一次：同一批工具按同一份配置执行，
+	// 改配置后立即对下一批生效，不扰动已在途的批次。
 	autoAsync, err := s.loadToolAutoAsyncPolicy(ctx)
 	if err != nil {
 		return toolExecutionBatch{}, err
 	}
+	limit, err := s.loadToolParallelLimit(ctx)
+	if err != nil {
+		return toolExecutionBatch{}, err
+	}
 	taskScaffold := asyncToolTaskScaffoldFromRun(record)
-	limit := s.config.MaxParallelTools
 	if limit > len(entries) {
 		limit = len(entries)
 	}

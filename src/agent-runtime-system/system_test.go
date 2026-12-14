@@ -1657,7 +1657,9 @@ func TestRunPublishesAssistantMessageUpdateWhenEachToolFinishes(t *testing.T) {
 		{ID: "m2", Content: "final"},
 	}
 	fakes.tool.executeDelays = map[string]time.Duration{"intent-1": 180 * time.Millisecond, "intent-2": 20 * time.Millisecond}
-	system := newTestRuntime(t, fakes, Config{MaxParallelTools: 2})
+	fakes.storage.toolParallelLimitSet = true
+	fakes.storage.toolParallelLimit = types.ToolParallelLimitConfig{MaxParallelTools: 2}
+	system := newTestRuntime(t, fakes, Config{})
 	events, unsubscribe, err := system.Subscribe(context.Background())
 	if err != nil {
 		t.Fatalf("Subscribe() error = %v", err)
@@ -1785,7 +1787,9 @@ func TestRunExecutesToolBatchWithParallelLimit(t *testing.T) {
 		{ID: "m2", Content: "final"},
 	}
 	fakes.tool.executeDelay = 80 * time.Millisecond
-	system := newTestRuntime(t, fakes, Config{MaxParallelTools: 2})
+	fakes.storage.toolParallelLimitSet = true
+	fakes.storage.toolParallelLimit = types.ToolParallelLimitConfig{MaxParallelTools: 2}
+	system := newTestRuntime(t, fakes, Config{})
 	state, err := system.StartRun(context.Background(), types.RunRequest{RoleID: "developer", Stream: types.BoolPtr(false), Message: "use tools"})
 	if err != nil {
 		t.Fatalf("StartRun() error = %v", err)
@@ -3386,8 +3390,11 @@ type fakeRuntimeStorage struct {
 	hookLibrary       types.HookPromptLibrary
 	compressionConfig types.ContextCompressionConfig
 	conversationImage types.ConversationImageConfig
-	toolAutoAsync     types.ToolAutoAsyncConfig
-	toolAutoAsyncErr  error
+	toolAutoAsync        types.ToolAutoAsyncConfig
+	toolAutoAsyncErr     error
+	toolParallelLimit    types.ToolParallelLimitConfig
+	toolParallelLimitSet bool
+	toolParallelLimitErr error
 	listRolesErr      error
 	messageSaveCount  int
 	saveMessagesErr   error
@@ -3438,6 +3445,27 @@ func (f *fakeRuntimeStorage) SaveToolAutoAsyncConfig(ctx context.Context, config
 	defer f.mu.Unlock()
 	f.toolAutoAsync = types.NormalizeToolAutoAsyncConfig(config)
 	return f.toolAutoAsync, nil
+}
+
+func (f *fakeRuntimeStorage) LoadToolParallelLimitConfig(ctx context.Context) (types.ToolParallelLimitConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.toolParallelLimitErr != nil {
+		return types.ToolParallelLimitConfig{}, f.toolParallelLimitErr
+	}
+	if !f.toolParallelLimitSet {
+		return types.DefaultToolParallelLimitConfig(), nil
+	}
+	return f.toolParallelLimit, nil
+}
+
+func (f *fakeRuntimeStorage) SaveToolParallelLimitConfig(ctx context.Context, config types.ToolParallelLimitConfig) (types.ToolParallelLimitConfig, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.toolParallelLimitSet = true
+	f.toolParallelLimit = types.NormalizeToolParallelLimitConfig(config)
+	f.toolParallelLimit.UpdatedAt = time.Now().UTC()
+	return f.toolParallelLimit, nil
 }
 
 func (f *fakeRuntimeStorage) LoadContextCompressionConfig(ctx context.Context) (types.ContextCompressionConfig, error) {

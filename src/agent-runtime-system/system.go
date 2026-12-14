@@ -22,6 +22,8 @@ type System interface {
 	SaveConversationImageConfig(ctx context.Context, config types.ConversationImageConfig) (types.ConversationImageConfig, error)
 	LoadToolAutoAsyncConfig(ctx context.Context) (types.ToolAutoAsyncConfig, error)
 	SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error)
+	LoadToolParallelLimitConfig(ctx context.Context) (types.ToolParallelLimitConfig, error)
+	SaveToolParallelLimitConfig(ctx context.Context, config types.ToolParallelLimitConfig) (types.ToolParallelLimitConfig, error)
 }
 
 type StorageSystem interface {
@@ -49,6 +51,8 @@ type StorageSystem interface {
 	SaveConversationImageConfig(ctx context.Context, config types.ConversationImageConfig) (types.ConversationImageConfig, error)
 	LoadToolAutoAsyncConfig(ctx context.Context) (types.ToolAutoAsyncConfig, error)
 	SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error)
+	LoadToolParallelLimitConfig(ctx context.Context) (types.ToolParallelLimitConfig, error)
+	SaveToolParallelLimitConfig(ctx context.Context, config types.ToolParallelLimitConfig) (types.ToolParallelLimitConfig, error)
 	LoadWorkspace(ctx context.Context, workspaceID string) (types.Workspace, error)
 }
 
@@ -76,12 +80,9 @@ type ToolSystem interface {
 	ListTools(ctx context.Context) ([]types.ToolSummary, error)
 }
 
-type Config struct {
-	MaxParallelTools int
-}
+type Config struct{}
 
 type system struct {
-	config       Config
 	storage      StorageSystem
 	roles        RoleSystem
 	providers    ProviderSystem
@@ -152,7 +153,7 @@ type runRecord struct {
 	inbox              chan runEvent
 }
 
-func NewSystem(config Config, storage StorageSystem, roles RoleSystem, providers ProviderSystem, tools ToolSystem, placeholders PlaceholderSystem) (System, error) {
+func NewSystem(_ Config, storage StorageSystem, roles RoleSystem, providers ProviderSystem, tools ToolSystem, placeholders PlaceholderSystem) (System, error) {
 	if storage == nil {
 		return nil, runtimeInvalid("storage system dependency is required", nil)
 	}
@@ -168,13 +169,7 @@ func NewSystem(config Config, storage StorageSystem, roles RoleSystem, providers
 	if placeholders == nil {
 		return nil, runtimeInvalid("placeholder system dependency is required", nil)
 	}
-	if config.MaxParallelTools < 0 {
-		return nil, runtimeInvalid("max parallel tools cannot be negative", nil)
-	}
-	if config.MaxParallelTools == 0 {
-		config.MaxParallelTools = 4
-	}
-	runtime := &system{config: config, storage: storage, roles: roles, providers: providers, tools: tools, placeholders: placeholders, runs: map[string]*runRecord{}, subscribers: map[*eventSubscriber]struct{}{}, asyncTasks: map[string]types.AsyncToolTask{}, asyncContinuations: map[asyncContinuationKey]struct{}{}, confirmationOutcomes: map[string]types.ToolConfirmationOutcome{}}
+	runtime := &system{storage: storage, roles: roles, providers: providers, tools: tools, placeholders: placeholders, runs: map[string]*runRecord{}, subscribers: map[*eventSubscriber]struct{}{}, asyncTasks: map[string]types.AsyncToolTask{}, asyncContinuations: map[asyncContinuationKey]struct{}{}, confirmationOutcomes: map[string]types.ToolConfirmationOutcome{}}
 	// 异步任务恢复是启动维护动作，不是启动关键：坏数据只记录日志并跳过，不阻断启动。
 	runtime.recoverPersistedAsyncToolTasks(context.Background())
 	return runtime, nil

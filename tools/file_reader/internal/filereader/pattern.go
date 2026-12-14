@@ -54,25 +54,32 @@ func (m globMatcher) MatchFilter(relPath string) bool {
 }
 
 func matchGlobSegments(pattern []string, path []string) bool {
-	if len(pattern) == 0 {
-		return len(path) == 0
-	}
-	if pattern[0] == "**" {
-		if matchGlobSegments(pattern[1:], path) {
-			return true
+	pLen := len(pattern)
+	sLen := len(path)
+	prev := make([]bool, sLen+1)
+	curr := make([]bool, sLen+1)
+	prev[0] = true
+
+	for pi := 0; pi < pLen; pi++ {
+		clear(curr)
+		if pattern[pi] == "**" {
+			matched := false
+			for si := 0; si <= sLen; si++ {
+				if prev[si] {
+					matched = true
+				}
+				curr[si] = matched
+			}
+		} else {
+			for si := 1; si <= sLen; si++ {
+				if prev[si-1] && matchGlobSegment(pattern[pi], path[si-1]) {
+					curr[si] = true
+				}
+			}
 		}
-		if len(path) == 0 {
-			return false
-		}
-		return matchGlobSegments(pattern, path[1:])
+		prev, curr = curr, prev
 	}
-	if len(path) == 0 {
-		return false
-	}
-	if !matchGlobSegment(pattern[0], path[0]) {
-		return false
-	}
-	return matchGlobSegments(pattern[1:], path[1:])
+	return prev[sLen]
 }
 
 // matchGlobSegment matches one path segment: `*` spans any run inside the
@@ -113,8 +120,4 @@ func baseName(relPath string) string {
 		return normalized[index+1:]
 	}
 	return normalized
-}
-
-func shouldSkipWalkDir(name string, showHidden bool) bool {
-	return !showHidden && isHiddenName(name)
 }

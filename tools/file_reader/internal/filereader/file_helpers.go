@@ -1,6 +1,7 @@
 package filereader
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -33,12 +34,7 @@ func hashBytes(data []byte) string {
 }
 
 func containsNullByte(data []byte) bool {
-	for _, value := range data {
-		if value == 0 {
-			return true
-		}
-	}
-	return false
+	return bytes.IndexByte(data, 0) >= 0
 }
 
 func splitLines(content string) []string {

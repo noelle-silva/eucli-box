@@ -8,9 +8,13 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"eucli-box/tools/file_reader/internal/types"
 )
+
+const searchTimeoutProtectionReason = "search_timeout_protection"
 
 type grepMatch struct {
 	Path string
@@ -19,194 +23,257 @@ type grepMatch struct {
 }
 
 type grepCollector struct {
-	Matches   []grepMatch
-	Truncated bool
-	Skipped   int
-	Max       int
+	mu        sync.Mutex
+	matches   []grepMatch
+	max       int
+	truncated atomic.Bool
+	skipped   atomic.Int64
+	scanned   atomic.Int64
 }
 
 func (c *grepCollector) Add(match grepMatch) bool {
-	if len(c.Matches) >= c.Max {
-		c.Truncated = true
+	if c.truncated.Load() {
 		return false
 	}
-	c.Matches = append(c.Matches, match)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.matches) >= c.max {
+		c.truncated.Store(true)
+		return false
+	}
+	c.matches = append(c.matches, match)
 	return true
 }
 
-func runGrep(ctx context.Context, input types.ToolExecutionInput, config Config, policy PathPolicy) types.ToolExecutionOutput {
+func (c *grepCollector) IsTruncated() bool {
+	return c.truncated.Load()
+}
+
+func (c *grepCollector) IncSkipped() {
+	c.skipped.Add(1)
+}
+
+func (c *grepCollector) IncScanned() {
+	c.scanned.Add(1)
+}
+
+func (c *grepCollector) snapshot() ([]grepMatch, bool, int, int) {
+	c.mu.Lock()
+	matches := append([]grepMatch(nil), c.matches...)
+	c.mu.Unlock()
+	return matches, c.truncated.Load(), int(c.skipped.Load()), int(c.scanned.Load())
+}
+
+type grepRequest struct {
+	pathArg        string
+	query          string
+	include        string
+	ignoreCase     bool
+	showHidden     bool
+	includeIgnored bool
+}
+
+func parseGrepRequest(input types.ToolExecutionInput) (grepRequest, error) {
 	pathArg, err := stringArgument(input, "path", false)
 	if err != nil {
-		return failure("parse grep request", err, nil)
+		return grepRequest{}, err
 	}
 	query, err := stringArgument(input, "query", true)
 	if err != nil {
-		return failure("parse grep request", err, nil)
+		return grepRequest{}, err
 	}
 	include, err := stringArgument(input, "include", false)
 	if err != nil {
-		return failure("parse grep request", err, nil)
+		return grepRequest{}, err
 	}
 	ignoreCase, err := boolArgument(input, "ignoreCase", false)
 	if err != nil {
-		return failure("parse grep request", err, nil)
+		return grepRequest{}, err
 	}
 	showHidden, err := boolArgument(input, "showHidden", false)
 	if err != nil {
+		return grepRequest{}, err
+	}
+	includeIgnored, err := boolArgument(input, "includeIgnored", false)
+	if err != nil {
+		return grepRequest{}, err
+	}
+	return grepRequest{
+		pathArg:        pathArg,
+		query:          query,
+		include:        include,
+		ignoreCase:     ignoreCase,
+		showHidden:     showHidden,
+		includeIgnored: includeIgnored,
+	}, nil
+}
+
+func runGrep(ctx context.Context, input types.ToolExecutionInput, config Config, policy PathPolicy) types.ToolExecutionOutput {
+	req, err := parseGrepRequest(input)
+	if err != nil {
 		return failure("parse grep request", err, nil)
 	}
-	resolved, err := policy.ResolveExisting(pathArg)
+	resolved, err := policy.ResolveExisting(req.pathArg)
 	if err != nil {
 		return failure("resolve grep path", err, nil)
 	}
 	metadata := baseMetadata("grep", resolved)
-	metadata["query"] = query
-	metadata["include"] = include
-	if ignoreCase {
-		query = "(?i)" + query
+	metadata["query"] = req.query
+	metadata["include"] = req.include
+	metadata["includeIgnored"] = req.includeIgnored
+
+	pattern := req.query
+	if req.ignoreCase {
+		pattern = "(?i)" + pattern
 	}
-	compiled, err := regexp.Compile(query)
+	compiled, err := regexp.Compile(pattern)
 	if err != nil {
 		return failure("compile grep query", err, metadata)
 	}
-	var includeMatcher *globMatcher
-	if strings.TrimSpace(include) != "" {
-		matcher, err := compileGlob(include)
-		if err != nil {
-			return failure("compile grep include", err, metadata)
-		}
-		includeMatcher = &matcher
+	includeMatcher, err := compileOptionalInclude(req.include)
+	if err != nil {
+		return failure("compile grep include", err, metadata)
 	}
 	maxOutput, err := effectiveMaxOutput(input, config)
 	if err != nil {
 		return failure("parse output limit", err, metadata)
 	}
-	collector := &grepCollector{Max: config.MaxSearchResults}
+	timeoutMs, err := effectiveSearchTimeoutMs(input, config)
+	if err != nil {
+		return failure("parse search timeout", err, metadata)
+	}
+
 	root := resolved.Absolute
 	info, err := os.Stat(root)
 	if err != nil {
 		return failure("stat grep path", err, metadata)
 	}
+
+	collector := &grepCollector{max: config.MaxSearchResults}
+	searchCtx, cancel := searchContext(ctx, timeoutMs)
+	defer cancel()
+
+	var stats walkStats
 	if !info.IsDir() {
-		if err := grepFile(root, filepath.Dir(root), compiled, includeMatcher, config, policy, collector); err != nil {
-			return failure("grep file", err, metadata)
-		}
+		grepSingleFile(searchCtx, root, includeMatcher, compiled, config, policy, collector)
 	} else {
-		walkErr := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				collector.Skipped++
-			} else if err := walkGrepEntry(ctx, path, entry, root, showHidden, compiled, includeMatcher, config, policy, collector); err != nil {
-				return err
-			}
-			return nil
+		stats = walkSearchTree(searchCtx, walkOptions{
+			Root:           root,
+			ShowHidden:     req.showHidden,
+			IncludeIgnored: req.includeIgnored,
+			ShouldStop:     collector.IsTruncated,
+			OnReadDirError: collector.IncSkipped,
+			OnFile: func(probeBuf []byte, absPath string, relPath string, entry os.DirEntry) {
+				if includeMatcher != nil && !includeMatcher.MatchFilter(relPath) {
+					return
+				}
+				scanGrepTarget(searchCtx, absPath, entry, config, policy, compiled, probeBuf, collector)
+			},
 		})
-		if walkErr != nil {
-			return failure("grep files", walkErr, metadata)
-		}
 	}
-	matches := collector.Matches
-	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].Path != matches[j].Path {
-			return strings.ToLower(matches[i].Path) < strings.ToLower(matches[j].Path)
-		}
-		return matches[i].Line < matches[j].Line
-	})
+	if ctx.Err() != nil {
+		return failure("grep files", ctx.Err(), metadata)
+	}
+	timedOut := searchCtx.Err() == context.DeadlineExceeded
+	return buildGrepOutput(collector, stats, config, maxOutput, timeoutMs, timedOut, metadata)
+}
+
+func compileOptionalInclude(include string) (*globMatcher, error) {
+	if strings.TrimSpace(include) == "" {
+		return nil, nil
+	}
+	matcher, err := compileGlob(include)
+	if err != nil {
+		return nil, err
+	}
+	return &matcher, nil
+}
+
+func grepSingleFile(ctx context.Context, root string, includeMatcher *globMatcher, compiled *regexp.Regexp, config Config, policy PathPolicy, collector *grepCollector) {
+	rel := filepath.Base(root)
+	if includeMatcher != nil && !includeMatcher.MatchFilter(rel) {
+		return
+	}
+	probeBuf := make([]byte, binaryProbeBytes)
+	scanGrepTarget(ctx, root, nil, config, policy, compiled, probeBuf, collector)
+}
+
+func buildGrepOutput(collector *grepCollector, stats walkStats, config Config, maxOutput int, timeoutMs int64, timedOut bool, metadata map[string]any) types.ToolExecutionOutput {
+	matches, truncated, skipped, scanned := collector.snapshot()
+	sortGrepMatches(matches)
+
 	lineTruncated := false
 	var builder strings.Builder
+	if timedOut {
+		fmt.Fprintf(&builder, "%s\n", formatSearchTimeoutWarning("grep", timeoutMs, scanned))
+	}
 	for index, match := range matches {
-		line, truncated := truncateLine(match.Text, config.MaxLineChars)
-		if truncated {
+		line, cut := truncateLine(match.Text, config.MaxLineChars)
+		if cut {
 			lineTruncated = true
 		}
 		fmt.Fprintf(&builder, "%d: %s:%d: %s\n", index+1, filepath.ToSlash(match.Path), match.Line, line)
 	}
-	facts := []resultFact{
-		intFact("resultsCount", len(matches)),
-	}
-	if collector.Skipped > 0 {
-		facts = append(facts, intFact("skippedFiles", collector.Skipped))
-	}
-	facts = append(facts, boolFact("truncated", collector.Truncated))
+
+	effectiveTruncated := truncated || timedOut
+	facts := buildGrepFacts(len(matches), skipped, stats.SkippedIgnoredDirs, scanned, timeoutMs, timedOut, effectiveTruncated)
 	content, outputTruncated := composeContent(builder.String(), "grep", facts, maxOutput)
+
 	metadata["resultsCount"] = len(matches)
-	metadata["skippedFiles"] = collector.Skipped
-	metadata["truncated"] = collector.Truncated || outputTruncated
+	metadata["skippedFiles"] = skipped
+	metadata["skippedIgnoredDirs"] = stats.SkippedIgnoredDirs
+	metadata["scannedFiles"] = scanned
+	metadata["searchTimeoutMs"] = timeoutMs
+	metadata["timedOut"] = timedOut
+	metadata["truncated"] = effectiveTruncated || outputTruncated
 	metadata["maxSearchResults"] = config.MaxSearchResults
+	if timedOut {
+		metadata["timeoutReason"] = searchTimeoutProtectionReason
+	}
 	if lineTruncated {
 		metadata["lineTruncated"] = true
 	}
 	return success(content, metadata)
 }
 
-// walkGrepEntry 处理一个目录项；命中结果上限时停止整次遍历。
-func walkGrepEntry(ctx context.Context, path string, entry os.DirEntry, root string, showHidden bool, compiled *regexp.Regexp, includeMatcher *globMatcher, config Config, policy PathPolicy, collector *grepCollector) error {
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if path == root {
-		return nil
-	}
-	if entry.IsDir() {
-		if shouldSkipWalkDir(entry.Name(), showHidden) {
-			return filepath.SkipDir
+func sortGrepMatches(matches []grepMatch) {
+	sort.Slice(matches, func(i, j int) bool {
+		if matches[i].Path != matches[j].Path {
+			left := strings.ToLower(matches[i].Path)
+			right := strings.ToLower(matches[j].Path)
+			if left != right {
+				return left < right
+			}
+			return matches[i].Path < matches[j].Path
 		}
-		return nil
-	}
-	if !showHidden && isHiddenName(entry.Name()) {
-		return nil
-	}
-	if collector.Truncated {
-		return filepath.SkipAll
-	}
-	return grepFile(path, root, compiled, includeMatcher, config, policy, collector)
+		return matches[i].Line < matches[j].Line
+	})
 }
 
-func grepFile(path string, root string, compiled *regexp.Regexp, includeMatcher *globMatcher, config Config, policy PathPolicy, collector *grepCollector) error {
-	if collector.Truncated {
-		return nil
+func buildGrepFacts(resultsCount int, skippedFiles int, skippedIgnoredDirs int, scannedFiles int, timeoutMs int64, timedOut bool, truncated bool) []resultFact {
+	facts := []resultFact{
+		intFact("resultsCount", resultsCount),
 	}
-	rel, err := filepath.Rel(root, path)
-	if err != nil {
-		rel = filepath.Base(path)
+	if skippedFiles > 0 {
+		facts = append(facts, intFact("skippedFiles", skippedFiles))
 	}
-	if includeMatcher != nil && !includeMatcher.MatchFilter(rel) {
-		return nil
+	if skippedIgnoredDirs > 0 {
+		facts = append(facts, intFact("skippedIgnoredDirs", skippedIgnoredDirs))
 	}
-	resolved, text, ok := loadGrepTarget(path, config, policy)
-	if !ok {
-		collector.Skipped++
-		return nil
+	if timedOut {
+		facts = append(facts,
+			boolFact("timedOut", true),
+			int64Fact("searchTimeoutMs", timeoutMs),
+			intFact("scannedFiles", scannedFiles),
+		)
 	}
-	collectGrepMatches(resolved, text, compiled, policy, collector)
-	return nil
+	facts = append(facts, boolFact("truncated", truncated))
+	return facts
 }
 
-// loadGrepTarget 读取并解码待搜索文件；路径不可解析、文件不可读或内容
-// 不可解码时返回 false，由调用方计入跳过数。
-func loadGrepTarget(path string, config Config, policy PathPolicy) (ResolvedPath, string, bool) {
-	resolved, err := policy.ResolveExisting(path)
-	if err != nil {
-		return ResolvedPath{}, "", false
-	}
-	data, _, err := readTextFile(resolved.Absolute, config.MaxFileBytes)
-	if err != nil {
-		return ResolvedPath{}, "", false
-	}
-	decoded, err := decodeText(data)
-	if err != nil {
-		return ResolvedPath{}, "", false
-	}
-	return resolved, decoded.Text, true
-}
-
-// collectGrepMatches 把文件中命中的行加入收集器；达到结果上限即停止。
-func collectGrepMatches(resolved ResolvedPath, text string, compiled *regexp.Regexp, policy PathPolicy, collector *grepCollector) {
-	for index, line := range splitLines(text) {
-		if !compiled.MatchString(line) {
-			continue
-		}
-		if !collector.Add(grepMatch{Path: displayPath(policy.baseDir, resolved.Absolute), Line: index + 1, Text: line}) {
-			return
-		}
-	}
+func formatSearchTimeoutWarning(action string, timeoutMs int64, scanned int) string {
+	return fmt.Sprintf(
+		"[file_reader warning] %s stopped after reaching searchTimeoutMs (%dms) protection limit; returning partial results after scanning %d entries. Narrow path/include or adjust searchTimeoutMs to continue.",
+		action, timeoutMs, scanned,
+	)
 }

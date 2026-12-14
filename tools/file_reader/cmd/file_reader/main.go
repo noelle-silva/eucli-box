@@ -2,48 +2,83 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"os"
 
+	filereader "eucli-box/tools/file_reader/internal/filereader"
 	"eucli-box/tools/file_reader/internal/toolcontrol"
 	"eucli-box/tools/file_reader/internal/types"
-	filereader "eucli-box/tools/file_reader/internal/filereader"
 )
 
 func main() {
-	output := run()
+	output, client, cancel, serveDone := runWithControl()
 	encoder := json.NewEncoder(os.Stdout)
 	if err := encoder.Encode(output); err != nil {
+		cancel()
+		if client != nil {
+			_ = client.Close()
+		}
 		os.Exit(1)
+	}
+	cancel()
+	if client != nil {
+		_ = client.Close()
+	}
+	if serveDone != nil {
+		<-serveDone
 	}
 }
 
 func run() types.ToolExecutionOutput {
+	output, client, cancel, serveDone := runWithControl()
+	cancel()
+	if client != nil {
+		_ = client.Close()
+	}
+	if serveDone != nil {
+		<-serveDone
+	}
+	return output
+}
+
+func runWithControl() (types.ToolExecutionOutput, *toolcontrol.Client, context.CancelFunc, <-chan struct{}) {
+	noopCancel := func() {}
 	payload, err := io.ReadAll(os.Stdin)
 	if err != nil {
-		return failedOutput("failed to read tool input", err)
+		return failedOutput("failed to read tool input", err), nil, noopCancel, nil
 	}
 	var input types.ToolExecutionInput
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		return failedOutput("failed to decode tool input", err)
+		return failedOutput("failed to decode tool input", err), nil, noopCancel, nil
 	}
-	executionCtx, cancel := toolcontrol.ExecutionContext(input.TimeoutMs)
-	defer cancel()
 	if input.RequestKind == migrationRequestKind {
-		return runDataMigration(executionCtx, input)
+		migrationCtx, migrationCancel := toolcontrol.ExecutionContext(input.TimeoutMs)
+		defer migrationCancel()
+		return runDataMigration(migrationCtx, input), nil, noopCancel, nil
 	}
-	client, err := toolcontrol.AdoptControl(executionCtx)
+
+	// 控制通道生命周期与搜索业务超时解耦：
+	// 搜索超时在 filereader 内部优雅收敛并返回部分结果，避免控制通道同时断开触发协议误报。
+	controlCtx, controlCancel := context.WithCancel(context.Background())
+	client, err := toolcontrol.AdoptControl(controlCtx)
 	if err != nil {
-		return toolcontrol.ControlFailedOutput(err)
+		controlCancel()
+		return toolcontrol.ControlFailedOutput(err), nil, noopCancel, nil
 	}
+	var serveDone <-chan struct{}
 	if client != nil {
-		defer func() { _ = client.Close() }()
-		go func() { _ = client.Serve(executionCtx) }()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			_ = client.Serve(controlCtx)
+		}()
+		serveDone = done
 	}
-	return filereader.Execute(executionCtx, input)
+	return filereader.Execute(controlCtx, input), client, controlCancel, serveDone
 }
 
 func failedOutput(message string, err error) types.ToolExecutionOutput {

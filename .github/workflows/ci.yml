@@ -1,0 +1,121 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+      - 'feat/**'
+      - 'fix/**'
+      - 'chore/**'
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.head_ref || github.ref_name }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          go-version-file-latest-patch: true
+          cache-dependency-path: '**/go.sum'
+
+      - name: Cache Rust command-analyzer
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: tools/shell_command/analyzer
+
+      - name: Install golangci-lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          version: latest
+          install-only: true
+
+      - name: Install gitleaks (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/gitleaks"
+          mkdir -p "$dest"
+          curl -fsSL "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz" -o "$RUNNER_TEMP/gitleaks.tar.gz"
+          tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" -C "$dest" gitleaks
+          chmod +x "$dest/gitleaks"
+          echo "$dest" >> "$GITHUB_PATH"
+          "$dest/gitleaks" version
+
+      - name: Install gitleaks (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dest = Join-Path $env:RUNNER_TEMP "gitleaks"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $zip = Join-Path $env:RUNNER_TEMP "gitleaks.zip"
+          Invoke-WebRequest -Uri "https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_windows_x64.zip" -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $dest -Force
+          Add-Content -Path $env:GITHUB_PATH -Value $dest
+          & (Join-Path $dest "gitleaks.exe") version
+
+      - name: Static checks (lint, secret scan, import isolation, version)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go -C .dev-tools run ./general-verification-tools/verify-static-lint -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-secret-scan -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-tool-import-boundary -root ..
+          go -C .dev-tools run ./eucli-version -root .. -target eucli-box
+
+      - name: Build Rust command-analyzer (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: ./tools/shell_command/analyzer/build.sh
+
+      - name: Build Rust command-analyzer (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: tools\shell_command\analyzer\build.cmd
+
+      - name: Unit tests (core, tools, plugins, rust analyzer, devtools)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test ./pkg/... ./src/... ./cmd/... ./internal/...
+          go test ./tools/... ./system-plugins/...
+          go -C .dev-tools run ./general-verification-tools/verify-rust-analyzer -root ..
+          go -C .dev-tools test ./common/instclient/... ./common/releaseverify/... ./eucli-version/... ./eucli-tool-scaffold/... ./eucli-testdata/... ./eucli-mock-llm/... ./general-verification-tools/...
+
+      - name: Verify command execution limit protection
+        shell: bash
+        run: go -C .dev-tools run ./general-verification-tools/verify-command-execution-limit-protection -root ..
+
+      - name: Stage dev-box binary (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: ./.dev-tools/dev-box/prepare-dev-box.sh
+
+      - name: Stage dev-box binary (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: .dev-tools\dev-box\prepare-dev-box.cmd

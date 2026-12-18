@@ -56,7 +56,12 @@ func TestToolWorkDirectoryRoutes(t *testing.T) {
 		t.Fatalf("default directory = %q", loadResponse.Data.Directory)
 	}
 
-	putReq := httptest.NewRequest(http.MethodPut, "/api/tools/work-directory", strings.NewReader(`{"directory":"E:\\work\\ai-tools"}`))
+	wantDirectory := filepath.Join(t.TempDir(), "ai-tools")
+	bodyPayload, err := json.Marshal(map[string]string{"directory": wantDirectory})
+	if err != nil {
+		t.Fatalf("marshal PUT payload error = %v", err)
+	}
+	putReq := httptest.NewRequest(http.MethodPut, "/api/tools/work-directory", strings.NewReader(string(bodyPayload)))
 	putRec := httptest.NewRecorder()
 	system.Handler().ServeHTTP(putRec, putReq)
 	if putRec.Code != http.StatusOK {
@@ -68,8 +73,8 @@ func TestToolWorkDirectoryRoutes(t *testing.T) {
 	if err := json.Unmarshal(putRec.Body.Bytes(), &saveResponse); err != nil {
 		t.Fatalf("decode PUT response error = %v", err)
 	}
-	if saveResponse.Data.Directory != `E:\work\ai-tools` {
-		t.Fatalf("saved directory = %q", saveResponse.Data.Directory)
+	if saveResponse.Data.Directory != wantDirectory {
+		t.Fatalf("saved directory = %q, want %q", saveResponse.Data.Directory, wantDirectory)
 	}
 }
 

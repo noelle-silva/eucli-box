@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -386,7 +387,11 @@ func runGenerate(ctx context.Context, testdataExe, repoRoot, dataDir string, ext
 
 // buildTestdata 把当前源码的 eucli-testdata 编译到本次专属临时目录。
 func buildTestdata(ctx context.Context, repoRoot, workDir string) (string, error) {
-	exePath := filepath.Join(workDir, "eucli-testdata.exe")
+	exeName := "eucli-testdata"
+	if runtime.GOOS == "windows" {
+		exeName += ".exe"
+	}
+	exePath := filepath.Join(workDir, exeName)
 	command := exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", exePath, "./eucli-testdata")
 	command.Dir = filepath.Join(repoRoot, ".dev-tools")
 	command.Env = os.Environ()

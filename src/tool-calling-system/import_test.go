@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -30,7 +31,11 @@ func buildImportToolContents(t *testing.T, id string, version string, minimum st
 		t.Fatalf("read binary: %v", err)
 	}
 	contentDir := t.TempDir()
-	binaryPath := filepath.ToSlash(filepath.Join("binary", "windows-amd64", id+".exe"))
+	binaryName := id
+	if runtime.GOOS == "windows" {
+		binaryName += ".exe"
+	}
+	binaryPath := filepath.ToSlash(filepath.Join("binary", runtime.GOOS+"-"+runtime.GOARCH, binaryName))
 	definition := types.ToolDefinition{
 		ID:                    id,
 		Name:                  "Demo " + id,
@@ -40,7 +45,7 @@ func buildImportToolContents(t *testing.T, id string, version string, minimum st
 		DefaultInvocationMode: types.ToolInvocationModeSync,
 		Type:                  "local",
 		BodyDirectory:         ".",
-		Binaries:              []types.ToolBinary{{GOOS: "windows", GOARCH: "amd64", Path: binaryPath}},
+		Binaries:              []types.ToolBinary{{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Path: binaryPath}},
 	}
 	definitionPayload, err := json.MarshalIndent(definition, "", "  ")
 	if err != nil {

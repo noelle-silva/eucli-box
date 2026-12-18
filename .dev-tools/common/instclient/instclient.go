@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,9 +23,14 @@ const (
 	instBinEnv = "EUCLI_INST_BIN"
 	// defaultBoxPrefix 是调用方未给出构建目录前缀时的回退值。
 	defaultBoxPrefix = "eucli-box"
-	// boxExecutableName 是编译产物的固定文件名。
-	boxExecutableName = "eucli-box.exe"
 )
+
+func boxExecutableName() string {
+	if runtime.GOOS == "windows" {
+		return "eucli-box.exe"
+	}
+	return "eucli-box"
+}
 
 // LeaseDirs 是租约独占的隔离目录集合，与 eucli-inst JSON 的 dirs 字段对齐。
 type LeaseDirs struct {
@@ -155,7 +161,7 @@ func BuildTempBox(repoRoot string, prefix string) (boxExe string, cleanup func()
 	if err != nil {
 		return "", nil, fmt.Errorf("创建临时构建目录失败：%w", err)
 	}
-	boxExe = filepath.Join(tempDir, boxExecutableName)
+	boxExe = filepath.Join(tempDir, boxExecutableName())
 	build := exec.Command("go", "build", "-trimpath", "-o", boxExe, "./cmd/eucli-box")
 	build.Dir = root
 	build.Env = mergeEnv(os.Environ(), []string{"CGO_ENABLED=0"})

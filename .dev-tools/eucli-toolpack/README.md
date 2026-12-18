@@ -8,8 +8,9 @@
 
 ```powershell
 go -C .dev-tools run ./eucli-toolpack -tool <id|all>
-# 或使用快捷入口
+# 或使用快捷入口（Windows / Linux）
 .dev-tools\eucli-toolpack\build-tools.cmd
+./.dev-tools/eucli-toolpack/build-tools.sh
 ```
 
 完整参数以 `go -C .dev-tools run ./eucli-toolpack -h` 为准。

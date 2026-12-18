@@ -6,10 +6,18 @@
 
 ## 核心调用方式
 
+Windows：
+
 ```powershell
 .dev-tools\eucli-tool-scaffold\create-tool.cmd
 # 或直接运行 Go 入口
 go -C .dev-tools run ./eucli-tool-scaffold -h
+```
+
+Linux：
+
+```bash
+./.dev-tools/eucli-tool-scaffold/create-tool.sh -h
 ```
 
 ## 读写边界与产物落点

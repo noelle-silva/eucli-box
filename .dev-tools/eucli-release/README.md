@@ -6,9 +6,17 @@
 
 ## 核心调用方式
 
+Windows：
+
 ```powershell
 .dev-tools\eucli-release\release.cmd -h
 go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
+```
+
+Linux：
+
+```bash
+./.dev-tools/eucli-release/release.sh -h
 ```
 
 ## 读写边界与产物落点

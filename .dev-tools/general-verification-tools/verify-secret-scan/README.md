@@ -10,8 +10,9 @@
 # 在仓库根执行
 go -C .dev-tools run ./general-verification-tools/verify-secret-scan -root ..
 
-# 或使用便捷入口
+# 或使用便捷入口（Windows / Linux）
 .dev-tools\general-verification-tools\verify-secret-scan\verify-secret-scan.cmd
+./.dev-tools/general-verification-tools/verify-secret-scan/verify-secret-scan.sh
 ```
 
 参数：

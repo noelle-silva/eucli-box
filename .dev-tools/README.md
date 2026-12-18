@@ -6,6 +6,7 @@
 
 - 一个工具一个文件夹，各自自带独立 `README.md`；运行产物（本体、临时目录、缓存）一律落位于工具运行区，不进入 Git。
 - `adapter.toml`（契约 4）：供 `eucli-cf` 在开分支时按 `launch/launch.example.json` 渲染生成本分支专用的 `launch/launch.local.json`。
+- `run-action.sh`：Linux 动作执行器，直接读取仓库根 `eucli-run.json` 顺序运行任意原子或组合动作（`./.dev-tools/run-action.sh --list` / `verify-static` / `verify-unit`）。
 - 与主仓共享的导出 API 为单一事实源，改动 `pkg/*` 时须双模块验证（见 [docs/development.md](../docs/development.md)）。
 
 ## 已入住工具导航

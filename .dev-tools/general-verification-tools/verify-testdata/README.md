@@ -10,8 +10,9 @@
 # 在仓库根执行
 go -C .dev-tools run ./general-verification-tools/verify-testdata -root ..
 
-# 或使用便捷入口
+# 或使用便捷入口（Windows / Linux）
 .dev-tools\general-verification-tools\verify-testdata\verify-testdata.cmd
+./.dev-tools/general-verification-tools/verify-testdata/verify-testdata.sh
 ```
 
 参数：
@@ -23,7 +24,7 @@ go -C .dev-tools run ./general-verification-tools/verify-testdata -root ..
 
 ## 验证阶段
 
-1. **构建准备**：编译当前源码的 `eucli-box.exe` 与 `eucli-testdata.exe` 到临时目录。
+1. **构建准备**：编译当前源码的 `eucli-box` 与 `eucli-testdata`（Windows 带 `.exe` 后缀）到临时目录。
 2. **命名租约**：以 `profile=verify` 申请唯一命名租约，退出时无条件释放。
 3. **数据灌入**：清空租约申请阶段渲染的启动画像后，向 `lease.Dirs.Data` 执行：
    - `generate --preset dev-rich`（fresh 批次）；

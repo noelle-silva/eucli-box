@@ -139,7 +139,11 @@ func (f *toolOperationFixture) makeToolCandidateFromSource(id string, version st
 		binaryPayload = []byte("not an executable")
 	}
 	contentDir := f.t.TempDir()
-	binaryPath := filepath.ToSlash(filepath.Join("binary", "windows-amd64", id+".exe"))
+	binaryName := id
+	if runtime.GOOS == "windows" {
+		binaryName += ".exe"
+	}
+	binaryPath := filepath.ToSlash(filepath.Join("binary", runtime.GOOS+"-"+runtime.GOARCH, binaryName))
 	definition := types.ToolDefinition{
 		ID:                    id,
 		Name:                  "Demo " + id,
@@ -149,7 +153,7 @@ func (f *toolOperationFixture) makeToolCandidateFromSource(id string, version st
 		DefaultInvocationMode: types.ToolInvocationModeSync,
 		Type:                  "local",
 		BodyDirectory:         ".",
-		Binaries:              []types.ToolBinary{{GOOS: "windows", GOARCH: "amd64", Path: binaryPath}},
+		Binaries:              []types.ToolBinary{{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Path: binaryPath}},
 	}
 	definitionPayload, err := json.MarshalIndent(definition, "", "  ")
 	if err != nil {

@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -141,7 +142,11 @@ func runVerifiedScenarios(ctx context.Context, root string, instBin string, work
 
 // buildHarness 把迁移替身程序编译到本次专属临时目录。
 func buildHarness(ctx context.Context, root string, workDir string) (string, error) {
-	harnessPath := filepath.Join(workDir, "migrationharness.exe")
+	harnessName := "migrationharness"
+	if runtime.GOOS == "windows" {
+		harnessName += ".exe"
+	}
+	harnessPath := filepath.Join(workDir, harnessName)
 	command := exec.CommandContext(ctx, "go", "build", "-o", harnessPath, harnessPackage)
 	command.Dir = root
 	command.Env = os.Environ()

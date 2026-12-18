@@ -145,7 +145,7 @@ func TestProgramStoreCurrentIgnoresPayloadContent(t *testing.T) {
 	if err := store.Activate(context.Background(), prepared, ""); err != nil {
 		t.Fatalf("Activate() error = %v", err)
 	}
-	payloadPath := filepath.Join(prepared.Directory, "binary", "windows-amd64", "demo.exe")
+	payloadPath := filepath.Join(prepared.Directory, filepath.FromSlash(testPlatformToolBinaryPath("demo")))
 	if err := os.WriteFile(payloadPath, []byte("tampered-payload"), 0o644); err != nil {
 		t.Fatalf("tamper payload: %v", err)
 	}
@@ -163,7 +163,7 @@ func TestProgramStoreCurrentIgnoresPayloadContent(t *testing.T) {
 func TestProgramStoreActivateRejectsTamperedContent(t *testing.T) {
 	store := newTestProgramStore(t)
 	prepared, _ := prepareTestVersion(t, store, "0.1.0")
-	payloadPath := filepath.Join(prepared.Directory, "binary", "windows-amd64", "demo.exe")
+	payloadPath := filepath.Join(prepared.Directory, filepath.FromSlash(testPlatformToolBinaryPath("demo")))
 	if err := os.WriteFile(payloadPath, []byte("tampered-payload"), 0o644); err != nil {
 		t.Fatalf("tamper payload: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestProgramStoreRejectsReuseWithDifferentContent(t *testing.T) {
 	if _, err := store.PrepareVersion(context.Background(), extracted, files); err != nil {
 		t.Fatalf("PrepareVersion() error = %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(extracted, "binary", "windows-amd64", "demo.exe"), []byte("different-payload"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(extracted, filepath.FromSlash(testPlatformToolBinaryPath("demo"))), []byte("different-payload"), 0o644); err != nil {
 		t.Fatalf("tamper source: %v", err)
 	}
 	if err := os.RemoveAll(filepath.Join(store.root, "versions", "0.1.0")); err != nil {

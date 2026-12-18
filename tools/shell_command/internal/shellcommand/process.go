@@ -63,16 +63,9 @@ func runProviderCommand(ctx context.Context, provider selectedProvider, request 
 	cmd.Dir = workdir
 	cmd.Env = providerEnv(provider.Config, os.Environ())
 	configureProcess(cmd)
-	stdoutPipe, err := cmd.StdoutPipe()
+	stdoutPipe, stderrPipe, err := startCommandPipes(cmd)
 	if err != nil {
-		return processResult{ExitCode: -1, DurationMs: elapsedMs(startedAt), Error: fmt.Sprintf("stdout pipe: %v", err)}
-	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		return processResult{ExitCode: -1, DurationMs: elapsedMs(startedAt), Error: fmt.Sprintf("stderr pipe: %v", err)}
-	}
-	if err := cmd.Start(); err != nil {
-		return processResult{ExitCode: -1, DurationMs: elapsedMs(startedAt), Error: fmt.Sprintf("start command: %v", err)}
+		return processResult{ExitCode: -1, DurationMs: elapsedMs(startedAt), Error: err.Error()}
 	}
 	stdoutDone := make(chan struct{})
 	stderrDone := make(chan struct{})
@@ -104,6 +97,8 @@ func runProviderCommand(ctx context.Context, provider selectedProvider, request 
 		terminationError, waitErr = terminateAndWait(cmd, waitCh)
 	}
 	_ = waitPipeDrained(stdoutDone, stderrDone, outputDrainTimeout)
+	_ = stdoutPipe.Close()
+	_ = stderrPipe.Close()
 	exitCode := 0
 	if waitErr != nil {
 		exitCode = -1
@@ -152,6 +147,34 @@ func runProviderCommand(ctx context.Context, provider selectedProvider, request 
 		TerminationError:             terminationError,
 		Error:                        errorMessage,
 	}
+}
+
+// startCommandPipes 用独立 os.Pipe 接管子进程 stdout/stderr 并启动进程。
+// 相比 cmd.StdoutPipe/StderrPipe，独立管道不会在 cmd.Wait 返回瞬间被抢先关闭，
+// 避免极快退出的命令尚未被读取协程读完就丢输出。
+func startCommandPipes(cmd *exec.Cmd) (*os.File, *os.File, error) {
+	stdoutR, stdoutW, err := os.Pipe()
+	if err != nil {
+		return nil, nil, fmt.Errorf("stdout pipe: %w", err)
+	}
+	stderrR, stderrW, err := os.Pipe()
+	if err != nil {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		return nil, nil, fmt.Errorf("stderr pipe: %w", err)
+	}
+	cmd.Stdout = stdoutW
+	cmd.Stderr = stderrW
+	if err := cmd.Start(); err != nil {
+		_ = stdoutR.Close()
+		_ = stdoutW.Close()
+		_ = stderrR.Close()
+		_ = stderrW.Close()
+		return nil, nil, fmt.Errorf("start command: %w", err)
+	}
+	_ = stdoutW.Close()
+	_ = stderrW.Close()
+	return stdoutR, stderrR, nil
 }
 
 // terminateAndWait kills the provider process tree and waits for its exit.

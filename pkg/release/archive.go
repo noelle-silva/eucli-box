@@ -72,7 +72,11 @@ func ExtractArchive(options ExtractArchiveOptions) error {
 		if err != nil {
 			return fmt.Errorf("打开压缩包文件 %s 失败：%w", name, err)
 		}
-		output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		mode := os.FileMode(0o644)
+		if entry.Mode()&0o111 != 0 {
+			mode = 0o755
+		}
+		output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 		if err != nil {
 			_ = input.Close()
 			return fmt.Errorf("创建解包文件 %s 失败：%w", name, err)

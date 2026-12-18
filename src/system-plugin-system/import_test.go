@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -31,7 +32,11 @@ func buildImportPluginContents(t *testing.T, id string, version string, minimum 
 		t.Fatalf("read stub executable: %v", err)
 	}
 	contentDir := t.TempDir()
-	binaryPath := filepath.ToSlash(filepath.Join("binary", id+".exe"))
+	binaryName := id
+	if runtime.GOOS == "windows" {
+		binaryName += ".exe"
+	}
+	binaryPath := filepath.ToSlash(filepath.Join("binary", binaryName))
 	manifest := types.SystemPluginManifest{
 		ProtocolVersion:       systemplugin.ProtocolVersion,
 		ID:                    id,
@@ -40,7 +45,7 @@ func buildImportPluginContents(t *testing.T, id string, version string, minimum 
 		Version:               version,
 		EucliBoxCompatibility: types.EucliBoxCompatibility{MinimumVersion: minimum, MaximumVersionExclusive: maximum},
 		Hosting:               onDemandHosting(),
-		Binaries:              []types.SystemPluginBinary{{GOOS: "windows", GOARCH: "amd64", Path: binaryPath}},
+		Binaries:              []types.SystemPluginBinary{{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Path: binaryPath}},
 		Capabilities: []types.SystemPluginCapability{{
 			Type:       systemplugin.CapabilityPlaceholderValues,
 			Interfaces: []types.SystemPluginPlaceholderInterface{{ID: "value", DefaultName: "demo value", Description: "demo"}},

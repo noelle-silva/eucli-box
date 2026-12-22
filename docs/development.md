@@ -76,9 +76,10 @@ git switch -c feat/your-feature
 #    推送 feat/**、fix/**、chore/** 会自动触发云端 Linux + Windows CI
 git push -u origin feat/your-feature
 
-# 也可随时手动对任意分支触发云端 CI 并实时查看结果：
+# 也可随时手动对任意分支触发云端 CI，并通过低频间隔查看结果（避免默认 3 秒高频轮询耗尽 GitHub API 额度）：
 gh workflow run ci.yml --ref feat/your-feature
-gh run watch
+eucli-run run eucli-box ci-status
+eucli-run run eucli-box ci-watch -- <run-id>   # 等价于 gh run watch --interval 30 --exit-status <run-id>
 
 # 3. 确认云端双端全绿后，正式发起 PR 合入 main 并删除临时分支
 gh pr create --base main --head feat/your-feature

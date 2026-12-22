@@ -103,7 +103,7 @@ jobs:
           go test ./pkg/... ./src/... ./cmd/... ./internal/...
           go test ./tools/... ./system-plugins/...
           go -C .dev-tools run ./general-verification-tools/verify-rust-analyzer -root ..
-          go -C .dev-tools test ./common/instclient/... ./common/releaseverify/... ./eucli-version/... ./eucli-tool-scaffold/... ./eucli-testdata/... ./eucli-mock-llm/... ./general-verification-tools/...
+          go -C .dev-tools test ./common/localinst/... ./common/releaseverify/... ./eucli-version/... ./eucli-tool-scaffold/... ./eucli-testdata/... ./eucli-mock-llm/... ./general-verification-tools/...
 
       - name: Verify command execution limit protection
         shell: bash
@@ -118,3 +118,19 @@ jobs:
         if: runner.os == 'Windows'
         shell: cmd
         run: .dev-tools\dev-box\prepare-dev-box.cmd
+
+      - name: Real-instance isolation and end-to-end verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          go -C .dev-tools run ./general-verification-tools/verify-isolation -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-dev-box -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-background-access -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-data-migration -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-api-relay -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-testdata -root ..
+
+      - name: Real-instance tool & plugin update verification (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: go -C .dev-tools run ./general-verification-tools/verify-tool-plugin-update -root ..

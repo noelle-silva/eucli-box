@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -12,6 +13,8 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -43,13 +46,58 @@ import (
 	toolcalling "eucli-box/src/tool-calling-system"
 )
 
+const (
+	envDataDir       = "EUCLI_BOX_DATA_DIR"
+	envInstance      = "EUCLI_BOX_INSTANCE"
+	envPort          = "EUCLI_BOX_PORT"
+	envSecretKeyPath = "EUCLI_BOX_SECRET_KEY_PATH"
+)
+
+type cliOptions struct {
+	dataDir       string
+	instance      string
+	port          string
+	secretKeyPath string
+}
+
+func parseCLIOptions(args []string, stderr io.Writer) (cliOptions, bool, error) {
+	flags := flag.NewFlagSet("eucli-box", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	dataDir := flags.String("data-dir", "", "覆盖数据目录的绝对路径（可用 "+envDataDir+" 覆盖）")
+	instance := flags.String("instance", "", "当前实例标识，记录在启动日志中（可用 "+envInstance+" 覆盖）")
+	port := flags.String("port", "", "覆盖网关监听端口（1-65535，或 0 表示由系统动态分配空闲端口；可用 "+envPort+" 覆盖）")
+	secretKeyPath := flags.String("secret-key-path", "", "非 Windows 平台本地主密钥文件的绝对路径（可用 "+envSecretKeyPath+" 覆盖）")
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return cliOptions{}, true, nil
+		}
+		return cliOptions{}, false, err
+	}
+	if flags.NArg() > 0 {
+		return cliOptions{}, false, fmt.Errorf("eucli-box 不接受位置参数：%v", flags.Args())
+	}
+	return cliOptions{
+		dataDir:       strings.TrimSpace(*dataDir),
+		instance:      strings.TrimSpace(*instance),
+		port:          strings.TrimSpace(*port),
+		secretKeyPath: strings.TrimSpace(*secretKeyPath),
+	}, false, nil
+}
+
 func main() {
-	if err := run(); err != nil {
+	opts, helpShown, err := parseCLIOptions(os.Args[1:], os.Stderr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if helpShown {
+		return
+	}
+	if err := run(opts); err != nil {
 		log.Fatal(err)
 	}
 }
 
-func run() (runErr error) {
+func run(opts cliOptions) (runErr error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	boxRelease, err := boxrelease.Load()
@@ -74,9 +122,14 @@ func run() (runErr error) {
 		return fmt.Errorf("create official candidate checker: %w", err)
 	}
 
-	layout, launchCfg, err := prepareInstance()
+	layout, runtimeCfg, err := prepareInstance(opts)
 	if err != nil {
 		return err
+	}
+	if runtimeCfg.secretKeyPath != "" && runtime.GOOS != "windows" {
+		if err := os.Setenv(envSecretKeyPath, runtimeCfg.secretKeyPath); err != nil {
+			return fmt.Errorf("设置本地主密钥路径失败：%w", err)
+		}
 	}
 	dataLock, err := localrun.AcquireDataLock(layout.dataDir)
 	if err != nil {
@@ -127,14 +180,18 @@ func run() (runErr error) {
 		return err
 	}
 
-	binding, err := startGateway(layout.dataDir, launchCfg.Port, boxRelease.Version, systems, install)
+	binding, err := startGateway(layout.dataDir, runtimeCfg.port, runtimeCfg.ephemeralPort, boxRelease.Version, systems, install)
 	if err != nil {
 		return err
 	}
 	if err := binding.gateway.Start(ctx); err != nil {
 		return fmt.Errorf("start gateway listener: %w", err)
 	}
-	binding.access.SetLocalEntrypointPort(binding.port)
+	actualPort := binding.port
+	if parsedPort, ok := parseEndpointPort(binding.gateway.Endpoint()); ok {
+		actualPort = parsedPort
+	}
+	binding.access.SetLocalEntrypointPort(actualPort)
 	if err := migrationSession.Complete(ctx); err != nil {
 		return fmt.Errorf("数据迁移收尾失败：%w", err)
 	}
@@ -166,23 +223,111 @@ type instanceLayout struct {
 	pluginSourceDir string
 }
 
-// prepareInstance 定位本体实例根、加载启动配置并建立程序区与数据目录。
-// 本体自治：实例根就是本体可执行文件所在目录，全部资产按本体同级相对位置生成；
-// 取消任何外部定位参数（EUCLI_BOX_PROGRAM_ROOT 已退役）。
-func prepareInstance() (instanceLayout, launchconfig.Config, error) {
+// runtimeOverrides 汇总按「命令行 > 环境变量 > launch.local.json」解析后的运行期隔离参数。
+type runtimeOverrides struct {
+	instance      string
+	dataDir       string
+	explicitData  bool
+	port          *int
+	ephemeralPort bool
+	secretKeyPath string
+}
+
+func resolveRuntimeOverrides(opts cliOptions, launchCfg launchconfig.Config, getenv func(string) string) (runtimeOverrides, error) {
+	var out runtimeOverrides
+	out.instance = launchCfg.Instance
+	if raw := firstNonEmpty(opts.instance, getenv(envInstance)); raw != "" {
+		validated, err := launchconfig.ValidateInstance(raw)
+		if err != nil {
+			return out, err
+		}
+		out.instance = validated
+	}
+
+	if opts.dataDir != "" {
+		validated, err := launchconfig.ValidateDataDir(opts.dataDir)
+		if err != nil {
+			return out, err
+		}
+		out.dataDir = validated
+		out.explicitData = true
+	} else if envDir := strings.TrimSpace(getenv(envDataDir)); envDir != "" {
+		out.dataDir = filepath.Clean(envDir)
+		out.explicitData = true
+	} else if launchCfg.DataDir != "" {
+		out.dataDir = filepath.Join(launchCfg.DataDir, "data")
+		out.explicitData = true
+	}
+
+	out.port = launchCfg.Port
+	if rawPort := firstNonEmpty(opts.port, getenv(envPort)); rawPort != "" {
+		parsed, err := strconv.Atoi(rawPort)
+		if err != nil || parsed < 0 || parsed > 65535 {
+			return out, fmt.Errorf("port %q 无效：必须是 0 或 1-65535 之间的整数", rawPort)
+		}
+		if parsed == 0 {
+			out.port = nil
+			out.ephemeralPort = true
+		} else {
+			p := parsed
+			out.port = &p
+		}
+	}
+
+	if opts.secretKeyPath != "" {
+		validated, err := launchconfig.ValidateDataDir(opts.secretKeyPath)
+		if err != nil {
+			return out, fmt.Errorf("secret-key-path 必须是绝对路径：%w", err)
+		}
+		out.secretKeyPath = validated
+	} else if strings.TrimSpace(getenv(envSecretKeyPath)) == "" && out.explicitData {
+		// 显式指定隔离数据目录且未单独配置主密钥路径时，自动把非 Windows 主密钥收口进本实例数据目录，避免越界写入 ~/.config。
+		out.secretKeyPath = filepath.Join(out.dataDir, "secret.key")
+	}
+
+	return out, nil
+}
+
+func firstNonEmpty(values ...string) string {
+	for _, value := range values {
+		if trimmed := strings.TrimSpace(value); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}
+
+func parseEndpointPort(endpoint string) (int, bool) {
+	parsed, err := url.Parse(endpoint)
+	if err != nil {
+		return 0, false
+	}
+	port, err := strconv.Atoi(parsed.Port())
+	if err != nil || port <= 0 || port > 65535 {
+		return 0, false
+	}
+	return port, true
+}
+
+// prepareInstance 定位本体实例根、加载启动配置并按优先级应用运行期隔离参数。
+func prepareInstance(opts cliOptions) (instanceLayout, runtimeOverrides, error) {
 	var layout instanceLayout
-	var launchCfg launchconfig.Config
+	var overrides runtimeOverrides
 	executablePath, err := os.Executable()
 	if err != nil {
-		return layout, launchCfg, fmt.Errorf("locate eucli-box executable: %w", err)
+		return layout, overrides, fmt.Errorf("locate eucli-box executable: %w", err)
 	}
 	instanceRoot := filepath.Dir(filepath.Clean(executablePath))
-	launchCfg, err = launchconfig.LoadFromDir(instanceRoot)
+	launchCfg, err := launchconfig.LoadFromDir(instanceRoot)
 	if err != nil {
-		return layout, launchCfg, fmt.Errorf("加载启动配置失败：%w", err)
+		return layout, overrides, fmt.Errorf("加载启动配置失败：%w", err)
 	}
-	if launchCfg.Instance != "" {
-		log.Printf("launch instance: %s", launchCfg.Instance)
+	overrides, err = resolveRuntimeOverrides(opts, launchCfg, os.Getenv)
+	if err != nil {
+		return layout, overrides, fmt.Errorf("运行期隔离参数无效：%w", err)
+	}
+	if overrides.instance != "" {
+		log.Printf("launch instance: %s", overrides.instance)
 	}
 	layout = instanceLayout{
 		programsRoot:    filepath.Join(instanceRoot, "programs"),
@@ -191,18 +336,18 @@ func prepareInstance() (instanceLayout, launchconfig.Config, error) {
 	}
 	for _, directory := range []string{layout.programsRoot, layout.toolBodiesRoot, layout.pluginSourceDir} {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
-			return layout, launchCfg, fmt.Errorf("建立程序区 %s 失败：%w", directory, err)
+			return layout, overrides, fmt.Errorf("建立程序区 %s 失败：%w", directory, err)
 		}
 	}
-	if launchCfg.DataDir != "" {
-		if err := os.MkdirAll(launchCfg.DataDir, 0o755); err != nil {
-			return layout, launchCfg, fmt.Errorf("建立实例根目录 %s 失败：%w", launchCfg.DataDir, err)
+	if overrides.dataDir != "" {
+		if err := os.MkdirAll(overrides.dataDir, 0o755); err != nil {
+			return layout, overrides, fmt.Errorf("建立数据目录 %s 失败：%w", overrides.dataDir, err)
 		}
-		layout.dataDir = filepath.Join(launchCfg.DataDir, "data")
-		return layout, launchCfg, nil
+		layout.dataDir = overrides.dataDir
+		return layout, overrides, nil
 	}
-	layout.dataDir = envOrDefault("EUCLI_BOX_DATA_DIR", filepath.Join(instanceRoot, "data"))
-	return layout, launchCfg, nil
+	layout.dataDir = filepath.Join(instanceRoot, "data")
+	return layout, overrides, nil
 }
 
 // installContext 汇总某次启动的安装来源状态与按类别隔离的候选读取能力。
@@ -362,7 +507,7 @@ type gatewayBinding struct {
 }
 
 // startGateway 建立访问系统、服务画像与网关系统，并把网关接到本地入口。
-func startGateway(dataDir string, portOverride *int, boxVersion string, systems *coreSystems, install installContext) (gatewayBinding, error) {
+func startGateway(dataDir string, portOverride *int, ephemeralPort bool, boxVersion string, systems *coreSystems, install installContext) (gatewayBinding, error) {
 	var binding gatewayBinding
 	accessSystem, err := accesssystem.NewSystem(dataDir)
 	if err != nil {
@@ -374,8 +519,12 @@ func startGateway(dataDir string, portOverride *int, boxVersion string, systems 
 	if err != nil {
 		return binding, fmt.Errorf("准备启动配置画像失败：%w", err)
 	}
+	listenAddr := profile.ListenAddr()
+	if ephemeralPort {
+		listenAddr = "127.0.0.1:0"
+	}
 	gatewayConfig := gateway.Config{
-		Addr:           profile.ListenAddr(),
+		Addr:           listenAddr,
 		Key:            profile.Key,
 		BoxVersion:     boxVersion,
 		Access:         accessSystem,
@@ -424,14 +573,6 @@ func installSourceLabel(state *installsource.State) string {
 		return "unavailable"
 	}
 	return label
-}
-
-func envOrDefault(key string, fallback string) string {
-	value := os.Getenv(key)
-	if value == "" {
-		return fallback
-	}
-	return value
 }
 
 func programStatusLabel(programsRoot string) string {

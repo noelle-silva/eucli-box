@@ -108,16 +108,6 @@ func TestCheckSummaryAggregatesFailures(t *testing.T) {
 	}
 }
 
-func TestLeaseOptionsCarriesProfileAndVars(t *testing.T) {
-	opts := leaseOptions("repo-root", "eucli-inst", "mig-example", "box-exe")
-	if opts.InstBin != "eucli-inst" || opts.RepoRoot != "repo-root" || opts.Profile != verifyProfile || opts.Name != "mig-example" {
-		t.Fatalf("lease options = %#v", opts)
-	}
-	if opts.Vars["box_exe"] != "box-exe" || opts.Vars["key"] != migrationKey {
-		t.Fatalf("lease vars = %#v", opts.Vars)
-	}
-}
-
 func TestNewLeaseNameIsTaggedAndNumeric(t *testing.T) {
 	name := newLeaseName("initial")
 	prefix := "mig-initial-"

@@ -16,8 +16,7 @@ import (
 
 const defaultKey = "background-access-fixed-key"
 
-// apiClient 只依赖 eucli-inst run 注入的端口与钥匙环境变量，
-// 进程、端口与目录管理全部交给 eucli-inst。
+// apiClient 只依赖 verify-background-access 注入的隔离端口与钥匙环境变量。
 type apiClient struct {
 	apiBaseURL   string
 	longTermPort int
@@ -25,11 +24,11 @@ type apiClient struct {
 	client       *http.Client
 }
 
-// newAPIClient 读取 eucli-inst 注入的网关端口、长期访问端口与测试钥匙。
+// newAPIClient 读取隔离会话注入的网关端口、长期访问端口与测试钥匙。
 func newAPIClient(t *testing.T) apiClient {
 	t.Helper()
-	apiPort := requiredPort(t, "EUCLI_INST_PORT_API")
-	longTermPort := requiredPort(t, "EUCLI_INST_PORT_LONG_TERM")
+	apiPort := requiredPort(t, "EUCLI_BOX_PORT_API")
+	longTermPort := requiredPort(t, "EUCLI_BOX_PORT_LONG_TERM")
 	key := strings.TrimSpace(os.Getenv("EUCLI_BACKGROUND_ACCESS_KEY"))
 	if key == "" {
 		key = defaultKey
@@ -42,13 +41,13 @@ func newAPIClient(t *testing.T) apiClient {
 	}
 }
 
-// requiredPort 读取并校验 eucli-inst 注入的端口环境变量。
+// requiredPort 读取并校验隔离会话注入的端口环境变量。
 func requiredPort(t *testing.T, name string) int {
 	t.Helper()
 	raw := strings.TrimSpace(os.Getenv(name))
 	port, err := strconv.Atoi(raw)
 	if err != nil || port < 1 || port > 65535 {
-		t.Fatalf("%s=%q 不是合法端口号，请通过 verify-background-access / eucli-inst run 启动测试", name, raw)
+		t.Fatalf("%s=%q 不是合法端口号，请通过 verify-background-access 启动测试", name, raw)
 	}
 	return port
 }

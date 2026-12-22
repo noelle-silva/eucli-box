@@ -22,7 +22,7 @@ import (
 	"testing"
 	"time"
 
-	"devtools/common/instclient"
+	"devtools/common/localinst"
 	"eucli-box/pkg/datapaths"
 	"eucli-box/pkg/release"
 	"eucli-box/pkg/releasecatalog"
@@ -784,67 +784,71 @@ func admitControl() (func(), error) {
 
 // ---------- 业务端实例 ----------
 
-// boxProcess 是通过 eucli-inst 托管的业务端实例句柄：
-// 端口、数据目录与租约都由 eucli-inst 分配，测试只负责发起 HTTP 调用与停机。
+// boxProcess 是通过仓内 localinst 隔离会话管理的业务端实例句柄：
+// 端口、数据目录与生命周期均由 localinst 按需分配，测试只负责发起 HTTP 调用与停机。
 type boxProcess struct {
 	t       *testing.T
 	client  *http.Client
 	baseURL string
 	dataDir string
 	key     string
-	leaseID string
-	instBin string
+	session *localinst.Session
 	stopped bool
 }
 
-// startBox 通过 eucli-inst up 拉起 plugin_update 画像的托管实例，并等待业务端就绪。
-func startBox(t *testing.T, repoRoot string, instBin string, boxPath string, key string, serverURL string) *boxProcess {
+// startBox 通过仓内自隔离会话拉起真实业务端实例，并等待业务端就绪。
+func startBox(t *testing.T, repoRoot string, boxPath string, key string, serverURL string) *boxProcess {
 	t.Helper()
-	lease, err := instclient.Up(instclient.UpOptions{
-		InstBin:  instBin,
+	session, err := localinst.Acquire(localinst.SessionOptions{
 		RepoRoot: repoRoot,
-		Profile:  "plugin_update",
-		Vars: map[string]string{
-			"box_exe":      boxPath,
-			"key":          key,
-			"release_base": serverURL,
-		},
+		Name:     "tool-plugin-update",
 	})
 	if err != nil {
-		t.Fatalf("启动托管业务端失败：%v", err)
+		t.Fatalf("申请隔离会话失败：%v", err)
+	}
+	if err := session.Up(context.Background(), localinst.UpOptions{
+		BoxExe:      boxPath,
+		Key:         key,
+		ReleaseBase: serverURL,
+	}); err != nil {
+		_ = session.Release()
+		t.Fatalf("启动隔离业务端失败：%v", err)
 	}
 	box := &boxProcess{
 		t:       t,
 		client:  &http.Client{Timeout: 60 * time.Second},
-		baseURL: fmt.Sprintf("http://127.0.0.1:%d", lease.Ports["api"]),
-		dataDir: lease.Dirs.Data,
+		baseURL: fmt.Sprintf("http://127.0.0.1:%d", session.Ports["api"]),
+		dataDir: session.Dirs.Data,
 		key:     key,
-		leaseID: lease.LeaseID,
-		instBin: instBin,
+		session: session,
 	}
 	t.Cleanup(box.stop)
 	return box
 }
 
-// stop 幂等地通过 eucli-inst down 停止托管实例，并要求零污染检查通过。
+// stop 幂等地停止隔离实例并释放会话目录，同时要求零污染检查通过。
 func (b *boxProcess) stop() {
-	if b.stopped || b.leaseID == "" {
+	if b.stopped || b.session == nil {
 		return
 	}
 	b.stopped = true
-	result, err := instclient.Down(b.instBin, b.leaseID, false)
+	report, err := b.session.Down(context.Background())
 	if err != nil {
-		b.t.Errorf("停止托管业务端失败：%v", err)
-		return
+		b.t.Errorf("停止隔离业务端失败：%v", err)
+	} else if !report.Clean {
+		b.t.Errorf("停止隔离业务端后零污染检查未通过：%+v", report)
 	}
-	if result.ProtectReport == nil || !result.ProtectReport.Clean {
-		b.t.Errorf("停止托管业务端后零污染检查未通过：%+v", result.ProtectReport)
+	if relErr := b.session.Release(); relErr != nil {
+		b.t.Errorf("释放隔离会话失败：%v", relErr)
 	}
 }
 
-// logText 读取托管实例的日志尾部；读取失败时返回空串，由调用方决定如何报告。
+// logText 读取隔离实例的日志尾部；读取失败时返回空串，由调用方决定如何报告。
 func (b *boxProcess) logText() string {
-	text, err := instclient.Logs(b.instBin, b.leaseID, 200)
+	if b.session == nil {
+		return ""
+	}
+	text, err := b.session.Logs(200)
 	if err != nil {
 		return ""
 	}
@@ -1097,26 +1101,24 @@ func executeToolSleep(t *testing.T, system toolcalling.System, toolID string) {
 
 // ---------- 托管上下文 ----------
 
-// verificationContext 是验证入口通过环境变量提供的托管上下文：
-// 仓库根、eucli-inst、业务端可执行文件与访问钥匙。
+// verificationContext 是验证入口通过环境变量提供的运行上下文：
+// 仓库根、业务端可执行文件与访问钥匙。
 type verificationContext struct {
 	repoRoot string
-	instBin  string
 	boxPath  string
 	key      string
 }
 
-// loadVerificationContext 读取并校验入口注入的托管上下文；缺失时快速失败。
+// loadVerificationContext 读取并校验入口注入的运行上下文；缺失时快速失败。
 func loadVerificationContext(t *testing.T) verificationContext {
 	t.Helper()
 	ctx := verificationContext{
 		repoRoot: strings.TrimSpace(os.Getenv("EUCLI_TOOL_PLUGIN_UPDATE_REPO")),
-		instBin:  strings.TrimSpace(os.Getenv("EUCLI_INST_BIN")),
 		boxPath:  strings.TrimSpace(os.Getenv("EUCLI_TOOL_PLUGIN_UPDATE_BOX")),
 		key:      strings.TrimSpace(os.Getenv("EUCLI_TOOL_PLUGIN_UPDATE_KEY")),
 	}
-	if ctx.repoRoot == "" || ctx.instBin == "" || ctx.boxPath == "" || ctx.key == "" {
-		t.Fatal("工具插件更新验证缺少仓库根、eucli-inst、业务端可执行文件或访问钥匙")
+	if ctx.repoRoot == "" || ctx.boxPath == "" || ctx.key == "" {
+		t.Fatal("工具插件更新验证缺少仓库根、业务端可执行文件或访问钥匙")
 	}
 	return ctx
 }
@@ -1140,7 +1142,7 @@ func TestToolPluginUpdate(t *testing.T) {
 	makeToolCandidate(t, server, "web_search", "0.1.0", false, false)
 	makePluginCandidate(t, server, "weather-plugin", "0.1.0", residentPluginHosting(), false, false)
 
-	box := startBox(t, ctx.repoRoot, ctx.instBin, ctx.boxPath, ctx.key, server.url())
+	box := startBox(t, ctx.repoRoot, ctx.boxPath, ctx.key, server.url())
 	boxData := box.dataDir
 
 	// 步骤 4：全新程序根目录确认工具和插件均为 not_installed，且发行检查显示可安装。
@@ -1609,9 +1611,9 @@ func verifyInterruptedSwitchRecovery(t *testing.T, ctx verificationContext, prog
 	if err := os.WriteFile(filepath.Join(programRoot, "ai-tools", "context7", "current.json"), currentJSON, 0o644); err != nil {
 		t.Fatalf("写 current.json：%v", err)
 	}
-	// 重启业务端：程序区随可执行文件稳定保留，数据区由 eucli-inst 重新分配。
+	// 重启业务端：程序区随可执行文件稳定保留，数据区由新隔离会话重新分配。
 	box.stop()
-	box = startBox(t, ctx.repoRoot, ctx.instBin, ctx.boxPath, ctx.key, serverURL)
+	box = startBox(t, ctx.repoRoot, ctx.boxPath, ctx.key, serverURL)
 	status, payload := box.call(http.MethodGet, "/api/tools/context7/install-state", "")
 	state := box.dataJSON(status, payload)
 	if state["status"] != types.ArtifactStatusActive || state["currentVersion"] != "0.1.1" {
@@ -1626,7 +1628,7 @@ func verifyInterruptedSwitchRecovery(t *testing.T, ctx verificationContext, prog
 		t.Fatalf("损坏 current.json：%v", err)
 	}
 	box.stop()
-	box = startBox(t, ctx.repoRoot, ctx.instBin, ctx.boxPath, ctx.key, serverURL)
+	box = startBox(t, ctx.repoRoot, ctx.boxPath, ctx.key, serverURL)
 	status, payload = box.call(http.MethodGet, "/api/tools/context7/install-state", "")
 	state = box.dataJSON(status, payload)
 	if state["status"] != types.ArtifactStatusFailed {
@@ -1665,7 +1667,7 @@ func TestToolPluginUpdateExperience(t *testing.T) {
 	server := newToolPluginUpdateServer(t)
 	makeToolCandidate(t, server, "context7", "0.1.0", false, false)
 
-	box := startBox(t, ctx.repoRoot, ctx.instBin, ctx.boxPath, ctx.key, server.url())
+	box := startBox(t, ctx.repoRoot, ctx.boxPath, ctx.key, server.url())
 	boxData := box.dataDir
 
 	// 用户点击一次"安装"：不需要填写地址、下载地址或版本号。

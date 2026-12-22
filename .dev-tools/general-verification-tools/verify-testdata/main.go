@@ -1,5 +1,5 @@
-// Command verify-testdata 基于 eucli-inst 命名租约端到端验收 eucli-testdata：
-// 先往租约隔离数据目录灌入 dev-rich 预设并增量追加 custom-inject 批次，
+// Command verify-testdata 基于仓内自隔离会话端到端验收 eucli-testdata：
+// 先往隔离数据目录灌入 dev-rich 预设并增量追加 custom-inject 批次，
 // 再拉起真实 eucli-box 实例，用生成器产出的真实长期访问 Key 逐项核对 HTTP 接口，
 // 最后停止实例并确认 protect: clean、安全回收遗留目录、源码工作区零改写。
 package main
@@ -22,7 +22,7 @@ import (
 	"strings"
 	"time"
 
-	"devtools/common/instclient"
+	"devtools/common/localinst"
 	"eucli-box/pkg/datapaths"
 	"eucli-box/pkg/types"
 )
@@ -30,10 +30,6 @@ import (
 const (
 	// toolName 是本验证原子的稳定标识，同时用作编译临时目录前缀。
 	toolName = "verify-testdata"
-	// leaseProfile 是与 launch/eucli-inst.toml 对齐的命名租约画像。
-	leaseProfile = "verify"
-	// acquirePlaceholderKey 仅用于租约申请阶段的模板变量校验；真实钥匙由生成器产出。
-	acquirePlaceholderKey = "testdata-verify-acquire"
 	// devRichPreset 是端到端验收使用的主力自由叠层封装。
 	devRichPreset = "dev-rich"
 	// customInjectTopic 是增量追加批次使用的主题。
@@ -79,8 +75,7 @@ const customInjectSpec = `{
 
 // options 是本工具校验后的运行参数。
 type options struct {
-	root    string
-	instBin string
+	root string
 }
 
 // generationResult 是 eucli-testdata generate --json 的契约子集。
@@ -104,13 +99,6 @@ type cleanResult struct {
 	Removed bool `json:"removed"`
 }
 
-// leaseListEntry 是 eucli-inst ls --json 的单条租约摘要。
-type leaseListEntry struct {
-	LeaseID  string `json:"leaseId"`
-	Name     string `json:"name"`
-	Instance string `json:"instance"`
-}
-
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
 }
@@ -132,27 +120,22 @@ func run(args []string, stdout io.Writer, stderr io.Writer) int {
 	return 0
 }
 
-// parseOptions 解析并校验仓库根与 eucli-inst 可执行文件。
+// parseOptions 解析并校验仓库根目录。
 func parseOptions(args []string) (options, error) {
 	flags := flag.NewFlagSet(toolName, flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	rootValue := flags.String("root", ".", "仓库根目录")
-	instBinValue := flags.String("inst-bin", "", "eucli-inst 可执行文件路径（缺省依次读取 EUCLI_INST_BIN 与 PATH）")
 	if err := flags.Parse(args); err != nil {
 		return options{}, err
 	}
 	if flags.NArg() != 0 {
 		return options{}, errors.New("不接受位置参数")
 	}
-	root, err := instclient.FindRepoRoot(*rootValue)
+	root, err := localinst.FindRepoRoot(*rootValue)
 	if err != nil {
 		return options{}, err
 	}
-	instBin, err := instclient.ResolveBin(*instBinValue)
-	if err != nil {
-		return options{}, err
-	}
-	return options{root: root, instBin: instBin}, nil
+	return options{root: root}, nil
 }
 
 // verify 编排完整验收阶段：构建、租约场景、回收场景与源码完整性核对。
@@ -165,7 +148,7 @@ func verify(ctx context.Context, opts options, out io.Writer) error {
 		summary.pass("记录源码初始状态", "已记录当前工作区状态")
 	}
 
-	boxExe, cleanupBox, err := instclient.BuildTempBox(opts.root, toolName)
+	boxExe, cleanupBox, err := localinst.BuildTempBox(opts.root, toolName)
 	if err != nil {
 		summary.fail("构建准备", err)
 		return summary.finish()
@@ -187,14 +170,14 @@ func verify(ctx context.Context, opts options, out io.Writer) error {
 	summary.pass("构建准备", "业务端与测试数据生成器已编译")
 
 	leaseName := fmt.Sprintf("testdata-%d", time.Now().UnixNano())
-	runLeasedScenario(ctx, opts, boxExe, testdataExe, leaseName, summary)
-	checkLeaseReleased(opts.instBin, leaseName, summary)
+	sessionRoot := runLeasedScenario(ctx, opts, boxExe, testdataExe, leaseName, summary)
+	checkSessionReleased(sessionRoot, summary)
 	runLegacyScenario(ctx, testdataExe, opts.root, workDir, summary)
 	checkGitStable(opts.root, gitBefore, gitErr, summary)
 	return summary.finish()
 }
 
-// runLeasedScenario 在命名租约内完成生成、启动、HTTP 核验、停机与零污染断言。
+// runLeasedScenario 在隔离会话内完成生成、启动、HTTP 核验、停机与零污染断言。
 func runLeasedScenario(
 	ctx context.Context,
 	opts options,
@@ -202,83 +185,75 @@ func runLeasedScenario(
 	testdataExe string,
 	leaseName string,
 	summary *checkSummary,
-) {
-	leaseOptions := instclient.UpOptions{
-		InstBin:  opts.instBin,
+) string {
+	session, err := localinst.Acquire(localinst.SessionOptions{
 		RepoRoot: opts.root,
-		Profile:  leaseProfile,
 		Name:     leaseName,
-		Vars: map[string]string{
-			"box_exe": boxExe,
-			"key":     acquirePlaceholderKey,
-		},
-	}
-	lease, err := instclient.LeaseAcquire(leaseOptions)
+	})
 	if err != nil {
-		summary.fail("申请命名租约", err)
-		return
+		summary.fail("申请隔离会话", err)
+		return ""
 	}
 	released := false
 	release := func() {
 		released = true
-		if releaseErr := instclient.LeaseRelease(opts.instBin, leaseName, false); releaseErr != nil {
-			summary.fail("释放命名租约", releaseErr)
+		if releaseErr := session.Release(); releaseErr != nil {
+			summary.fail("释放隔离会话", releaseErr)
 			return
 		}
-		summary.pass("释放命名租约", "租约已交还")
+		summary.pass("释放隔离会话", "隔离会话目录已回收")
 	}
 	defer func() {
 		if !released {
 			release()
 		}
 	}()
-	summary.pass("申请命名租约", "隔离数据目录 "+lease.Dirs.Data)
+	summary.pass("申请隔离会话", "隔离数据目录 "+session.Dirs.Data)
 
-	if err := clearRenderedProfile(lease.Dirs.Data); err != nil {
-		summary.fail("准备租约数据目录", err)
-		return
+	if err := clearRenderedProfile(session.Dirs.Data); err != nil {
+		summary.fail("准备隔离数据目录", err)
+		return session.Dirs.Root
 	}
-	outcome, err := generateTestdata(ctx, testdataExe, opts.root, lease.Dirs.Data)
+	outcome, err := generateTestdata(ctx, testdataExe, opts.root, session.Dirs.Data)
 	if err != nil {
 		summary.fail("灌入 dev-rich 与增量批次", err)
-		return
+		return session.Dirs.Root
 	}
 	summary.pass("灌入 dev-rich 与增量批次", "批次 1 + 批次 2，基底访问 Key ID "+outcome.accessKeyID)
 
-	leaseOptions.Vars = map[string]string{"box_exe": boxExe, "key": outcome.accessKey}
-	if _, err := instclient.Up(leaseOptions); err != nil {
+	if err := session.Up(ctx, localinst.UpOptions{BoxExe: boxExe, Key: outcome.accessKey}); err != nil {
 		summary.fail("启动真实业务端", err)
-		return
+		return session.Dirs.Root
 	}
-	summary.pass("启动真实业务端", "命名租约 "+leaseName+" 已就绪")
+	summary.pass("启动真实业务端", "隔离会话 "+leaseName+" 已就绪")
 
 	downPending := true
 	defer func() {
 		if downPending {
-			downLease(opts.instBin, leaseName, summary)
+			downSession(ctx, session, summary)
 		}
 	}()
 
-	client, err := newAPIClient(lease, outcome.accessKey)
+	client, err := newAPIClient(session.Ports, outcome.accessKey)
 	if err != nil {
 		summary.fail("构造 HTTP 客户端", err)
-		return
+		return session.Dirs.Root
 	}
-	runHTTPChecks(client, outcome, lease.Dirs.Data, summary)
+	runHTTPChecks(client, outcome, session.Dirs.Data, summary)
 
 	downPending = false
-	downLease(opts.instBin, leaseName, summary)
+	downSession(ctx, session, summary)
 	release()
+	return session.Dirs.Root
 }
 
-// downLease 停止实例并断言零污染报告完整且为 clean。
-func downLease(instBin string, leaseName string, summary *checkSummary) {
-	result, err := instclient.Down(instBin, leaseName, false)
+func downSession(ctx context.Context, session *localinst.Session, summary *checkSummary) {
+	report, err := session.Down(ctx)
 	if err != nil {
 		summary.fail("停止实例与零污染检查", err)
 		return
 	}
-	if result.ProtectReport == nil || !result.ProtectReport.Clean {
+	if !report.Clean {
 		summary.fail("停止实例与零污染检查", errors.New("停止实例后未取得 clean 零污染报告"))
 		return
 	}
@@ -743,11 +718,11 @@ type apiClient struct {
 	client  *http.Client
 }
 
-// newAPIClient 依赖租约记录的 api 端口构造直连客户端。
-func newAPIClient(lease instclient.LeaseRecord, accessKey string) (apiClient, error) {
-	port := lease.Ports["api"]
+// newAPIClient 依赖隔离会话分配的 api 端口构造直连客户端。
+func newAPIClient(ports map[string]int, accessKey string) (apiClient, error) {
+	port := ports["api"]
 	if port < 1 || port > 65535 {
-		return apiClient{}, fmt.Errorf("租约 api 端口 = %d，非法", port)
+		return apiClient{}, fmt.Errorf("隔离会话 api 端口 = %d，非法", port)
 	}
 	return apiClient{
 		baseURL: "http://127.0.0.1:" + strconv.Itoa(port),
@@ -863,44 +838,16 @@ func runLegacyScenario(ctx context.Context, testdataExe, repoRoot, workDir strin
 	summary.pass("安全回收生成器目录", "clean 已彻底删除目标目录")
 }
 
-// checkLeaseReleased 断言本次命名租约已不在 eucli-inst 的清单中。
-func checkLeaseReleased(instBin, leaseName string, summary *checkSummary) {
-	entries, err := listLeases(instBin)
-	if err != nil {
-		summary.fail("确认租约已交还", err)
+// checkSessionReleased 断言隔离会话临时目录在释放后已彻底删除。
+func checkSessionReleased(sessionRoot string, summary *checkSummary) {
+	if sessionRoot == "" {
 		return
 	}
-	for _, entry := range entries {
-		if entry.Name == leaseName || entry.Instance == leaseName {
-			summary.fail("确认租约已交还", fmt.Errorf("eucli-inst ls 仍包含租约 %s", leaseName))
-			return
-		}
+	if _, err := os.Stat(sessionRoot); !errors.Is(err, os.ErrNotExist) {
+		summary.fail("确认隔离会话已清理", fmt.Errorf("隔离会话目录 %s 仍然存在", sessionRoot))
+		return
 	}
-	summary.pass("确认租约已交还", "eucli-inst ls 不含本次租约")
-}
-
-// listLeases 调用 eucli-inst --json ls 并解析稳定信封。
-func listLeases(instBin string) ([]leaseListEntry, error) {
-	command := exec.Command(instBin, "--json", "ls")
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	if err := command.Run(); err != nil {
-		return nil, fmt.Errorf("调用 eucli-inst ls 失败：%w（%s）", err, strings.TrimSpace(stderr.String()))
-	}
-	var envelope struct {
-		OK    bool             `json:"ok"`
-		Data  []leaseListEntry `json:"data"`
-		Error json.RawMessage  `json:"error"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
-		return nil, fmt.Errorf("解析 eucli-inst ls 输出失败：%w", err)
-	}
-	if !envelope.OK {
-		return nil, fmt.Errorf("eucli-inst ls 返回错误：%s", excerpt(envelope.Error))
-	}
-	return envelope.Data, nil
+	summary.pass("确认隔离会话已清理", "隔离会话目录已删除")
 }
 
 // captureGitStatus 读取源码工作区的完整状态。

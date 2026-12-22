@@ -5,71 +5,43 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 )
 
-// writeRepoFixture 写入满足 instclient.FindRepoRoot 校验的最小仓库目录。
 func writeRepoFixture(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
 	if err := os.WriteFile(filepath.Join(root, "go.mod"), []byte("module demo\n"), 0o644); err != nil {
 		t.Fatalf("写入 go.mod 失败：%v", err)
 	}
-	if err := os.MkdirAll(filepath.Join(root, "launch"), 0o755); err != nil {
-		t.Fatalf("创建 launch 目录失败：%v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, "launch", "eucli-inst.toml"), []byte("version = 1\n"), 0o644); err != nil {
-		t.Fatalf("写入清单失败：%v", err)
+	if err := os.WriteFile(filepath.Join(root, "fw-app.json"), []byte("{}\n"), 0o644); err != nil {
+		t.Fatalf("写入 fw-app.json 失败：%v", err)
 	}
 	return root
 }
 
-// writeInstStub 写入一个 eucli-inst 可执行桩文件。
-func writeInstStub(t *testing.T, dir string) string {
-	t.Helper()
-	name := "eucli-inst"
-	if runtime.GOOS == "windows" {
-		name += ".exe"
-	}
-	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, []byte("stub"), 0o755); err != nil {
-		t.Fatalf("写入桩文件 %s 失败：%v", path, err)
-	}
-	return path
-}
-
 func TestParseOptions(t *testing.T) {
 	root := writeRepoFixture(t)
-	instBin := writeInstStub(t, t.TempDir())
 
-	opts, err := parseOptions([]string{"-root", root, "-inst-bin", instBin})
+	opts, err := parseOptions([]string{"-root", root})
 	if err != nil {
 		t.Fatalf("parseOptions() 失败：%v", err)
 	}
 	if opts.root != root {
 		t.Fatalf("root = %s，期望 %s", opts.root, root)
 	}
-	if opts.instBin != instBin {
-		t.Fatalf("instBin = %s，期望 %s", opts.instBin, instBin)
-	}
 
-	if _, err := parseOptions([]string{"-root", root, "-inst-bin", instBin, "extra"}); err == nil {
+	if _, err := parseOptions([]string{"-root", root, "extra"}); err == nil {
 		t.Fatal("期望位置参数返回错误")
 	}
-	if _, err := parseOptions([]string{"-root", root, "-inst-bin", instBin, "-unknown"}); err == nil {
+	if _, err := parseOptions([]string{"-root", root, "-unknown"}); err == nil {
 		t.Fatal("期望未知参数返回错误")
 	}
 	incomplete := t.TempDir()
-	if err := os.WriteFile(filepath.Join(incomplete, "go.mod"), []byte("module demo\n"), 0o644); err != nil {
-		t.Fatalf("写入 go.mod 失败：%v", err)
-	}
-	if _, err := parseOptions([]string{"-root", incomplete, "-inst-bin", instBin}); err == nil {
+	_ = os.WriteFile(filepath.Join(incomplete, "go.mod"), []byte("module demo\n"), 0o644)
+	if _, err := parseOptions([]string{"-root", incomplete}); err == nil {
 		t.Fatal("期望缺少仓库标记时返回错误")
-	}
-	if _, err := parseOptions([]string{"-root", root, "-inst-bin", filepath.Join(t.TempDir(), "missing.exe")}); err == nil {
-		t.Fatal("期望 eucli-inst 不存在时返回错误")
 	}
 }
 

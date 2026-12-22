@@ -72,14 +72,16 @@ go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
 git switch main && git pull --ff-only
 git switch -c feat/your-feature
 
-# 2. 本地修改并运行局部单测；需要双端全量体检时直接推分支（无需先开 PR）
-#    推送 feat/**、fix/**、chore/** 会自动触发云端 Linux + Windows CI
+# 2. 本地修改并运行轻量局部单测；需要全量或真机双端体检时，提交并推分支后直接跑 verify-all / verify-instances
+#    （两个重型入口默认经 .dev-tools/ci-route 路由到云端 CI 并以 30 秒低频跟踪；离线本机兜底用 verify-all-local / verify-instances-local）
 git push -u origin feat/your-feature
+eucli-run run eucli-box verify-all               # 默认自动接管/触发双平台云端 CI 并返回结果
+eucli-run run eucli-box verify-instances         # 默认路由到云端 CI 真机实例验收
 
-# 也可随时手动对任意分支触发云端 CI，并通过低频间隔查看结果（避免默认 3 秒高频轮询耗尽 GitHub API 额度）：
+# 也可随时手动查看或按 30 秒低频跟踪指定 Run：
 gh workflow run ci.yml --ref feat/your-feature
 eucli-run run eucli-box ci-status
-eucli-run run eucli-box ci-watch -- <run-id>   # 等价于 gh run watch --interval 30 --exit-status <run-id>
+eucli-run run eucli-box ci-watch -- <run-id>     # 等价于 gh run watch --interval 30 --exit-status <run-id>
 
 # 3. 确认云端双端全绿后，正式发起 PR 合入 main 并删除临时分支
 gh pr create --base main --head feat/your-feature
@@ -87,4 +89,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: go.work @ 428e853a9d84 -->
 <!-- edm-dep: fw-app.json @ 0a5554972203 -->
-<!-- edm-dep: eucli-run.json @ eb8155b46b2f -->
+<!-- edm-dep: eucli-run.json @ 0c88138fc42c -->

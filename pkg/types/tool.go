@@ -289,6 +289,8 @@ const (
 	// 转后台：同步执行超时转交后台继续跑，正文里是到点之前已产出的输出。
 	ToolExecutionNoticeAutoAsyncPrefix = "Still running after "
 	ToolExecutionNoticeAutoAsyncSuffix = "s, moved to background. The output above was produced so far; the full result will be delivered when it finishes."
+	// 宿主进程在工具产出结果前异常结束（如强杀或崩溃）。
+	ToolExecutionNoticeHostProcessGone = "The host process ended before this tool produced a result."
 	// 后台任务所在进程结束，任务没跑完。
 	ToolExecutionNoticeAsyncProcessGone = "The background task process ended before the task finished."
 	// 失败与拒绝的公共开头，具体原因接在冒号后面。

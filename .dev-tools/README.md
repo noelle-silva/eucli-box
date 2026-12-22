@@ -23,6 +23,7 @@
 | [eucli-version](eucli-version/README.md) | 检查与调整发布物三段式版本号及文档一致性 | 发版前核对或推进版本号时 |
 | [eucli-release](eucli-release/README.md) | 正式发布成品构建与远端目录管理（`build / publish / remote / list / delist`） | 制作正式发布包或维护远端发布目录时 |
 | [eucli-release-assets](eucli-release-assets/README.md) | 准备发布所需的随包资产 | 更新随包资产清单或排查随包文件时 |
+| [ci-route](ci-route/README.md) | 重型验证默认云端 CI 路由器（核验分支已推送后自动接管/触发云端 CI，离线可用 `*-local`） | 理解 `verify-all` / `verify-instances` 默认走云端 CI 的逻辑时 |
 | [common](common/README.md) | 工具族私有共享模块与随包通知文本资产 | 修改多工具共用的辅助代码或随包模板时 |
 | [general-verification-tools](general-verification-tools/README.md) | 长期自动化验证工具专区 | 运行端到端专项验证或新增长期验证工具时 |
 

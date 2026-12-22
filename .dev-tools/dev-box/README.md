@@ -6,10 +6,20 @@
 
 ## 核心调用方式
 
+Windows：
+
 ```powershell
 .dev-tools\dev-box\run-dev-box.cmd      # 装配并直接运行
 .dev-tools\dev-box\prepare-dev-box.cmd  # 仅编译并装配开发目录
 .dev-tools\dev-box\start-dev-box.cmd    # 启动已装配的开发目录
+```
+
+Linux：
+
+```bash
+./.dev-tools/dev-box/run-dev-box.sh      # 装配并直接运行
+./.dev-tools/dev-box/prepare-dev-box.sh  # 仅编译并装配开发目录
+./.dev-tools/dev-box/start-dev-box.sh    # 启动已装配的开发目录
 ```
 
 ## 读写边界与产物落点

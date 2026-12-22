@@ -15,8 +15,12 @@
 
 整份复制模板并实现业务动作，即成为新的 AI 工具。复制与身份改写由脚手架统一完成：
 
-```
-.dev-tools/eucli-tool-scaffold/create-tool.cmd -id my_tool -name my_tool -description "工具描述"
+```text
+# Windows
+.dev-tools\eucli-tool-scaffold\create-tool.cmd -id my_tool -name my_tool -description "工具描述"
+
+# Linux
+./.dev-tools/eucli-tool-scaffold/create-tool.sh -id my_tool -name my_tool -description "工具描述"
 ```
 
 脚手架会自动改写目录名、清单身份、import 路径与文档，生成后不需要手工修补身份信息。

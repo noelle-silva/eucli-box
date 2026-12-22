@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -125,7 +126,7 @@ func TestValidatePackageDirectoryRejectsMissingDefinition(t *testing.T) {
 
 func TestValidatePackageDirectoryRejectsMissingBinary(t *testing.T) {
 	root := buildMinimalToolContents(t, "demo", "0.1.0")
-	if err := os.Remove(filepath.Join(root, "binary", "windows-amd64", "demo.exe")); err != nil {
+	if err := os.Remove(filepath.Join(root, filepath.FromSlash(testPlatformToolBinaryPath("demo")))); err != nil {
 		t.Fatalf("remove binary: %v", err)
 	}
 	_, err := ValidatePackageDirectory(ValidatePackageDirectoryOptions{Directory: root, Kind: types.ReleaseArtifactKindTool})
@@ -147,12 +148,16 @@ func TestValidatePackageDirectoryRejectsInvalidVersion(t *testing.T) {
 // 身份声明、配置默认值与可执行文件即可，不要求任何说明文档或发行资料。
 func TestValidatePackageDirectoryAcceptsMinimalPluginPackage(t *testing.T) {
 	root := t.TempDir()
+	pluginBinary := filepath.ToSlash(filepath.Join("binary", "demo"))
+	if runtime.GOOS == "windows" {
+		pluginBinary += ".exe"
+	}
 	manifest := types.SystemPluginManifest{
 		ID:      "demo",
 		Name:    "Demo",
 		Version: "0.1.0",
 		Binaries: []types.SystemPluginBinary{
-			{GOOS: "windows", GOARCH: "amd64", Path: filepath.ToSlash(filepath.Join("binary", "demo.exe"))},
+			{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Path: pluginBinary},
 		},
 	}
 	manifestPayload, err := json.MarshalIndent(manifest, "", "  ")
@@ -162,7 +167,7 @@ func TestValidatePackageDirectoryAcceptsMinimalPluginPackage(t *testing.T) {
 	files := map[string][]byte{
 		"manifest.json": manifestPayload,
 		"config.json":   []byte("{}"),
-		filepath.ToSlash(filepath.Join("binary", "demo.exe")): []byte("plugin-binary"),
+		pluginBinary:    []byte("plugin-binary"),
 	}
 	for name, payload := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))
@@ -184,9 +189,13 @@ func TestValidatePackageDirectoryAcceptsMinimalPluginPackage(t *testing.T) {
 
 func TestValidatePackageDirectoryRejectsPluginWithoutConfig(t *testing.T) {
 	root := t.TempDir()
+	pluginBinary := filepath.ToSlash(filepath.Join("binary", "demo"))
+	if runtime.GOOS == "windows" {
+		pluginBinary += ".exe"
+	}
 	files := map[string]string{
-		"manifest.json": `{"id":"demo","version":"0.1.0","binaries":[{"goos":"windows","goarch":"amd64","path":"binary/demo.exe"}]}`,
-		filepath.ToSlash(filepath.Join("binary", "demo.exe")): "plugin-binary",
+		"manifest.json": `{"id":"demo","version":"0.1.0","binaries":[{"goos":"` + runtime.GOOS + `","goarch":"` + runtime.GOARCH + `","path":"` + pluginBinary + `"}]}`,
+		pluginBinary:    "plugin-binary",
 	}
 	for name, payload := range files {
 		path := filepath.Join(root, filepath.FromSlash(name))

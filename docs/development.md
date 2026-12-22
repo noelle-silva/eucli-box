@@ -22,15 +22,66 @@ go -C .dev-tools test ./...
 
 ## 常用开发与打包入口
 
+### Windows（PowerShell / CMD）
+
 ```powershell
 # 启动开发盒子（编译并按 launch/launch.local.json 启动普通模式服务）
 .dev-tools\dev-box\run-dev-box.cmd
+
+# 构建命令安全分析器（shell_command 单测依赖此产物）
+tools\shell_command\analyzer\build.cmd
 
 # 校验版本号一致性
 go -C .dev-tools run ./eucli-version -root .. -target eucli-box
 
 # 制作 eucli-box 本体发布成品
 go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
+```
+
+### Linux（Bash）
+
+仓库内所有 Windows `.cmd` / `.ps1` 开发与验证脚本均配有 1:1 Linux `.sh` 版本，且提供统一动作执行器读取根目录 `eucli-run.json`：
+
+```bash
+# 查看或执行 eucli-run.json 中任意原子/组合动作
+./.dev-tools/run-action.sh --list
+./.dev-tools/run-action.sh verify-static   # golangci-lint / clippy / gitleaks / 导入隔离 / 版本校验
+./.dev-tools/run-action.sh verify-unit     # 主仓 / 工具 / 插件 / Rust 分析器 / .dev-tools 单测
+
+# 构建命令安全分析器（shell_command 单测依赖此产物）
+./tools/shell_command/analyzer/build.sh
+
+# 启动开发盒子（编译并按 launch/launch.local.json 启动普通模式服务）
+./.dev-tools/dev-box/run-dev-box.sh
+```
+
+## Linux 跨平台运行说明
+
+- **数据目录进程锁**：`pkg/localrun` 在 Linux/Unix 上采用 `flock` 非阻塞独占锁，双开冲突报错与 Windows 保持一致（`LOCAL_BOX_DATA_IN_USE`）。
+- **本地密钥保护**：`src/access-system` 在 Windows 保持 DPAPI `CurrentUser` 加密；在 Linux/非 Windows 上使用当前用户 `0600` 独占主密钥文件（默认 `$XDG_CONFIG_HOME/eucli-box/secret.key` 或 `~/.config/eucli-box/secret.key`，可通过环境变量 `EUCLI_BOX_SECRET_KEY_PATH` 指定）配合 AES-256-GCM 认证加密，不退回明文。
+- **平台边界**：内核、15 个 AI 工具、3 个系统插件与开发验证脚本均支持 Windows / Linux 双端运行与单测；`verify-instances` 租约真机验收需 PATH 中存在 `eucli-inst`；官方商店成品发布（`common/releaseartifact`）当前仍面向 `windows-x64`。
+
+## 双平台云端 CI 与分支协作流
+
+仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions 同时运行 `ubuntu-latest` 与 `windows-latest` 双机验证（覆盖静态检查、密钥扫描、导入边界、版本校验、Rust 分析器构建与测试、全量 Go 单测、命令执行上限保护与 `dev-box` 装配，并启用 Go / Rust / `golangci-lint` 缓存与同分支并发去重）。
+
+推荐日常开发流程：
+
+```bash
+# 1. 从最新 main 开独立开发分支（main 保持干净，不直接提交）
+git switch main && git pull --ff-only
+git switch -c feat/your-feature
+
+# 2. 本地修改并运行局部单测；需要双端全量体检时直接推分支（无需先开 PR）
+#    推送 feat/**、fix/**、chore/** 会自动触发云端 Linux + Windows CI
+git push -u origin feat/your-feature
+
+# 也可随时手动对任意分支触发云端 CI 并实时查看结果：
+gh workflow run ci.yml --ref feat/your-feature
+gh run watch
+
+# 3. 确认云端双端全绿后，正式发起 PR 合入 main 并删除临时分支
+gh pr create --base main --head feat/your-feature
 ```
 
 <!-- edm-dep: go.work @ 428e853a9d84 -->

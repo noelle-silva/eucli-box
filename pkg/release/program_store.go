@@ -104,6 +104,10 @@ func (s ProgramStore) PrepareVersion(ctx context.Context, sourceDir string, file
 		temporaryCleanup()
 		return PreparedProgram{}, fmt.Errorf("准备版本内容核对失败：%w", err)
 	}
+	if err := ensureCurrentPlatformExecutables(temporary, s.identity.Kind); err != nil {
+		temporaryCleanup()
+		return PreparedProgram{}, fmt.Errorf("准备版本可执行权限失败：%w", err)
+	}
 	if err := os.Rename(temporary, prepared.Directory); err != nil {
 		temporaryCleanup()
 		return PreparedProgram{}, fmt.Errorf("启用版本目录失败：%w", err)
@@ -290,7 +294,11 @@ func copyPlainTree(source string, target string) error {
 		if err != nil {
 			return err
 		}
-		output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
+		mode := os.FileMode(0o644)
+		if info, infoErr := entry.Info(); infoErr == nil && info.Mode()&0o111 != 0 {
+			mode = 0o755
+		}
+		output, err := os.OpenFile(destination, os.O_CREATE|os.O_EXCL|os.O_WRONLY, mode)
 		if err != nil {
 			_ = input.Close()
 			return err

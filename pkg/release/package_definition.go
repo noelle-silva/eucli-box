@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"eucli-box/pkg/types"
@@ -103,7 +104,7 @@ func ValidatePackageDirectory(options ValidatePackageDirectoryOptions) (Validate
 		if err != nil {
 			return ValidatedPackage{}, err
 		}
-		if err := requireWindowsExecutable(directory, toolBinaries(definition.Binaries)); err != nil {
+		if err := requireCurrentPlatformExecutable(directory, toolBinaries(definition.Binaries)); err != nil {
 			return ValidatedPackage{}, err
 		}
 	case types.ReleaseArtifactKindPlugin:
@@ -114,7 +115,7 @@ func ValidatePackageDirectory(options ValidatePackageDirectoryOptions) (Validate
 		if err := requirePackageFile(directory, "config.json"); err != nil {
 			return ValidatedPackage{}, err
 		}
-		if err := requireWindowsExecutable(directory, pluginBinaries(manifest.Binaries)); err != nil {
+		if err := requireCurrentPlatformExecutable(directory, pluginBinaries(manifest.Binaries)); err != nil {
 			return ValidatedPackage{}, err
 		}
 	default:
@@ -154,12 +155,12 @@ func pluginBinaries(binaries []types.SystemPluginBinary) []packageBinary {
 	return out
 }
 
-// requireWindowsExecutable 要求至少存在一个 Windows x64 可执行文件声明，
+// requireCurrentPlatformExecutable 要求至少存在一个当前运行平台的可执行文件声明，
 // 且声明的文件路径安全并真实存在。
-func requireWindowsExecutable(directory string, binaries []packageBinary) error {
+func requireCurrentPlatformExecutable(directory string, binaries []packageBinary) error {
 	found := false
 	for _, binary := range binaries {
-		if strings.TrimSpace(binary.goos) != "windows" || strings.TrimSpace(binary.goarch) != "amd64" {
+		if strings.TrimSpace(binary.goos) != runtime.GOOS || strings.TrimSpace(binary.goarch) != runtime.GOARCH {
 			continue
 		}
 		if err := requirePackageFile(directory, binary.path); err != nil {
@@ -168,7 +169,46 @@ func requireWindowsExecutable(directory string, binaries []packageBinary) error 
 		found = true
 	}
 	if !found {
-		return fmt.Errorf("包缺少 Windows x64 可执行文件声明")
+		return fmt.Errorf("包缺少 %s/%s 可执行文件声明", runtime.GOOS, runtime.GOARCH)
+	}
+	return nil
+}
+
+// ensureCurrentPlatformExecutables 在非 Windows 平台为当前平台声明的可执行文件补齐执行权限，
+// 避免由无 Unix 权限位压缩包解出的工具或插件在 Linux/macOS 下无法启动。
+func ensureCurrentPlatformExecutables(directory string, kind string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	var binaries []packageBinary
+	switch strings.TrimSpace(kind) {
+	case types.ReleaseArtifactKindTool:
+		definition, err := ReadToolPackageDefinition(directory)
+		if err != nil {
+			return err
+		}
+		binaries = toolBinaries(definition.Binaries)
+	case types.ReleaseArtifactKindPlugin:
+		manifest, err := ReadPluginPackageDefinition(directory)
+		if err != nil {
+			return err
+		}
+		binaries = pluginBinaries(manifest.Binaries)
+	default:
+		return nil
+	}
+	for _, binary := range binaries {
+		if strings.TrimSpace(binary.goos) != runtime.GOOS || strings.TrimSpace(binary.goarch) != runtime.GOARCH {
+			continue
+		}
+		clean, err := safeArchivePath(binary.path)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(directory, filepath.FromSlash(clean))
+		if err := os.Chmod(target, 0o755); err != nil {
+			return fmt.Errorf("设置可执行权限失败 %s：%w", clean, err)
+		}
 	}
 	return nil
 }

@@ -1,3 +1,5 @@
+//go:build windows
+
 package accesssystem
 
 import (
@@ -6,7 +8,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"os/exec"
-	"runtime"
 	"strings"
 	"time"
 )
@@ -14,9 +15,6 @@ import (
 // protectSecret 使用当前 Windows 用户的系统保护能力（DPAPI CurrentUser 范围）加密明文内容。
 // 输入输出都使用 base64，避免命令行转义问题；失败时明确报错，不退回明文保存。
 func protectSecret(ctx context.Context, plainSecret string) (string, error) {
-	if runtime.GOOS != "windows" {
-		return "", fmt.Errorf("Windows DPAPI 只在 Windows 上可用")
-	}
 	plainBytes := []byte(plainSecret)
 	inputBase64 := base64.StdEncoding.EncodeToString(plainBytes)
 	command := `Add-Type -AssemblyName System.Security; ` +
@@ -40,9 +38,6 @@ func protectSecret(ctx context.Context, plainSecret string) (string, error) {
 // unprotectSecret 使用当前 Windows 用户的系统保护能力（DPAPI CurrentUser 范围）解密内容。
 // 失败时明确报错，不返回空值冒充成功。
 func unprotectSecret(ctx context.Context, encryptedSecret string) (string, error) {
-	if runtime.GOOS != "windows" {
-		return "", fmt.Errorf("Windows DPAPI 只在 Windows 上可用")
-	}
 	encryptedBase64 := strings.TrimSpace(encryptedSecret)
 	if _, err := base64.StdEncoding.DecodeString(encryptedBase64); err != nil {
 		return "", fmt.Errorf("DPAPI 加密内容无效：%w", err)

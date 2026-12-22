@@ -346,7 +346,10 @@ func TestOutputUpdateCapsAtLimit(t *testing.T) {
 			t.Fatalf("sendOutputUpdate(%d) error = %v", sequence, err)
 		}
 	}
-	time.Sleep(20 * time.Millisecond)
+	deadline := time.Now().Add(2 * time.Second)
+	for server.OutputUpdateCount() < MaxOutputUpdates && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
 	if count := server.OutputUpdateCount(); count != MaxOutputUpdates {
 		t.Fatalf("OutputUpdateCount() = %d, want %d", count, MaxOutputUpdates)
 	}

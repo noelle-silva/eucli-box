@@ -5,10 +5,19 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"eucli-box/pkg/types"
 )
+
+func testPlatformToolBinaryPath(id string) string {
+	binaryName := id
+	if runtime.GOOS == "windows" {
+		binaryName += ".exe"
+	}
+	return filepath.ToSlash(filepath.Join("binary", runtime.GOOS+"-"+runtime.GOARCH, binaryName))
+}
 
 const testOfficialSource = "https://github.com/noelle-silva/eucli-box-ai-tools"
 
@@ -18,8 +27,7 @@ var testCompatibility = types.EucliBoxCompatibility{MinimumVersion: "0.1.0", Max
 func buildTestToolContents(t *testing.T, id string, version string) (string, []types.ReleaseFileRecord) {
 	t.Helper()
 	root := t.TempDir()
-	binaryName := id + ".exe"
-	binaryPath := filepath.ToSlash(filepath.Join("binary", "windows-amd64", binaryName))
+	binaryPath := testPlatformToolBinaryPath(id)
 	definition := types.ToolDefinition{
 		ID:                    id,
 		Name:                  "Demo " + id,
@@ -29,7 +37,7 @@ func buildTestToolContents(t *testing.T, id string, version string) (string, []t
 		DefaultInvocationMode: "sync",
 		Type:                  "local",
 		BodyDirectory:         ".",
-		Binaries:              []types.ToolBinary{{GOOS: "windows", GOARCH: "amd64", Path: binaryPath}},
+		Binaries:              []types.ToolBinary{{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Path: binaryPath}},
 	}
 	definitionPayload, err := json.MarshalIndent(definition, "", "  ")
 	if err != nil {
@@ -70,7 +78,7 @@ func buildTestToolContents(t *testing.T, id string, version string) (string, []t
 func buildMinimalToolContents(t *testing.T, id string, version string) string {
 	t.Helper()
 	root := t.TempDir()
-	binaryPath := filepath.ToSlash(filepath.Join("binary", "windows-amd64", id+".exe"))
+	binaryPath := testPlatformToolBinaryPath(id)
 	definition := types.ToolDefinition{
 		ID:                    id,
 		Name:                  "Demo " + id,
@@ -80,7 +88,7 @@ func buildMinimalToolContents(t *testing.T, id string, version string) string {
 		DefaultInvocationMode: "sync",
 		Type:                  "local",
 		BodyDirectory:         ".",
-		Binaries:              []types.ToolBinary{{GOOS: "windows", GOARCH: "amd64", Path: binaryPath}},
+		Binaries:              []types.ToolBinary{{GOOS: runtime.GOOS, GOARCH: runtime.GOARCH, Path: binaryPath}},
 	}
 	definitionPayload, err := json.MarshalIndent(definition, "", "  ")
 	if err != nil {

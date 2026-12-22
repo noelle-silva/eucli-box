@@ -6,7 +6,8 @@
 
 - 真实实例类验证统一通过 `eucli-inst` 命名租约托管运行，产物不再落入 `.dev-workspace/.dev-tools-runtime/`；
 - 非实例轻量原子直接独立运行，公共辅助逻辑复用 [.dev-tools/common/](../common/README.md)；
-- 发布类验证拆分为离线预检、成品制作、远端复核与可复现性四个独立原子。
+- 发布类验证拆分为离线预检、成品制作、远端复核与可复现性四个独立原子；
+- 每个验证目录均提供 Windows（`verify-*.cmd`）与 Linux（`verify-*.sh`）1:1 入口脚本；Linux 下也可通过仓库根动作执行器 `./.dev-tools/run-action.sh <action>` 按 `eucli-run.json` 顺序运行原子或组合验证（如 `verify-static`、`verify-unit`）。
 
 ## 当前入住工具
 

@@ -183,12 +183,20 @@ func prepareAnalyzer(ctx context.Context, root string, run *toolkit.Verification
 
 // copyFile 复制文件内容到目标路径。
 func copyFile(source string, target string) error {
+	info, err := os.Stat(source)
+	if err != nil {
+		return err
+	}
 	input, err := os.Open(source)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = input.Close() }()
-	output, err := os.Create(target)
+	mode := os.FileMode(0o644)
+	if info.Mode()&0o111 != 0 {
+		mode = 0o755
+	}
+	output, err := os.OpenFile(target, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, mode)
 	if err != nil {
 		return err
 	}

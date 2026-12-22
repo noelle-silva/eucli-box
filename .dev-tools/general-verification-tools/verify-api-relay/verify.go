@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"devtools/common/instclient"
+	"devtools/common/localinst"
 	"devtools/common/toolkit"
 	"devtools/eucli-mock-llm/engine"
 	"devtools/eucli-mock-llm/scenarios"
@@ -22,11 +22,9 @@ import (
 const (
 	// toolName 是本验证原子的稳定标识，同时用作编译临时目录前缀。
 	toolName = "verify-api-relay"
-	// leaseProfile 是与 launch/eucli-inst.toml 对齐的命名租约画像。
-	leaseProfile = "api_relay"
-	// apiPortName 是租约分配的直连管理端口名。
+	// apiPortName 是隔离会话分配的直连管理端口名。
 	apiPortName = "api"
-	// longTermPortName 是租约额外分配的长期端口名。
+	// longTermPortName 是隔离会话额外分配的长期端口名。
 	longTermPortName = "long_term"
 
 	// directKey 是网关直连管理密钥。
@@ -69,12 +67,12 @@ const (
 type verifier struct {
 	ctx      context.Context
 	root     string
-	instBin  string
 	summary  *checkSummary
 	mock     *server.RunningServer
 	boxExe   string
 	cleanBox func()
 
+	session         *localinst.Session
 	leaseName       string
 	leaseAcquired   bool
 	leaseReleased   bool
@@ -102,7 +100,6 @@ func verify(ctx context.Context, opts options, out io.Writer) error {
 	v := &verifier{
 		ctx:     ctx,
 		root:    opts.root,
-		instBin: opts.instBin,
 		summary: newCheckSummary(out),
 	}
 	v.run()
@@ -178,13 +175,13 @@ func (v *verifier) snapshotGit() (string, error) {
 
 // buildBox 编译当前源码的真实 eucli-box.exe，并在验证结束后清理临时目录。
 func (v *verifier) buildBox() (string, error) {
-	boxExe, cleanup, err := instclient.BuildTempBox(v.root, toolName)
+	boxExe, cleanup, err := localinst.BuildTempBox(v.root, toolName)
 	if err != nil {
 		return "", err
 	}
 	v.boxExe = boxExe
 	v.cleanBox = cleanup
-	return "已编译当前源码的 eucli-box.exe", nil
+	return "已编译当前源码的 eucli-box", nil
 }
 
 // cleanupBox 清理本次编译的临时产物。
@@ -226,38 +223,36 @@ func (v *verifier) closeMockUpstream() {
 	}
 }
 
-// acquireLease 申请本次唯一的命名租约。
+// acquireLease 建立本次唯一的仓内隔离会话。
 func (v *verifier) acquireLease() (string, error) {
 	v.leaseName = fmt.Sprintf("api-relay-%d", time.Now().UnixNano())
-	if _, err := instclient.LeaseAcquire(v.leaseOptions()); err != nil {
-		return "", err
-	}
-	v.leaseAcquired = true
-	return "租约 " + v.leaseName + " 已申请", nil
-}
-
-// leaseOptions 构造申请与启动共用的命名租约参数。
-func (v *verifier) leaseOptions() instclient.UpOptions {
-	return instclient.UpOptions{
-		InstBin:  v.instBin,
-		RepoRoot: v.root,
-		Profile:  leaseProfile,
-		Name:     v.leaseName,
-		Vars: map[string]string{
-			"box_exe": v.boxExe,
-			"key":     directKey,
-		},
-	}
-}
-
-// upInstance 用命名租约启动真实业务端并记录分配到的端口。
-func (v *verifier) upInstance() (string, error) {
-	lease, err := instclient.Up(v.leaseOptions())
+	session, err := localinst.Acquire(localinst.SessionOptions{
+		RepoRoot:   v.root,
+		Name:       v.leaseName,
+		ExtraPorts: []string{longTermPortName},
+	})
 	if err != nil {
 		return "", err
 	}
+	v.session = session
+	v.leaseAcquired = true
+	return "隔离会话 " + v.leaseName + " 已建立", nil
+}
+
+func (v *verifier) upOptions() localinst.UpOptions {
+	return localinst.UpOptions{
+		BoxExe: v.boxExe,
+		Key:    directKey,
+	}
+}
+
+// upInstance 在隔离会话中启动真实业务端并记录分配到的端口。
+func (v *verifier) upInstance() (string, error) {
+	if err := v.session.Up(v.ctx, v.upOptions()); err != nil {
+		return "", err
+	}
 	v.instanceRunning = true
-	if err := v.applyLeasePorts(lease); err != nil {
+	if err := v.applySessionPorts(); err != nil {
 		return "", err
 	}
 	if err := v.waitDirectReady(); err != nil {
@@ -267,8 +262,6 @@ func (v *verifier) upInstance() (string, error) {
 }
 
 // waitDirectReady 等待管理接口真正可用。
-// eucli-inst 的日志就绪探针会读到租约日志中的历史 is ready 行，
-// 因此重启场景必须以真实 HTTP 可用作为就绪判据。
 func (v *verifier) waitDirectReady() error {
 	err := waitForCondition(v.ctx, 60*time.Second, 100*time.Millisecond, func() (bool, error) {
 		result, requestErr := v.direct.request(v.ctx, http.MethodGet, "/api/access/relay-keys", nil)
@@ -283,15 +276,15 @@ func (v *verifier) waitDirectReady() error {
 	return nil
 }
 
-// applyLeasePorts 校验租约端口并重建直连客户端；中转客户端在密钥创建后惰性建立。
-func (v *verifier) applyLeasePorts(lease instclient.LeaseRecord) error {
-	apiPort, ok := lease.Ports[apiPortName]
+// applySessionPorts 校验会话端口并重建直连客户端；中转客户端在密钥创建后惰性建立。
+func (v *verifier) applySessionPorts() error {
+	apiPort, ok := v.session.Ports[apiPortName]
 	if !ok {
-		return fmt.Errorf("租约缺少 %s 端口", apiPortName)
+		return fmt.Errorf("隔离会话缺少 %s 端口", apiPortName)
 	}
-	longTermPort, ok := lease.Ports[longTermPortName]
+	longTermPort, ok := v.session.Ports[longTermPortName]
 	if !ok {
-		return fmt.Errorf("租约缺少 %s 端口", longTermPortName)
+		return fmt.Errorf("隔离会话缺少 %s 端口", longTermPortName)
 	}
 	direct, err := newDirectClient(apiPort, directKey)
 	if err != nil {
@@ -305,17 +298,19 @@ func (v *verifier) applyLeasePorts(lease instclient.LeaseRecord) error {
 	return nil
 }
 
-// cleanupLease 是异常路径的兜底收尾：无条件停止实例并释放租约。
+// cleanupLease 是异常路径的兜底收尾：无条件停止实例并释放隔离会话。
 func (v *verifier) cleanupLease() {
-	if !v.leaseAcquired || v.leaseReleased {
+	if !v.leaseAcquired || v.leaseReleased || v.session == nil {
 		return
 	}
-	if _, err := instclient.Down(v.instBin, v.leaseName, false); err != nil {
-		v.summary.fail("异常收尾：停止实例", err)
+	if v.instanceRunning {
+		if _, err := v.session.Down(context.Background()); err != nil {
+			v.summary.fail("异常收尾：停止实例", err)
+		}
+		v.instanceRunning = false
 	}
-	v.instanceRunning = false
-	if err := instclient.LeaseRelease(v.instBin, v.leaseName, true); err != nil {
-		v.summary.fail("异常收尾：释放租约", err)
+	if err := v.session.Release(); err != nil {
+		v.summary.fail("异常收尾：释放隔离会话", err)
 		return
 	}
 	v.leaseReleased = true
@@ -390,18 +385,18 @@ func (v *verifier) checkFinalStop() (string, error) {
 	return "protect: clean", nil
 }
 
-// stopInstance 调用 eucli-inst down 并检查零污染报告。
+// stopInstance 调用隔离会话 Down 并检查零污染报告。
 // 只有停机命令成功返回才把实例标记为已停止；失败时保留状态供收尾重试。
 func (v *verifier) stopInstance() error {
 	if !v.instanceRunning {
 		return nil
 	}
-	result, err := instclient.Down(v.instBin, v.leaseName, false)
+	report, err := v.session.Down(v.ctx)
 	if err != nil {
 		return err
 	}
 	v.instanceRunning = false
-	if result.ProtectReport == nil || !result.ProtectReport.Clean {
+	if !report.Clean {
 		return errors.New("停止实例后未取得 clean 零污染报告")
 	}
 	return nil

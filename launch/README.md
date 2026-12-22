@@ -25,11 +25,24 @@
 - 开发装配脚本 `.dev-tools/dev-box/prepare-dev-box.ps1`（Windows）与 `.dev-tools/dev-box/prepare-dev-box.sh`（Linux）会把 `launch/launch.local.json` 同步到开发运行目录的程序旁边；本地没有这份文件时，会清掉旧副本。
 - 正式发版打包绝不包含这份文件。
 
-## 隔离实例托管
+## 命令行与环境变量自由覆盖（零外部依赖隔离）
 
-- `eucli-inst.toml`：`eucli-inst` 的声明式接入清单。由服务端统一分配 `api` 端口与隔离目录（`data`、`temp`、`logs`、`evidence`），拉起 `box` 进程并等待标准日志出现 `is ready`；实例退出后按 `[protect]` 核验 `data` 目录与 Git 工作区零污染。
-- `service-profile.tpl.json`：创建隔离实例时渲染到 `<隔离 data 目录>/service-profile.json` 的模板，把分配到的端口与访问钥匙交给 `eucli-box` 读取。
-- 使用前注入两个变量：`--var box_exe=<可执行程序路径>` 与 `--var key=<访问钥匙>`。编译归本仓负责，`eucli-inst` 只做托管。
-- 离线校验：`eucli-inst validate --repo . --json`；画像校验追加 `--profile verify`。
+手工多开、AI 交互式排障或自动化验收无需修改任何代码或配置模板，也不依赖任何外部租约进程，直接通过命令行参数或环境变量按需覆盖以下共享资源（优先级：**命令行参数 > 环境变量 > `launch.local.json` > 默认值**）：
+
+| 命令行参数 | 环境变量 | 作用 |
+| --- | --- | --- |
+| `-data-dir <abs>` | `EUCLI_BOX_DATA_DIR` | 指定当前实例独占的数据根目录（其下自动落 `data` 与 `data.lock`） |
+| `-instance <name>` | `EUCLI_BOX_INSTANCE` | 指定实例标识（记录在启动日志 `launch instance: <name>` 中便于区分） |
+| `-port <0..65535>` | `EUCLI_BOX_PORT` | 指定监听端口；传入 `0` 时由操作系统动态分配空闲端口（不回写 `0` 到 `service-profile.json`） |
+| `-secret-key-path <abs>` | `EUCLI_BOX_SECRET_KEY_PATH` | 非 Windows 下指定本地加密主密钥文件路径；显式指定隔离 `-data-dir` 且未设该项时，默认自动收口到 `<dataDir>/secret.key`，避免触碰宿主机用户目录 |
+
+示例：
+
+```bash
+# 同机直接拉起一个完全隔离的临时调试实例（随机空闲端口）
+eucli-box -data-dir /tmp/box-debug-1 -instance debug-1 -port 0
+```
+
+完整隔离能力的回归校验由仓内自检器 `verify-isolation`（`eucli-run.json` 中的 `atom-verify-isolation`）负责，本机与 GitHub Actions 双平台 CI 共用同一入口。
 
 <!-- edm-dep: launch/launch.example.json @ 4dbd26ba4783 -->

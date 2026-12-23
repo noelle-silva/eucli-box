@@ -151,7 +151,10 @@ type runRecord struct {
 	// 在被应用/拒绝时注销，运行终态时统一清账。它既是提交侧的路由索引，也是主脑受理
 	// 确认意图的唯一判据；带生命周期，不再只在某段等待窗口内存在。
 	confirmationLedger map[string]types.ToolRunPlan
-	inbox              chan runEvent
+	// liveOwnedMessageIDs 由 s.mu 保护，登记本运行已准备落盘的自有消息标识，
+	// 直到 finalizeRun 才释放；供崩溃恢复的起跑前兜底避开并发活跃运行正在推进的消息。
+	liveOwnedMessageIDs map[string]struct{}
+	inbox               chan runEvent
 }
 
 func NewSystem(_ Config, storage StorageSystem, roles RoleSystem, providers ProviderSystem, tools ToolSystem, placeholders PlaceholderSystem) (System, error) {
@@ -171,8 +174,8 @@ func NewSystem(_ Config, storage StorageSystem, roles RoleSystem, providers Prov
 		return nil, runtimeInvalid("placeholder system dependency is required", nil)
 	}
 	runtime := &system{storage: storage, roles: roles, providers: providers, tools: tools, placeholders: placeholders, runs: map[string]*runRecord{}, subscribers: map[*eventSubscriber]struct{}{}, asyncTasks: map[string]types.AsyncToolTask{}, asyncContinuations: map[asyncContinuationKey]struct{}{}, confirmationOutcomes: map[string]types.ToolConfirmationOutcome{}}
-	// 异步任务恢复是启动维护动作，不是启动关键：坏数据只记录日志并跳过，不阻断启动。
-	runtime.recoverPersistedAsyncToolTasks(context.Background())
+	// 会话崩溃恢复是启动维护动作，不是启动关键：坏数据只记录日志并跳过，不阻断启动。
+	runtime.recoverPersistedSessions(context.Background())
 	return runtime, nil
 }
 

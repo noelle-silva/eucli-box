@@ -1,18 +1,15 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
-	"os/exec"
+	"os"
 	"strings"
 	"time"
 
-	"devtools/common/instclient"
 	"eucli-box/pkg/types"
 )
 
@@ -27,14 +24,13 @@ func (v *verifier) checkStopBeforeRestart() (string, error) {
 	return "protect: clean", nil
 }
 
-// checkRestartInstance 在同一命名租约与同一隔离数据目录重新拉起真实进程。
+// checkRestartInstance 在同一隔离会话与同一隔离数据目录重新拉起真实进程。
 func (v *verifier) checkRestartInstance() (string, error) {
-	lease, err := instclient.Up(v.leaseOptions())
-	if err != nil {
+	if err := v.session.Up(v.ctx, v.upOptions()); err != nil {
 		return "", err
 	}
 	v.instanceRunning = true
-	if err := v.applyLeasePorts(lease); err != nil {
+	if err := v.applySessionPorts(); err != nil {
 		return "", err
 	}
 	if err := v.ensureRelayClients(); err != nil {
@@ -280,58 +276,22 @@ func (v *verifier) deleteRelayKey(id string) error {
 	return nil
 }
 
-// checkLeaseReleased 释放命名租约并确认 eucli-inst 清单不再包含它。
+// checkLeaseReleased 释放隔离会话并确认会话临时目录已彻底删除。
 func (v *verifier) checkLeaseReleased() (string, error) {
 	if v.instanceRunning {
 		if err := v.stopInstance(); err != nil {
-			return "", fmt.Errorf("释放租约前停止实例失败：%w", err)
+			return "", fmt.Errorf("释放隔离会话前停止实例失败：%w", err)
 		}
 	}
+	rootDir := v.session.Dirs.Root
 	if !v.leaseReleased {
-		if err := instclient.LeaseRelease(v.instBin, v.leaseName, true); err != nil {
+		if err := v.session.Release(); err != nil {
 			return "", err
 		}
 		v.leaseReleased = true
 	}
-	entries, err := listLeases(v.instBin)
-	if err != nil {
-		return "", err
+	if _, err := os.Stat(rootDir); !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("隔离会话目录 %s 释放后仍然存在", rootDir)
 	}
-	for _, entry := range entries {
-		if entry.Name == v.leaseName || entry.Instance == v.leaseName || entry.LeaseID == v.leaseName {
-			return "", fmt.Errorf("eucli-inst ls 仍包含租约 %s", v.leaseName)
-		}
-	}
-	return "eucli-inst ls 不含本次租约", nil
-}
-
-// leaseListEntry 是 eucli-inst ls --json 的单条租约摘要。
-type leaseListEntry struct {
-	LeaseID  string `json:"leaseId"`
-	Name     string `json:"name"`
-	Instance string `json:"instance"`
-}
-
-// listLeases 调用 eucli-inst --json ls 并解析稳定信封。
-func listLeases(instBin string) ([]leaseListEntry, error) {
-	command := exec.Command(instBin, "--json", "ls")
-	var stdout bytes.Buffer
-	var stderr bytes.Buffer
-	command.Stdout = &stdout
-	command.Stderr = &stderr
-	if err := command.Run(); err != nil {
-		return nil, fmt.Errorf("调用 eucli-inst ls 失败：%w（%s）", err, strings.TrimSpace(stderr.String()))
-	}
-	var envelope struct {
-		OK    bool             `json:"ok"`
-		Data  []leaseListEntry `json:"data"`
-		Error json.RawMessage  `json:"error"`
-	}
-	if err := json.Unmarshal(stdout.Bytes(), &envelope); err != nil {
-		return nil, fmt.Errorf("解析 eucli-inst ls 输出失败：%w", err)
-	}
-	if !envelope.OK {
-		return nil, fmt.Errorf("eucli-inst ls 返回错误：%s", excerptText(envelope.Error))
-	}
-	return envelope.Data, nil
+	return "隔离会话已释放且临时目录已清理", nil
 }

@@ -72,18 +72,18 @@ func Parse(data []byte) (Config, error) {
 
 	var out Config
 	if doc.Instance != nil {
-		val := strings.TrimSpace(*doc.Instance)
-		if !isValidInstance(val) {
-			return Config{}, fmt.Errorf("instance %q 不合法：只能以字母或数字开头，且只含字母、数字、点、下划线、连字符", *doc.Instance)
+		val, err := ValidateInstance(*doc.Instance)
+		if err != nil {
+			return Config{}, err
 		}
 		out.Instance = val
 	}
 	if doc.DataDir != nil {
-		val := strings.TrimSpace(*doc.DataDir)
-		if val == "" || !filepath.IsAbs(val) {
-			return Config{}, fmt.Errorf("dataDir %q 必须是绝对路径", *doc.DataDir)
+		val, err := ValidateDataDir(*doc.DataDir)
+		if err != nil {
+			return Config{}, err
 		}
-		out.DataDir = filepath.Clean(val)
+		out.DataDir = val
 	}
 	if doc.Port != nil {
 		if *doc.Port < portMinValue || *doc.Port > portMaxValue {
@@ -93,6 +93,24 @@ func Parse(data []byte) (Config, error) {
 		out.Port = &p
 	}
 	return out, nil
+}
+
+// ValidateInstance 校验实例标识并返回规范化后的值。
+func ValidateInstance(raw string) (string, error) {
+	val := strings.TrimSpace(raw)
+	if !isValidInstance(val) {
+		return "", fmt.Errorf("instance %q 不合法：只能以字母或数字开头，且只含字母、数字、点、下划线、连字符", raw)
+	}
+	return val, nil
+}
+
+// ValidateDataDir 校验隔离目录路径并返回清理后的绝对路径。
+func ValidateDataDir(raw string) (string, error) {
+	val := strings.TrimSpace(raw)
+	if val == "" || !filepath.IsAbs(val) {
+		return "", fmt.Errorf("dataDir %q 必须是绝对路径", raw)
+	}
+	return filepath.Clean(val), nil
 }
 
 func isValidInstance(value string) bool {

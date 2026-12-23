@@ -21,13 +21,13 @@ type apiClient struct {
 	client  *http.Client
 }
 
-// newAPIClient 只依赖 eucli-inst run 注入的端口环境变量，进程与目录管理全部交给 eucli-inst。
+// newAPIClient 只依赖 verify-dev-box 注入的隔离端口环境变量。
 func newAPIClient(t *testing.T) apiClient {
 	t.Helper()
-	rawPort := strings.TrimSpace(os.Getenv("EUCLI_INST_PORT_API"))
+	rawPort := strings.TrimSpace(os.Getenv("EUCLI_BOX_PORT_API"))
 	port, err := strconv.Atoi(rawPort)
 	if err != nil || port < 1 || port > 65535 {
-		t.Fatalf("EUCLI_INST_PORT_API=%q 不是合法端口号，请通过 verify-dev-box / eucli-inst run 启动测试", rawPort)
+		t.Fatalf("EUCLI_BOX_PORT_API=%q 不是合法端口号，请通过 verify-dev-box 启动测试", rawPort)
 	}
 	return apiClient{
 		baseURL: "http://127.0.0.1:" + strconv.Itoa(port),
@@ -72,7 +72,7 @@ func (c apiClient) data(t *testing.T, payload []byte) map[string]any {
 	return data
 }
 
-// TestDevBox 验证开发态链路：eucli-inst 托管实例的业务端健康、安装来源按类别可读与错误 Key 鉴权。
+// TestDevBox 验证开发态链路：隔离实例的业务端健康、安装来源按类别可读与错误 Key 鉴权。
 func TestDevBox(t *testing.T) {
 	box := newAPIClient(t)
 	key := strings.TrimSpace(os.Getenv("EUCLI_DEV_BOX_KEY"))

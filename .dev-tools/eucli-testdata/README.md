@@ -99,31 +99,25 @@ go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 
 `roleId` 可省略（缺省使用基底角色）；`parentIndex` 指向更早的消息，`branchId` 显式声明独立分支，`errorMessage` 生成错误样本。
 
-## 与 eucli-inst 配合
+## 与隔离实例配合
 
-真机端到端验收由 [verify-testdata](../general-verification-tools/verify-testdata/README.md) 全自动编排：申请 `profile=verify` 命名租约、清空租约渲染画像、向 `lease.Dirs.Data` 灌入 `dev-rich` 与增量批次、用生成器 `accessKey` 拉起真实业务端并逐项核验 HTTP 接口：
+真机端到端验收由 [verify-testdata](../general-verification-tools/verify-testdata/README.md) 通过仓内零外部依赖的 `localinst` 全自动编排：建立临时隔离目录、灌入 `dev-rich` 与增量批次、用生成器 `accessKey` 拉起真实业务端并逐项核验 HTTP 接口：
 
-```powershell
+```bash
 go -C .dev-tools run ./general-verification-tools/verify-testdata -root ..
 ```
 
-手工联调时沿用同一流程：
+手工联调时直接用 `eucli-box` 的自隔离参数启动即可，无需任何外部租约服务：
 
-```powershell
-# 1. 申请命名租约（模板变量必须齐全）
-eucli-inst --json lease acquire --repo . --profile verify --name testdata-demo `
-  --var box_exe=<eucli-box.exe> --var key=<占位钥匙> | ConvertFrom-Json
+```bash
+# 1. 向独立临时目录灌入测试数据（记下 JSON 输出中的 accessKey）
+go -C .dev-tools run ./eucli-testdata generate --out /tmp/eucli-testdata-demo --preset dev-rich --json
 
-# 2. 把生成器数据写入租约的 dirs.data（先移除该目录中平台渲染的 service-profile.json）
-go -C .dev-tools run ./eucli-testdata generate --out <dirs.data> --preset dev-rich --json
+# 2. 直接用隔离参数拉起 eucli-box（-port 0 自动选空闲端口，或显式指定端口）
+go run ./cmd/eucli-box -data-dir /tmp/eucli-testdata-demo -instance testdata-demo -port 0
 
-# 3. 用生成器输出的 accessKey 启动业务端（Up 会重新渲染启动画像）
-eucli-inst --json up --repo . --profile verify --name testdata-demo `
-  --var box_exe=<eucli-box.exe> --var key=<accessKey>
-
-# 4. 收尾
-eucli-inst --json down testdata-demo
-eucli-inst --json lease release testdata-demo
+# 3. 结束调试后按需安全清理测试数据目录
+go -C .dev-tools run ./eucli-testdata clean --out /tmp/eucli-testdata-demo --json
 ```
 
 ## 目录结构

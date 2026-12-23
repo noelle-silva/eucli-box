@@ -11,11 +11,31 @@ import (
 func (s *system) saveRunSession(ctx context.Context, record *runRecord, status types.RunStatus) error {
 	record.session.Status = string(status)
 	save := runSessionMessageSave(record, status)
+	s.trackRunOwnedMessages(record, save.Writes)
 	if err := s.storage.SaveSessionMessages(ctx, save); err != nil {
 		return runtimeStorageFailed("failed to save session", err)
 	}
 	markRunSessionSaveAccepted(record, save)
 	return nil
+}
+
+// trackRunOwnedMessages 在自有消息落盘前先于 s.mu 下登记其标识，
+// 确保同会话其它运行在起跑前恢复时能识别并避开本运行正在推进的工具消息。
+// 遵循全局锁序（sessionMu → s.mu）。
+func (s *system) trackRunOwnedMessages(record *runRecord, writes []types.SessionMessageWrite) {
+	if record == nil || len(writes) == 0 {
+		return
+	}
+	s.mu.Lock()
+	if record.liveOwnedMessageIDs == nil {
+		record.liveOwnedMessageIDs = map[string]struct{}{}
+	}
+	for _, write := range writes {
+		if messageID := strings.TrimSpace(write.Message.ID); messageID != "" {
+			record.liveOwnedMessageIDs[messageID] = struct{}{}
+		}
+	}
+	s.mu.Unlock()
 }
 
 func (s *system) saveRunSessionStatus(ctx context.Context, record *runRecord, status types.RunStatus) error {

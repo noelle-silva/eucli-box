@@ -58,12 +58,12 @@ go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
 ## Linux 跨平台运行说明
 
 - **数据目录进程锁**：`pkg/localrun` 在 Linux/Unix 上采用 `flock` 非阻塞独占锁，双开冲突报错与 Windows 保持一致（`LOCAL_BOX_DATA_IN_USE`）。
-- **本地密钥保护**：`src/access-system` 在 Windows 保持 DPAPI `CurrentUser` 加密；在 Linux/非 Windows 上使用当前用户 `0600` 独占主密钥文件（默认 `$XDG_CONFIG_HOME/eucli-box/secret.key` 或 `~/.config/eucli-box/secret.key`，可通过环境变量 `EUCLI_BOX_SECRET_KEY_PATH` 指定）配合 AES-256-GCM 认证加密，不退回明文。
-- **平台边界**：内核、15 个 AI 工具、3 个系统插件与开发验证脚本均支持 Windows / Linux 双端运行与单测；`verify-instances` 租约真机验收需 PATH 中存在 `eucli-inst`；官方商店成品发布（`common/releaseartifact`）当前仍面向 `windows-x64`。
+- **本地密钥保护**：`src/access-system` 在 Windows 保持 DPAPI `CurrentUser` 加密；在 Linux/非 Windows 上使用当前用户 `0600` 独占主密钥文件（默认 `$XDG_CONFIG_HOME/eucli-box/secret.key` 或 `~/.config/eucli-box/secret.key`，可通过 `-secret-key-path` 或环境变量 `EUCLI_BOX_SECRET_KEY_PATH` 指定；显式传入独立 `-data-dir` / `EUCLI_BOX_DATA_DIR` 时自动收口到 `<dataDir>/secret.key`）配合 AES-256-GCM 认证加密，不退回明文。
+- **平台边界**：内核、15 个 AI 工具、3 个系统插件、完整隔离自检器（`verify-isolation`）及除工具商店更新外的全部真实实例验收均零外部依赖、支持 Windows / Linux 双端本机与云端 CI 直接运行；官方商店成品发布（`common/releaseartifact`）与 `verify-tool-plugin-update` 当前仍面向 `windows-x64`。
 
 ## 双平台云端 CI 与分支协作流
 
-仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions 同时运行 `ubuntu-latest` 与 `windows-latest` 双机验证（覆盖静态检查、密钥扫描、导入边界、版本校验、Rust 分析器构建与测试、全量 Go 单测、命令执行上限保护与 `dev-box` 装配，并启用 Go / Rust / `golangci-lint` 缓存与同分支并发去重）。
+仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions 同时运行 `ubuntu-latest` 与 `windows-latest` 双机验证（覆盖静态检查、密钥扫描、导入边界、版本校验、Rust 分析器构建与测试、全量 Go 单测、命令执行上限保护、`dev-box` 装配，以及 `verify-isolation`、`verify-dev-box`、`verify-background-access`、`verify-data-migration`、`verify-api-relay`、`verify-testdata` 全部真实实例验收；Windows 端额外运行 `verify-tool-plugin-update`，并启用 Go / Rust / `golangci-lint` 缓存与同分支并发去重）。
 
 推荐日常开发流程：
 
@@ -72,13 +72,16 @@ go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
 git switch main && git pull --ff-only
 git switch -c feat/your-feature
 
-# 2. 本地修改并运行局部单测；需要双端全量体检时直接推分支（无需先开 PR）
-#    推送 feat/**、fix/**、chore/** 会自动触发云端 Linux + Windows CI
+# 2. 本地修改并运行轻量局部单测；需要全量或真机双端体检时，提交并推分支后直接跑 verify-all / verify-instances
+#    （两个重型入口默认经 .dev-tools/ci-route 路由到云端 CI 并以 30 秒低频跟踪；离线本机兜底用 verify-all-local / verify-instances-local）
 git push -u origin feat/your-feature
+eucli-run run eucli-box verify-all               # 默认自动接管/触发双平台云端 CI 并返回结果
+eucli-run run eucli-box verify-instances         # 默认路由到云端 CI 真机实例验收
 
-# 也可随时手动对任意分支触发云端 CI 并实时查看结果：
+# 也可随时手动查看或按 30 秒低频跟踪指定 Run：
 gh workflow run ci.yml --ref feat/your-feature
-gh run watch
+eucli-run run eucli-box ci-status
+eucli-run run eucli-box ci-watch -- <run-id>     # 等价于 gh run watch --interval 30 --exit-status <run-id>
 
 # 3. 确认云端双端全绿后，正式发起 PR 合入 main 并删除临时分支
 gh pr create --base main --head feat/your-feature
@@ -86,4 +89,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: go.work @ 428e853a9d84 -->
 <!-- edm-dep: fw-app.json @ 0a5554972203 -->
-<!-- edm-dep: eucli-run.json @ 8b4aeb3d601b -->
+<!-- edm-dep: eucli-run.json @ 0c88138fc42c -->

@@ -119,6 +119,12 @@ func (s *system) startRun(ctx context.Context, record *runRecord, request types.
 	if err != nil {
 		return state, types.Session{}, err
 	}
+	if strings.TrimSpace(request.SessionID) != "" {
+		session, err = s.recoverSessionBeforeRun(ctx, record, session)
+		if err != nil {
+			return state, types.Session{}, err
+		}
+	}
 	if compactRun && strings.TrimSpace(request.SessionID) == "" {
 		return state, types.Session{}, runtimeInvalid("当前没有可压缩的会话", nil)
 	}
@@ -396,6 +402,10 @@ func (s *system) retryableSessionTailConflict(record *runRecord, err error) bool
 func (s *system) resetSessionTailRun(ctx context.Context, record *runRecord) (types.Session, error) {
 	request := types.RunRequest{RoleID: record.roleID, GroupID: record.groupID, WorkspaceID: record.workspaceID, SessionID: record.session.ID, Origin: types.RunOriginSessionTail}
 	session, err := s.loadOrCreateSession(ctx, request)
+	if err != nil {
+		return types.Session{}, err
+	}
+	session, err = s.recoverSessionBeforeRun(ctx, record, session)
 	if err != nil {
 		return types.Session{}, err
 	}
@@ -772,8 +782,10 @@ func (s *system) finalizeRun(record *runRecord) {
 	delete(s.publishedMessages, record.runID)
 	s.publishedMu.Unlock()
 	s.mu.Lock()
-	// 运行终态统一清账：注销确认决策台账并回绝未落定的提交，不让投递方挂死。
+	// 运行终态统一清账：注销确认决策台账并回绝未落定的提交，不让投递方挂死；
+	// 同时释放活跃消息保护集，因为本运行的所有终态落盘均已完成。
 	s.clearConfirmationsLocked(record)
+	record.liveOwnedMessageIDs = nil
 	record.terminalAt = nowUTC()
 	s.reclaimTerminalRunsLocked()
 	s.mu.Unlock()

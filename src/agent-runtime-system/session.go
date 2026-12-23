@@ -56,47 +56,6 @@ func (s *system) loadExistingSession(ctx context.Context, request types.RunReque
 	return s.recoverAsyncToolTasks(session), nil
 }
 
-func (s *system) recoverAsyncToolTasks(session types.Session) types.Session {
-	if len(session.AsyncToolTasks) == 0 {
-		return session
-	}
-	// 存储实现可能复用返回值中的切片；恢复动作会更新任务状态，
-	// 先隔离底层数组，避免与异步任务落盘线程共享可变内存。
-	session.AsyncToolTasks = append([]types.AsyncToolTask(nil), session.AsyncToolTasks...)
-	now := time.Now().UTC()
-	for index := range session.AsyncToolTasks {
-		if runtimeTask, ok := s.asyncToolTaskSnapshot(session.AsyncToolTasks[index]); ok {
-			// 运行期副本更新鲜，但不得覆盖落盘副本上的完成/认领终态标记。
-			session.AsyncToolTasks[index] = types.MergeAsyncToolTask(session.AsyncToolTasks[index], runtimeTask)
-			continue
-		}
-		status := session.AsyncToolTasks[index].Status
-		if status != types.AsyncToolTaskStatusPending && status != types.AsyncToolTaskStatusRunning {
-			continue
-		}
-		session.AsyncToolTasks[index].Status = types.AsyncToolTaskStatusFailed
-		session.AsyncToolTasks[index].FinishedAt = now
-		session.AsyncToolTasks[index].Error = types.ToolExecutionNoticeAsyncProcessGone
-		result := failedToolResult(session.AsyncToolTasks[index].Action, session.AsyncToolTasks[index].Error)
-		session.AsyncToolTasks[index].Result = &result
-	}
-	return session
-}
-
-func (s *system) asyncToolTaskSnapshot(task types.AsyncToolTask) (types.AsyncToolTask, bool) {
-	id := strings.TrimSpace(task.ID)
-	if id == "" {
-		return types.AsyncToolTask{}, false
-	}
-	s.mu.Lock()
-	runtimeTask, ok := s.asyncTasks[id]
-	s.mu.Unlock()
-	if !ok || strings.TrimSpace(runtimeTask.SessionID) != strings.TrimSpace(task.SessionID) {
-		return types.AsyncToolTask{}, false
-	}
-	return runtimeTask, true
-}
-
 func appendMessage(session types.Session, message types.Message) types.Session {
 	now := time.Now().UTC()
 	if strings.TrimSpace(message.ID) == "" {

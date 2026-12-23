@@ -21,7 +21,7 @@ import (
 	"eucli-box/pkg/workspace"
 )
 
-// FindRepositoryRoot 从工作目录向上定位主仓库根：目录必须同时包含产品源码区 tools/
+// FindRepositoryRoot 从工作目录向上定位主仓库根：目录必须同时包含主模块 go.mod
 // 与开发工具区 .dev-tools/go.mod。与工具在哪个目录被调用无关。
 func FindRepositoryRoot() (string, error) {
 	current, err := os.Getwd()
@@ -34,7 +34,7 @@ func FindRepositoryRoot() (string, error) {
 		}
 		parent := filepath.Dir(current)
 		if parent == current {
-			return "", fmt.Errorf("未找到主仓库根（需同时存在 tools 目录与 .dev-tools/go.mod）")
+			return "", fmt.Errorf("未找到主仓库根（需同时存在 go.mod 与 .dev-tools/go.mod）")
 		}
 		current = parent
 	}
@@ -50,13 +50,13 @@ func ValidateRepositoryRoot(value string) (string, error) {
 		return "", fmt.Errorf("确定仓库根失败：%w", err)
 	}
 	if !isRepositoryRoot(absolute) {
-		return "", fmt.Errorf("%s 不是有效的主仓库根（需同时存在 tools 目录与 .dev-tools/go.mod）", absolute)
+		return "", fmt.Errorf("%s 不是有效的主仓库根（需同时存在 go.mod 与 .dev-tools/go.mod）", absolute)
 	}
 	return filepath.Clean(absolute), nil
 }
 
 func isRepositoryRoot(candidate string) bool {
-	if info, err := os.Stat(filepath.Join(candidate, "tools")); err != nil || !info.IsDir() {
+	if info, err := os.Stat(filepath.Join(candidate, "go.mod")); err != nil || info.IsDir() {
 		return false
 	}
 	if info, err := os.Stat(filepath.Join(candidate, ".dev-tools", "go.mod")); err != nil || info.IsDir() {
@@ -73,6 +73,15 @@ func RunID(prefix string) string {
 // Root 返回工具自身运行区根。
 func Root(repositoryRoot string, tool string) string {
 	return workspace.ToolRuntimeRoot(repositoryRoot, tool)
+}
+
+// EnsureRoot 返回并沿真实普通目录建立工具自身运行区根（兼容全新的工作树/克隆目录）。
+func EnsureRoot(repositoryRoot string, tool string) (string, error) {
+	runtimeRoot := Root(repositoryRoot, tool)
+	if err := toolkit.EnsurePlainDirectoryPath(repositoryRoot, runtimeRoot, "工具运行区"); err != nil {
+		return "", err
+	}
+	return runtimeRoot, nil
 }
 
 // PrepareRunDir 在 <runtimeRoot>/<subdir> 下建立本轮现场：

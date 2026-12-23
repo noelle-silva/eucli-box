@@ -40,11 +40,6 @@ jobs:
           go-version-file: go.mod
           cache-dependency-path: '**/go.sum'
 
-      - name: Cache Rust command-analyzer
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: tools/shell_command/analyzer
-
       - name: Install golangci-lint
         uses: golangci/golangci-lint-action@v9
         with:
@@ -77,37 +72,20 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $dest
           & (Join-Path $dest "gitleaks.exe") version
 
-      - name: Static checks (lint, secret scan, import isolation, version)
+      - name: Static checks (lint, secret scan, version)
         shell: bash
         run: |
           set -euo pipefail
           go -C .dev-tools run ./general-verification-tools/verify-static-lint -root ..
           go -C .dev-tools run ./general-verification-tools/verify-secret-scan -root ..
-          go -C .dev-tools run ./general-verification-tools/verify-tool-import-boundary -root ..
           go -C .dev-tools run ./eucli-version -root .. -target eucli-box
 
-      - name: Build Rust command-analyzer (Linux)
-        if: runner.os == 'Linux'
-        shell: bash
-        run: ./tools/shell_command/analyzer/build.sh
-
-      - name: Build Rust command-analyzer (Windows)
-        if: runner.os == 'Windows'
-        shell: cmd
-        run: tools\shell_command\analyzer\build.cmd
-
-      - name: Unit tests (core, tools, plugins, rust analyzer, devtools)
+      - name: Unit tests (core, devtools)
         shell: bash
         run: |
           set -euo pipefail
           go test ./pkg/... ./src/... ./cmd/... ./internal/...
-          go test ./tools/... ./system-plugins/...
-          go -C .dev-tools run ./general-verification-tools/verify-rust-analyzer -root ..
-          go -C .dev-tools test ./ci-route/... ./common/localinst/... ./common/releaseverify/... ./eucli-version/... ./eucli-tool-scaffold/... ./eucli-testdata/... ./eucli-mock-llm/... ./general-verification-tools/...
-
-      - name: Verify command execution limit protection
-        shell: bash
-        run: go -C .dev-tools run ./general-verification-tools/verify-command-execution-limit-protection -root ..
+          go -C .dev-tools test ./...
 
       - name: Stage dev-box binary (Linux)
         if: runner.os == 'Linux'

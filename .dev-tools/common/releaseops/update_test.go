@@ -43,37 +43,28 @@ func TestApplyChangesRollsBackWhenVerificationFails(t *testing.T) {
 	}
 }
 
-func TestSetVersionUpdatesOneToolAndChangelog(t *testing.T) {
+func TestSetVersionUpdatesEucliBoxAndChangelog(t *testing.T) {
 	root := t.TempDir()
-	directory := filepath.Join(root, "tools", "demo")
-	if err := os.MkdirAll(directory, 0o755); err != nil {
+	metadataDir := filepath.Join(root, "internal", "boxrelease")
+	if err := os.MkdirAll(metadataDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
 	}
-	writeTestFile(t, filepath.Join(directory, "tool.json"), `{
-  "id": "demo",
-  "name": "演示工具",
-  "description": "用于测试版本调整。",
-  "version": "0.1.0",
-  "eucliBoxCompatibility": {"minimumVersion": "0.1.0", "maximumVersionExclusive": "0.2.0"},
-  "defaultInvocationMode": "sync",
-  "type": "local"
-}
-`)
-	writeTestFile(t, filepath.Join(directory, "README.md"), "# 演示工具\n\n这是用于版本调整验证的中文工具说明。\n")
-	writeTestFile(t, filepath.Join(directory, ChangelogFileName), "{\n  \"schemaVersion\": 1,\n  \"entries\": [\n    {\n      \"version\": \"0.1.0\",\n      \"date\": \"2026-08-22\",\n      \"changes\": [\"建立工具。\"]\n    }\n  ]\n}\n")
+	writeTestFile(t, filepath.Join(metadataDir, "release.json"), "{\n  \"version\": \"0.1.0\",\n  \"dataVersion\": \"1.0.0\"\n}\n")
+	writeTestFile(t, filepath.Join(root, "README.md"), "# eucli-box\n\n这是用于版本调整验证的中文说明文档。\n")
+	writeTestFile(t, filepath.Join(root, ChangelogFileName), "{\n  \"schemaVersion\": 1,\n  \"entries\": [\n    {\n      \"version\": \"0.1.0\",\n      \"date\": \"2026-08-22\",\n      \"changes\": [\"建立本体。\"]\n    }\n  ]\n}\n")
 
-	result, err := SetVersion(root, "tool:demo", "0.1.1", "补充版本调整验证")
+	result, err := SetVersion(root, "eucli-box", "0.1.1", "补充版本调整验证")
 	if err != nil {
 		t.Fatalf("SetVersion() error = %v", err)
 	}
 	if result.PreviousVersion != "0.1.0" || result.Version != "0.1.1" {
 		t.Fatalf("result = %#v", result)
 	}
-	toolJSON := readTestFile(t, filepath.Join(directory, "tool.json"))
-	if !strings.Contains(toolJSON, `"version": "0.1.1"`) {
-		t.Fatalf("tool.json = %s", toolJSON)
+	releaseJSON := readTestFile(t, filepath.Join(metadataDir, "release.json"))
+	if !strings.Contains(releaseJSON, `"version": "0.1.1"`) {
+		t.Fatalf("release.json = %s", releaseJSON)
 	}
-	doc, err := LoadChangelog(filepath.Join(directory, ChangelogFileName))
+	doc, err := LoadChangelog(filepath.Join(root, ChangelogFileName))
 	if err != nil {
 		t.Fatalf("LoadChangelog() error = %v", err)
 	}

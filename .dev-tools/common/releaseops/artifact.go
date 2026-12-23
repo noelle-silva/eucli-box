@@ -6,7 +6,6 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"eucli-box/pkg/release"
@@ -16,9 +15,7 @@ import (
 type Kind string
 
 const (
-	KindBox    Kind = "eucli-box"
-	KindTool   Kind = "tool"
-	KindPlugin Kind = "plugin"
+	KindBox Kind = "eucli-box"
 )
 
 type Artifact struct {
@@ -28,48 +25,16 @@ type Artifact struct {
 	MetadataPath  string
 	Version       string
 	DataVersion   string
-	Compatibility *types.EucliBoxCompatibility
 	READMEPath    string
 	ChangelogPath string
 }
 
 func Discover(root string) ([]Artifact, error) {
-	root, err := filepath.Abs(strings.TrimSpace(root))
+	artifact, err := Resolve(root, string(KindBox))
 	if err != nil {
-		return nil, fmt.Errorf("确定仓库根目录失败：%w", err)
+		return nil, err
 	}
-	artifacts := make([]Artifact, 0)
-	for _, target := range []string{"eucli-box"} {
-		artifact, err := Resolve(root, target)
-		if err != nil {
-			return nil, err
-		}
-		artifacts = append(artifacts, artifact)
-	}
-	for _, group := range []struct {
-		kind Kind
-		dir  string
-	}{
-		{kind: KindTool, dir: "tools"},
-		{kind: KindPlugin, dir: "system-plugins"},
-	} {
-		entries, err := os.ReadDir(filepath.Join(root, group.dir))
-		if err != nil {
-			return nil, fmt.Errorf("读取 %s 目录失败：%w", group.dir, err)
-		}
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-			artifact, err := Resolve(root, string(group.kind)+":"+entry.Name())
-			if err != nil {
-				return nil, err
-			}
-			artifacts = append(artifacts, artifact)
-		}
-	}
-	sort.Slice(artifacts, func(i int, j int) bool { return artifacts[i].Target() < artifacts[j].Target() })
-	return artifacts, nil
+	return []Artifact{artifact}, nil
 }
 
 func Resolve(root string, target string) (Artifact, error) {
@@ -78,26 +43,14 @@ func Resolve(root string, target string) (Artifact, error) {
 		return Artifact{}, fmt.Errorf("确定仓库根目录失败：%w", err)
 	}
 	target = strings.TrimSpace(target)
-	var artifact Artifact
-	switch target {
-	case "eucli-box":
-		artifact = Artifact{Kind: KindBox, ID: "eucli-box", Directory: root, MetadataPath: filepath.Join(root, "internal", "boxrelease", "release.json")}
-	default:
-		kindText, id, ok := strings.Cut(target, ":")
-		id = strings.TrimSpace(id)
-		if !ok || id == "" || filepath.Base(id) != id {
-			return Artifact{}, invalidTargetError()
-		}
-		switch Kind(kindText) {
-		case KindTool:
-			artifact = Artifact{Kind: KindTool, ID: id, Directory: filepath.Join(root, "tools", id)}
-			artifact.MetadataPath = filepath.Join(artifact.Directory, "tool.json")
-		case KindPlugin:
-			artifact = Artifact{Kind: KindPlugin, ID: id, Directory: filepath.Join(root, "system-plugins", id)}
-			artifact.MetadataPath = filepath.Join(artifact.Directory, "manifest.json")
-		default:
-			return Artifact{}, invalidTargetError()
-		}
+	if target != string(KindBox) {
+		return Artifact{}, invalidTargetError()
+	}
+	artifact := Artifact{
+		Kind:         KindBox,
+		ID:           string(KindBox),
+		Directory:    root,
+		MetadataPath: filepath.Join(root, "internal", "boxrelease", "release.json"),
 	}
 	if err := loadMetadata(&artifact); err != nil {
 		return Artifact{}, err
@@ -114,10 +67,7 @@ func Resolve(root string, target string) (Artifact, error) {
 }
 
 func (a Artifact) Target() string {
-	if a.Kind == KindBox {
-		return string(a.Kind)
-	}
-	return string(a.Kind) + ":" + a.ID
+	return string(a.Kind)
 }
 
 func loadMetadata(artifact *Artifact) error {
@@ -125,49 +75,17 @@ func loadMetadata(artifact *Artifact) error {
 	if err != nil {
 		return fmt.Errorf("读取 %s 发布资料失败：%w", artifact.Target(), err)
 	}
-	switch artifact.Kind {
-	case KindBox:
-		var info types.EucliBoxRelease
-		if err := decodeStrictJSON(payload, &info); err != nil {
-			return metadataError(*artifact, err)
-		}
-		artifact.Version = strings.TrimSpace(info.Version)
-		artifact.DataVersion = strings.TrimSpace(info.DataVersion)
-	case KindTool:
-		var info types.ToolDefinition
-		if err := decodeStrictJSON(payload, &info); err != nil {
-			return metadataError(*artifact, err)
-		}
-		if strings.TrimSpace(info.ID) != artifact.ID {
-			return fmt.Errorf("%s 发布资料中的 id 与目录不一致", artifact.Target())
-		}
-		artifact.Version = strings.TrimSpace(info.Version)
-		artifact.Compatibility = &info.EucliBoxCompatibility
-	case KindPlugin:
-		var info types.SystemPluginManifest
-		if err := decodeStrictJSON(payload, &info); err != nil {
-			return metadataError(*artifact, err)
-		}
-		if strings.TrimSpace(info.ID) != artifact.ID {
-			return fmt.Errorf("%s 发布资料中的 id 与目录不一致", artifact.Target())
-		}
-		artifact.Version = strings.TrimSpace(info.Version)
-		artifact.Compatibility = &info.EucliBoxCompatibility
+	var info types.EucliBoxRelease
+	if err := decodeStrictJSON(payload, &info); err != nil {
+		return metadataError(*artifact, err)
 	}
+	artifact.Version = strings.TrimSpace(info.Version)
+	artifact.DataVersion = strings.TrimSpace(info.DataVersion)
 	if err := release.ValidateFormalVersion(artifact.Version); err != nil {
 		return fmt.Errorf("%s 版本无效：%w", artifact.Target(), err)
 	}
-	if artifact.Kind == KindBox {
-		if err := release.ValidateFormalVersion(artifact.DataVersion); err != nil {
-			return fmt.Errorf("%s 数据版本无效：%w", artifact.Target(), err)
-		}
-	}
-	if artifact.Compatibility != nil {
-		artifact.Compatibility.MinimumVersion = strings.TrimSpace(artifact.Compatibility.MinimumVersion)
-		artifact.Compatibility.MaximumVersionExclusive = strings.TrimSpace(artifact.Compatibility.MaximumVersionExclusive)
-		if err := release.ValidateEucliBoxCompatibility(*artifact.Compatibility); err != nil {
-			return fmt.Errorf("%s 适用范围无效：%w", artifact.Target(), err)
-		}
+	if err := release.ValidateFormalVersion(artifact.DataVersion); err != nil {
+		return fmt.Errorf("%s 数据版本无效：%w", artifact.Target(), err)
 	}
 	return nil
 }
@@ -205,7 +123,7 @@ func findDocument(directory string, name string) (string, error) {
 }
 
 func invalidTargetError() error {
-	return fmt.Errorf("目标必须是 eucli-box、tool:<id> 或 plugin:<id>")
+	return fmt.Errorf("目标必须是 eucli-box")
 }
 
 func metadataError(artifact Artifact, err error) error {

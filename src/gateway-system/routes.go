@@ -53,6 +53,7 @@ func (s *system) registerRoutes() {
 
 	s.registerAccessRoutes()
 	s.registerRelayRoutes()
+	s.registerACPRoutes()
 	s.registerBoxRoutes()
 
 	s.mux.HandleFunc("POST /api/runs", s.authWrap(s.handleStartRun))

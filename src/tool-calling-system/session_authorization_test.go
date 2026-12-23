@@ -16,6 +16,7 @@ func sessionAuthorizedScope(tool types.ToolDefinition, sessionID string) types.T
 func newAuthorizedFenceStorage(t *testing.T, tool types.ToolDefinition, hostDir string, session types.Session) *fakeToolStorage {
 	t.Helper()
 	storage := newFakeToolStorage()
+	storage.workDirectory = t.TempDir()
 	storage.tools[tool.ID] = tool
 	storage.workspaces["workspace-1"] = types.Workspace{ID: "workspace-1", Name: "Workspace", Directories: []types.WorkspaceDirectory{{Path: hostDir, Alias: "host"}}}
 	storage.sessions[session.ID] = session
@@ -183,6 +184,7 @@ import "fmt"
 func main() { fmt.Print(`+"`"+`{"status":"success","content":"ok","metadata":{}}`+"`"+`) }
 `))
 	storage := newFakeToolStorage()
+	storage.workDirectory = t.TempDir()
 	storage.tools[tool.ID] = tool
 	storage.workspaces["workspace-1"] = types.Workspace{ID: "workspace-1", Name: "Workspace", Directories: []types.WorkspaceDirectory{{Path: hostDir, Alias: "host"}}}
 	system := newTestToolSystem(t, &fakePermission{decision: types.PermissionDecision{ID: "d1", ActionID: "a1", ToolName: tool.Name, Status: types.PermissionStatusAllowed}}, storage, Config{})

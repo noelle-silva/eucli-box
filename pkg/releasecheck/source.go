@@ -80,11 +80,17 @@ func (s IndexSource) readIndex(ctx context.Context, client HTTPDoer, indexBase s
 }
 
 // downloadURL 解析该来源下某个压缩包的下载地址。
+// 官方代码托管来源在设置了本地下载基址（隔离验证）时，把 github.com 绝对地址重定向到本地基址。
 // 网络来源的压缩包必须与清单同一主机：网络门控只放行清单主机。
 func (s IndexSource) downloadURL(index releasecatalog.Index, pkg releasecatalog.IndexPackage, downloadBase string) (string, error) {
 	value, err := releasecatalog.ResolveDownloadURL(downloadBase, s.Repository, index.DownloadBase, pkg)
 	if err != nil {
 		return "", err
+	}
+	if strings.TrimSpace(s.Kind) == types.ReleaseSourceKindGithub && strings.TrimSpace(downloadBase) != "" {
+		if parsed, parseErr := url.Parse(value); parseErr == nil && strings.EqualFold(parsed.Hostname(), "github.com") {
+			value = strings.TrimRight(strings.TrimSpace(downloadBase), "/") + parsed.EscapedPath()
+		}
 	}
 	if strings.TrimSpace(s.Kind) != types.ReleaseSourceKindRemote {
 		return value, nil
@@ -101,6 +107,43 @@ func (s IndexSource) downloadURL(index releasecatalog.Index, pkg releasecatalog.
 		return "", fmt.Errorf("压缩包地址必须与清单地址同一主机")
 	}
 	return value, nil
+}
+
+// resolveReleaseURL 解析版本发行页地址：优先显式 releaseUrl，其次从跨仓压缩包下载路径推导，
+// 最后回退到当前来源仓库的发行标签页。
+func (s IndexSource) resolveReleaseURL(version releasecatalog.IndexVersion, pkg releasecatalog.IndexPackage) (string, error) {
+	if explicit := strings.TrimSpace(version.ReleaseURL); explicit != "" {
+		return explicit, nil
+	}
+	if derived, ok, err := deriveReleaseTagURL(pkg.URL, pkg.ReleaseTag); ok || err != nil {
+		return derived, err
+	}
+	return s.releaseURL(pkg)
+}
+
+// deriveReleaseTagURL 从跨仓 GitHub 下载地址（<repo>/releases/download/<tag>/<file>）推导对应发行页地址。
+func deriveReleaseTagURL(packageURL string, releaseTag string) (string, bool, error) {
+	repoBase, rest, found := strings.Cut(strings.TrimSpace(packageURL), "/releases/download/")
+	if !found || strings.TrimSpace(repoBase) == "" {
+		return "", false, nil
+	}
+	if tag := strings.TrimSpace(releaseTag); tag != "" {
+		derived, err := releaseTagURL(repoBase, tag)
+		return derived, true, err
+	}
+	lastSlash := strings.LastIndex(rest, "/")
+	if lastSlash <= 0 {
+		return "", false, nil
+	}
+	tagSegment := strings.TrimSpace(rest[:lastSlash])
+	if tagSegment == "" {
+		return "", false, nil
+	}
+	parsed, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(repoBase), "/"))
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return "", true, fmt.Errorf("来源地址无效")
+	}
+	return fmt.Sprintf("%s/releases/tag/%s", strings.TrimSuffix(strings.TrimSpace(repoBase), "/"), tagSegment), true, nil
 }
 
 // releaseURL 返回该来源下某个发行标签的发行页地址；静态清单没有发行页。
@@ -165,7 +208,7 @@ func (r *Reader) ListCandidates(ctx context.Context, kind string) ([]CandidateRe
 			records = append(records, record)
 			continue
 		}
-		candidate, buildErr := r.buildCandidate(index, identity, version, pkg)
+		candidate, buildErr := r.buildCandidate(index, artifact, version, pkg)
 		if buildErr != nil {
 			record.FailureReason = buildErr.Error()
 			records = append(records, record)
@@ -186,6 +229,10 @@ func (r *Reader) LatestCandidate(ctx context.Context, identity types.ReleaseArti
 	if err != nil {
 		return nil, err
 	}
+	artifact, ok := index.ArtifactFor(identity.Kind, identity.ID)
+	if !ok {
+		return nil, fmt.Errorf("%s 索引没有该发布物的正式版本", identity.ID)
+	}
 	version, ok := index.LatestVersion(identity)
 	if !ok {
 		return nil, fmt.Errorf("%s 索引没有该发布物的正式版本", identity.ID)
@@ -194,20 +241,25 @@ func (r *Reader) LatestCandidate(ctx context.Context, identity types.ReleaseArti
 	if !ok {
 		return nil, fmt.Errorf("%s 索引没有 %s 平台压缩包", identity.ID, types.ReleasePlatformWindowsX64)
 	}
-	return r.buildCandidate(index, identity, version, pkg)
+	return r.buildCandidate(index, artifact, version, pkg)
 }
 
-func (r *Reader) buildCandidate(index releasecatalog.Index, identity types.ReleaseArtifactIdentity, version releasecatalog.IndexVersion, pkg releasecatalog.IndexPackage) (*ReleaseCandidate, error) {
+func (r *Reader) buildCandidate(index releasecatalog.Index, artifact releasecatalog.IndexArtifact, version releasecatalog.IndexVersion, pkg releasecatalog.IndexPackage) (*ReleaseCandidate, error) {
+	identity := types.ReleaseArtifactIdentity{Kind: artifact.Kind, ID: artifact.ID}
 	archiveURL, err := r.source.downloadURL(index, pkg, r.downloadBase)
 	if err != nil {
 		return nil, fmt.Errorf("%s 索引压缩包地址无效：%w", identity.ID, err)
 	}
-	releaseURL, err := r.source.releaseURL(pkg)
+	releaseURL, err := r.source.resolveReleaseURL(version, pkg)
 	if err != nil {
 		return nil, fmt.Errorf("%s 发行页地址无效：%w", identity.ID, err)
 	}
+	// 优先使用发布物自带的源码仓库（跨仓统一索引），缺省回退到来源配置的源码记录仓库；
 	// 提交编号脱离源码记录仓库无法定位，不构成源码记录事实。
-	sourceRepository := strings.TrimSpace(r.source.RecordRepository)
+	sourceRepository := strings.TrimSpace(artifact.SourceRepository)
+	if sourceRepository == "" {
+		sourceRepository = strings.TrimSpace(r.source.RecordRepository)
+	}
 	sourceRevision := strings.TrimSpace(version.SourceRevision)
 	if sourceRepository == "" {
 		sourceRevision = ""

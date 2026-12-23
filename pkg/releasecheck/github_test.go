@@ -38,8 +38,8 @@ func TestLatestCandidateBindsIdentityVersionAndSource(t *testing.T) {
 	if strings.TrimSpace(source.ArchiveURL) == "" || source.SizeBytes <= 0 || len(source.SHA256) != 64 {
 		t.Fatalf("source facts missing: %#v", source)
 	}
-	if fixture.kindRequests[identity.Kind] != 1 {
-		t.Fatalf("source requests = %d, want 1", fixture.kindRequests[identity.Kind])
+	if fixture.indexRequests != 1 {
+		t.Fatalf("source requests = %d, want 1", fixture.indexRequests)
 	}
 }
 
@@ -73,8 +73,8 @@ func TestPackageSourceRejectsInvalidCandidate(t *testing.T) {
 		SourceRevision:   "0123456789abcdef0123456789abcdef01234567",
 		SourceRepository: "https://github.com/noelle-silva/eucli-box",
 		Compatibility:    &compatibility,
-		Source:           types.ReleaseSourceRef{Name: types.ReleaseSourceOfficialName, Kind: types.ReleaseSourceKindGithub, Repository: "https://github.com/noelle-silva/eucli-box-ai-tools", Ref: "main"},
-		ArchiveURL:       "https://github.com/noelle-silva/eucli-box-ai-tools/releases/download/demo/v0.1.0/demo_0.1.0_windows-x64.zip",
+		Source:           types.ReleaseSourceRef{Name: types.ReleaseSourceOfficialName, Kind: types.ReleaseSourceKindGithub, Repository: "https://github.com/noelle-silva/eucli-box-series-release", Ref: "main"},
+		ArchiveURL:       "https://github.com/noelle-silva/eucli-tool-demo/releases/download/v0.1.0/tool-demo_0.1.0_windows-x64.zip",
 		SizeBytes:        123,
 		SHA256:           release.SHA256([]byte("archive")),
 	}

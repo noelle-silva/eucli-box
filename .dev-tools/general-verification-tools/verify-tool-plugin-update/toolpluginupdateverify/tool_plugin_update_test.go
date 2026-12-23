@@ -76,13 +76,11 @@ func (f *toolPluginUpdateServer) url() string { return f.server.URL }
 
 func (f *toolPluginUpdateServer) client() *http.Client { return f.server.Client() }
 
-// indexSource 是分类对应的固定官方来源（与 catalog.json 一致）。
+// indexSource 是分类对应的固定官方来源（与 sources.json 一致）。
 func indexSource(kind string) (owner string, name string, err error) {
 	switch kind {
-	case types.ReleaseArtifactKindTool:
-		return "noelle-silva", "eucli-box-ai-tools", nil
-	case types.ReleaseArtifactKindPlugin:
-		return "noelle-silva", "eucli-box-system-plugins", nil
+	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin:
+		return "noelle-silva", "eucli-box-series-release", nil
 	default:
 		return "", "", fmt.Errorf("未知发布物类别 %q", kind)
 	}
@@ -93,25 +91,27 @@ func (f *toolPluginUpdateServer) addCandidate(candidate *toolPluginUpdateCandida
 	defer f.mu.Unlock()
 	key := candidateKey(candidate.identity, candidate.version)
 	f.byKey[key] = candidate
-	f.rebuildIndexLocked(candidate.identity.Kind)
+	f.rebuildIndexLocked()
 }
 
-// rebuildIndexLocked 重建某个分类的统一版本索引 JSON；必须在持锁下调用。
-func (f *toolPluginUpdateServer) rebuildIndexLocked(kind string) {
-	owner, name, err := indexSource(kind)
+// rebuildIndexLocked 重建统一版本索引 JSON；必须在持锁下调用。
+func (f *toolPluginUpdateServer) rebuildIndexLocked() {
+	owner, name, err := indexSource(types.ReleaseArtifactKindTool)
 	if err != nil {
 		f.t.Fatalf("index source: %v", err)
 	}
 	now := time.Now().UTC()
 	artifacts := make(map[string]*releasecatalog.IndexArtifact)
 	for _, candidate := range f.byKey {
-		if candidate.identity.Kind != kind {
-			continue
-		}
-		artifact := artifacts[candidate.identity.ID]
+		artifactKey := candidate.identity.Kind + ":" + candidate.identity.ID
+		artifact := artifacts[artifactKey]
 		if artifact == nil {
-			artifact = &releasecatalog.IndexArtifact{Kind: kind, ID: candidate.identity.ID}
-			artifacts[candidate.identity.ID] = artifact
+			artifact = &releasecatalog.IndexArtifact{
+				Kind:             candidate.identity.Kind,
+				ID:               candidate.identity.ID,
+				SourceRepository: candidate.manifest.Source.Repository,
+			}
+			artifacts[artifactKey] = artifact
 		}
 		tag, tagErr := releasecatalog.TagName(candidate.identity, candidate.version)
 		if tagErr != nil {
@@ -133,6 +133,7 @@ func (f *toolPluginUpdateServer) rebuildIndexLocked(kind string) {
 				FileName:   fileName,
 				SizeBytes:  int64(len(candidate.archiveBytes)),
 				SHA256:     release.SHA256(candidate.archiveBytes),
+				URL:        fmt.Sprintf("https://github.com/%s/%s/releases/download/%s/%s", owner, name, tag, fileName),
 			}},
 		})
 	}
@@ -140,14 +141,19 @@ func (f *toolPluginUpdateServer) rebuildIndexLocked(kind string) {
 	for _, artifact := range artifacts {
 		sorted = append(sorted, *artifact)
 	}
-	sort.Slice(sorted, func(i, j int) bool { return sorted[i].ID < sorted[j].ID })
-	index := releasecatalog.Index{SchemaVersion: releasecatalog.IndexSchemaVersion, UpdatedAt: now, Artifacts: sorted}
+	sort.Slice(sorted, func(i, j int) bool {
+		if sorted[i].Kind != sorted[j].Kind {
+			return sorted[i].Kind < sorted[j].Kind
+		}
+		return sorted[i].ID < sorted[j].ID
+	})
+	index := releasecatalog.Index{SchemaVersion: releasecatalog.IndexSchemaVersionStatic, UpdatedAt: now, Artifacts: sorted}
 	payload, err := json.MarshalIndent(index, "", "  ")
 	if err != nil {
 		f.t.Fatalf("marshal index: %v", err)
 	}
 	if _, err := releasecatalog.DecodeIndex(payload); err != nil {
-		f.t.Fatalf("生成的 %s 索引无效：%v", kind, err)
+		f.t.Fatalf("生成的统一索引无效：%v", err)
 	}
 	f.indexes[owner+"/"+name] = payload
 }
@@ -474,10 +480,8 @@ func addProductRecord(t *testing.T, payload map[string][]byte, kind string, id s
 
 func officialSourceForKind(kind string) string {
 	switch kind {
-	case types.ReleaseArtifactKindTool:
-		return "https://github.com/noelle-silva/eucli-box-ai-tools"
-	case types.ReleaseArtifactKindPlugin:
-		return "https://github.com/noelle-silva/eucli-box-system-plugins"
+	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin:
+		return "https://github.com/noelle-silva/eucli-box-series-release"
 	default:
 		return "https://github.com/noelle-silva/eucli-box"
 	}

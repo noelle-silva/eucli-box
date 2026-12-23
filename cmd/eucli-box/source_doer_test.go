@@ -32,12 +32,20 @@ func TestReleaseFetchDoerRoutesBySource(t *testing.T) {
 		remote:   newRemoteStoreDoer(network, state),
 	}
 
-	officialRequest, _ := http.NewRequest(http.MethodGet, "https://github.com/noelle-silva/eucli-box-ai-tools/releases/download/context7/v0.1.0/tool.zip", nil)
-	officialResponse, err := doer.Do(officialRequest)
-	if err != nil {
-		t.Fatalf("official request error = %v", err)
+	officialURLs := []string{
+		"https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.1.0/tool-context7_0.1.0_windows-x64.zip",
+		"https://raw.githubusercontent.com/noelle-silva/eucli-box-series-release/main/release-catalog/index.json",
+		"https://objects.githubusercontent.com/github-production-release-asset/123456/tool.zip",
+		"https://release-assets.githubusercontent.com/github-production-release-asset/123456/tool.zip",
 	}
-	_ = officialResponse.Body.Close()
+	for _, target := range officialURLs {
+		req, _ := http.NewRequest(http.MethodGet, target, nil)
+		resp, err := doer.Do(req)
+		if err != nil {
+			t.Fatalf("official request (%s) error = %v", target, err)
+		}
+		_ = resp.Body.Close()
+	}
 	remoteRequest, _ := http.NewRequest(http.MethodGet, "https://store.example.com/store/files/tool.zip", nil)
 	remoteResponse, err := doer.Do(remoteRequest)
 	if err != nil {
@@ -49,7 +57,7 @@ func TestReleaseFetchDoerRoutesBySource(t *testing.T) {
 		_ = otherResponse.Body.Close()
 		t.Fatal("unregistered host error = nil")
 	}
-	if len(network.calls) != 2 {
+	if len(network.calls) != len(officialURLs)+1 {
 		t.Fatalf("network calls = %#v", network.calls)
 	}
 }

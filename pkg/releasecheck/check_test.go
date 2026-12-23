@@ -36,14 +36,94 @@ func TestListCandidatesReadsOneIndexPerKind(t *testing.T) {
 	if webSearch.Candidate == nil || webSearch.Candidate.Version != "0.1.9" {
 		t.Fatalf("web_search record = %#v", webSearch)
 	}
-	if fixture.kindRequests[types.ReleaseArtifactKindTool] != 1 {
-		t.Fatalf("tool index requests = %d, want 1", fixture.kindRequests[types.ReleaseArtifactKindTool])
+	if fixture.indexRequests != 1 {
+		t.Fatalf("unified index requests = %d, want 1", fixture.indexRequests)
 	}
 	if fixture.repositoryRequests[fixture.repositoryFor(t, types.ReleaseArtifactKindTool)] != 1 {
 		t.Fatalf("repository requests = %#v", fixture.repositoryRequests)
 	}
 	if len(fixture.repositoryRequests) != 1 {
 		t.Fatalf("ListCandidates touched other repositories: %#v", fixture.repositoryRequests)
+	}
+}
+
+func TestUnifiedIndexFiltersKindAndPropagatesCrossRepoMetadata(t *testing.T) {
+	fixture := newGitHubFixture(t)
+	fixture.addIndexVersionWithMeta(
+		types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "context7"},
+		"0.2.0",
+		"https://github.com/noelle-silva/eucli-tool-context7",
+		"https://github.com/noelle-silva/eucli-tool-context7/releases/tag/v0.2.0",
+		"v0.2.0",
+		"https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip",
+	)
+	fixture.addIndexVersionWithMeta(
+		types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindPlugin, ID: "time-plugin"},
+		"0.1.0",
+		"https://github.com/noelle-silva/eucli-plugin-time",
+		"",
+		"v0.1.0",
+		"https://github.com/noelle-silva/eucli-plugin-time/releases/download/v0.1.0/plugin-time-plugin_0.1.0_windows-x64.zip",
+	)
+	fixture.addFutureArtifact("agent", "coder-agent", "1.0.0")
+
+	checker := fixture.checker(t)
+	tools, err := checker.ListCandidates(context.Background(), types.ReleaseArtifactKindTool)
+	if err != nil {
+		t.Fatalf("ListCandidates(tool) error = %v", err)
+	}
+	if len(tools) != 1 || tools[0].Candidate == nil {
+		t.Fatalf("tools = %#v", tools)
+	}
+	gotTool := tools[0].Candidate
+	if gotTool.SourceRepository != "https://github.com/noelle-silva/eucli-tool-context7" {
+		t.Fatalf("tool SourceRepository = %q", gotTool.SourceRepository)
+	}
+	if gotTool.ReleaseURL != "https://github.com/noelle-silva/eucli-tool-context7/releases/tag/v0.2.0" {
+		t.Fatalf("tool ReleaseURL = %q", gotTool.ReleaseURL)
+	}
+	if gotTool.ArchiveURL != "https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip" {
+		t.Fatalf("tool ArchiveURL = %q", gotTool.ArchiveURL)
+	}
+
+	plugin, err := checker.LatestCandidate(context.Background(), types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindPlugin, ID: "time-plugin"})
+	if err != nil {
+		t.Fatalf("LatestCandidate(plugin) error = %v", err)
+	}
+	if plugin.SourceRepository != "https://github.com/noelle-silva/eucli-plugin-time" {
+		t.Fatalf("plugin SourceRepository = %q", plugin.SourceRepository)
+	}
+	wantDerivedReleaseURL := "https://github.com/noelle-silva/eucli-plugin-time/releases/tag/v0.1.0"
+	if plugin.ReleaseURL != wantDerivedReleaseURL {
+		t.Fatalf("plugin ReleaseURL = %q, want %q", plugin.ReleaseURL, wantDerivedReleaseURL)
+	}
+}
+
+func TestDownloadBaseRewritesGitHubPackageURLForLocalMock(t *testing.T) {
+	fixture := newGitHubFixture(t)
+	fixture.addIndexVersionWithMeta(
+		types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "context7"},
+		"0.2.0",
+		"https://github.com/noelle-silva/eucli-tool-context7",
+		"",
+		"v0.2.0",
+		"https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip",
+	)
+	checker, err := New(Config{
+		Client:       fixture.server.Client(),
+		IndexBase:    fixture.server.URL,
+		DownloadBase: fixture.server.URL,
+	})
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
+	candidate, err := checker.LatestCandidate(context.Background(), types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "context7"})
+	if err != nil {
+		t.Fatalf("LatestCandidate() error = %v", err)
+	}
+	wantURL := fixture.server.URL + "/noelle-silva/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip"
+	if candidate.ArchiveURL != wantURL {
+		t.Fatalf("ArchiveURL = %q, want %q", candidate.ArchiveURL, wantURL)
 	}
 }
 
@@ -64,7 +144,7 @@ func TestListCandidatesReadsIndexContentWithoutRosterFilter(t *testing.T) {
 	if thirdParty.Candidate == nil || thirdParty.Candidate.Version != "0.2.0" {
 		t.Fatalf("third-party record = %#v", thirdParty)
 	}
-	fixture.brokenKinds[types.ReleaseArtifactKindTool] = true
+	fixture.brokenIndex = true
 	if _, err := checker.ListCandidates(context.Background(), types.ReleaseArtifactKindTool); err == nil {
 		t.Fatal("ListCandidates() with broken index error = nil")
 	}
@@ -98,17 +178,17 @@ func TestListCandidatesForUnknownKindIsEmpty(t *testing.T) {
 	if len(records) != 0 {
 		t.Fatalf("records = %#v", records)
 	}
-	if len(fixture.kindRequests) != 0 {
-		t.Fatalf("unexpected requests = %#v", fixture.kindRequests)
+	if fixture.indexRequests != 0 {
+		t.Fatalf("unexpected requests = %d", fixture.indexRequests)
 	}
 }
 
 type githubFixture struct {
 	t                  *testing.T
 	server             *httptest.Server
-	indexes            map[string]releasecatalog.Index
-	brokenKinds        map[string]bool
-	kindRequests       map[string]int
+	index              releasecatalog.Index
+	brokenIndex        bool
+	indexRequests      int
 	repositoryRequests map[string]int
 	now                time.Time
 }
@@ -117,9 +197,6 @@ func newGitHubFixture(t *testing.T) *githubFixture {
 	t.Helper()
 	fixture := &githubFixture{
 		t:                  t,
-		indexes:            map[string]releasecatalog.Index{},
-		brokenKinds:        map[string]bool{},
-		kindRequests:       map[string]int{},
 		repositoryRequests: map[string]int{},
 		now:                time.Date(2026, 7, 31, 8, 0, 0, 0, time.UTC),
 	}
@@ -139,21 +216,6 @@ func (f *githubFixture) checker(t *testing.T) *Checker {
 
 func (f *githubFixture) addIndexVersion(identity types.ReleaseArtifactIdentity, version string) {
 	f.t.Helper()
-	index := f.indexes[identity.Kind]
-	if index.SchemaVersion == 0 {
-		index = releasecatalog.Index{SchemaVersion: releasecatalog.IndexSchemaVersion, UpdatedAt: f.now}
-	}
-	artifactIndex := -1
-	for at := range index.Artifacts {
-		if index.Artifacts[at].Kind == identity.Kind && index.Artifacts[at].ID == identity.ID {
-			artifactIndex = at
-			break
-		}
-	}
-	if artifactIndex < 0 {
-		index.Artifacts = append(index.Artifacts, releasecatalog.IndexArtifact{Kind: identity.Kind, ID: identity.ID, Versions: []releasecatalog.IndexVersion{}})
-		artifactIndex = len(index.Artifacts) - 1
-	}
 	tag, err := releasecatalog.TagName(identity, version)
 	if err != nil {
 		f.t.Fatalf("TagName error = %v", err)
@@ -162,52 +224,106 @@ func (f *githubFixture) addIndexVersion(identity types.ReleaseArtifactIdentity, 
 	if err != nil {
 		f.t.Fatalf("ArchiveName error = %v", err)
 	}
+	packageURL := "https://github.com/noelle-silva/eucli-box-series-release/releases/download/" + url.PathEscape(tag) + "/" + fileName
+	f.addIndexVersionWithMeta(identity, version, "", "", tag, packageURL)
+}
+
+func (f *githubFixture) addIndexVersionWithMeta(identity types.ReleaseArtifactIdentity, version string, sourceRepository string, releaseURL string, releaseTag string, packageURL string) {
+	f.t.Helper()
+	if f.index.SchemaVersion == 0 {
+		f.index = releasecatalog.Index{SchemaVersion: releasecatalog.IndexSchemaVersionStatic, UpdatedAt: f.now}
+	}
+	artifactIndex := -1
+	for at := range f.index.Artifacts {
+		if f.index.Artifacts[at].Kind == identity.Kind && f.index.Artifacts[at].ID == identity.ID {
+			artifactIndex = at
+			break
+		}
+	}
+	if artifactIndex < 0 {
+		f.index.Artifacts = append(f.index.Artifacts, releasecatalog.IndexArtifact{
+			Kind:             identity.Kind,
+			ID:               identity.ID,
+			SourceRepository: sourceRepository,
+			Versions:         []releasecatalog.IndexVersion{},
+		})
+		artifactIndex = len(f.index.Artifacts) - 1
+	}
+	fileName, err := releasecatalog.ArchiveName(identity, version)
+	if err != nil {
+		f.t.Fatalf("ArchiveName error = %v", err)
+	}
 	compatibility := &types.EucliBoxCompatibility{MinimumVersion: "0.1.0", MaximumVersionExclusive: "0.2.0"}
-	index.Artifacts[artifactIndex].Versions = append(index.Artifacts[artifactIndex].Versions, releasecatalog.IndexVersion{
+	f.index.Artifacts[artifactIndex].Versions = append(f.index.Artifacts[artifactIndex].Versions, releasecatalog.IndexVersion{
 		Version:        version,
 		PublishedAt:    f.now,
 		SourceRevision: "0123456789abcdef0123456789abcdef01234567",
 		Compatibility:  compatibility,
 		ReleaseNotes:   "发行说明 " + version,
+		ReleaseURL:     releaseURL,
 		Packages: []releasecatalog.IndexPackage{{
 			Platform:   types.ReleasePlatformWindowsX64,
-			ReleaseTag: tag,
+			ReleaseTag: releaseTag,
 			FileName:   fileName,
 			SizeBytes:  123,
 			SHA256:     release.SHA256([]byte("archive")),
+			URL:        packageURL,
 		}},
 	})
-	if err := releasecatalog.ValidateIndex(index); err != nil {
+	if err := releasecatalog.ValidateIndex(f.index); err != nil {
 		f.t.Fatalf("ValidateIndex error = %v", err)
 	}
-	f.indexes[identity.Kind] = index
+}
+
+func (f *githubFixture) addFutureArtifact(kind string, id string, version string) {
+	f.t.Helper()
+	if f.index.SchemaVersion == 0 {
+		f.index = releasecatalog.Index{SchemaVersion: releasecatalog.IndexSchemaVersionStatic, UpdatedAt: f.now}
+	}
+	f.index.Artifacts = append(f.index.Artifacts, releasecatalog.IndexArtifact{
+		Kind:             kind,
+		ID:               id,
+		SourceRepository: "https://github.com/noelle-silva/eucli-" + kind + "-" + id,
+		Versions: []releasecatalog.IndexVersion{{
+			Version:        version,
+			PublishedAt:    f.now,
+			SourceRevision: "0123456789abcdef0123456789abcdef01234567",
+			Packages: []releasecatalog.IndexPackage{{
+				Platform:   "any",
+				ReleaseTag: "v" + version,
+				FileName:   id + "_" + version + ".tar.gz",
+				SizeBytes:  64,
+				SHA256:     release.SHA256([]byte("future-archive")),
+				URL:        "https://github.com/noelle-silva/eucli-" + kind + "-" + id + "/releases/download/v" + version + "/" + id + "_" + version + ".tar.gz",
+			}},
+		}},
+	})
+	if err := releasecatalog.ValidateIndex(f.index); err != nil {
+		f.t.Fatalf("ValidateIndex error = %v", err)
+	}
 }
 
 func (f *githubFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	kind := kindForIndexPath(r.URL.Path)
-	if kind == "" {
+	repo := repositoryForIndexPath(r.URL.Path)
+	if repo == "" {
 		http.NotFound(w, r)
 		return
 	}
-	f.kindRequests[kind]++
-	f.repositoryRequests[repositoryForIndexPath(r.URL.Path)]++
-	if f.brokenKinds[kind] {
+	f.indexRequests++
+	f.repositoryRequests[repo]++
+	if f.brokenIndex {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(f.indexes[kind])
+	_ = json.NewEncoder(w).Encode(f.index)
 }
 
 func repositoryForIndexPath(path string) string {
-	switch {
-	case strings.Contains(path, "/noelle-silva/eucli-box-ai-tools/"):
-		return "noelle-silva/eucli-box-ai-tools"
-	case strings.Contains(path, "/noelle-silva/eucli-box-system-plugins/"):
-		return "noelle-silva/eucli-box-system-plugins"
-	default:
-		return ""
+	if strings.Contains(path, "/noelle-silva/eucli-box-series-release/") {
+		return "noelle-silva/eucli-box-series-release"
 	}
+	return ""
 }
 
 func (f *githubFixture) repositoryFor(t *testing.T, kind string) string {
@@ -225,17 +341,6 @@ func (f *githubFixture) repositoryFor(t *testing.T, kind string) string {
 		t.Fatalf("Parse() error = %v", err)
 	}
 	return strings.Trim(parsed.Path, "/")
-}
-
-func kindForIndexPath(path string) string {
-	switch {
-	case strings.Contains(path, "/noelle-silva/eucli-box-ai-tools/"):
-		return types.ReleaseArtifactKindTool
-	case strings.Contains(path, "/noelle-silva/eucli-box-system-plugins/"):
-		return types.ReleaseArtifactKindPlugin
-	default:
-		return ""
-	}
 }
 
 func findCandidateRecord(t *testing.T, records []CandidateRecord, kind string, id string) CandidateRecord {

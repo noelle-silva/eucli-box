@@ -146,7 +146,7 @@ func (f *pluginOperationFixture) makePluginCandidate(id string, version string, 
 		Artifact:       types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindPlugin, ID: id},
 		Version:        version,
 		Platform:       types.ReleasePlatformWindowsX64,
-		OfficialSource: "https://github.com/noelle-silva/eucli-box-system-plugins",
+		OfficialSource: "https://github.com/noelle-silva/eucli-box-series-release",
 		Compatibility:  &types.EucliBoxCompatibility{MinimumVersion: "0.1.0", MaximumVersionExclusive: "0.2.0"},
 		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/noelle-silva/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
 	}

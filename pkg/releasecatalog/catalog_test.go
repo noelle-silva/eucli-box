@@ -22,7 +22,7 @@ func TestLoadSourcesReturnsFixedOfficialSources(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SourceFor(%s) error = %v", kind, err)
 		}
-		if source.Owner != "noelle-silva" || source.Name == "" {
+		if source.Repository != "https://github.com/noelle-silva/eucli-box-series-release" || source.Owner != "noelle-silva" || source.Name != "eucli-box-series-release" || source.Ref != "main" {
 			t.Fatalf("source = %#v", source)
 		}
 	}
@@ -32,6 +32,124 @@ func TestLoadSourcesReturnsFixedOfficialSources(t *testing.T) {
 	}
 	if recordRepository != sources.SourceRepository {
 		t.Fatalf("RecordRepository() = %q", recordRepository)
+	}
+}
+
+func TestDecodeIndexSchemaVersionTwoCrossRepoAndExtensibleKinds(t *testing.T) {
+	payload := []byte(`{
+		"schemaVersion": 2,
+		"updatedAt": "2026-12-23T12:00:00Z",
+		"artifacts": [
+			{
+				"kind": "tool",
+				"id": "context7",
+				"sourceRepository": "https://github.com/noelle-silva/eucli-tool-context7",
+				"versions": [
+					{
+						"version": "0.1.0",
+						"publishedAt": "2026-12-23T12:00:00Z",
+						"sourceRevision": "0123456789abcdef0123456789abcdef01234567",
+						"compatibility": {"minimumVersion": "0.1.0", "maximumVersionExclusive": "0.2.0"},
+						"releaseUrl": "https://github.com/noelle-silva/eucli-tool-context7/releases/tag/v0.1.0",
+						"packages": [
+							{
+								"platform": "windows-x64",
+								"releaseTag": "v0.1.0",
+								"fileName": "tool-context7_0.1.0_windows-x64.zip",
+								"sizeBytes": 4096,
+								"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+								"url": "https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.1.0/tool-context7_0.1.0_windows-x64.zip"
+							}
+						]
+					}
+				]
+			},
+			{
+				"kind": "agent",
+				"id": "coder-agent",
+				"sourceRepository": "https://github.com/noelle-silva/eucli-agent-coder",
+				"versions": [
+					{
+						"version": "1.0.0",
+						"publishedAt": "2026-12-23T12:00:00Z",
+						"sourceRevision": "fedcba9876543210fedcba9876543210fedcba98",
+						"packages": [
+							{
+								"platform": "any",
+								"releaseTag": "v1.0.0",
+								"fileName": "coder-agent_1.0.0.tar.gz",
+								"sizeBytes": 1024,
+								"sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
+								"url": "https://github.com/noelle-silva/eucli-agent-coder/releases/download/v1.0.0/coder-agent_1.0.0.tar.gz"
+							}
+						]
+					}
+				]
+			}
+		]
+	}`)
+	index, err := DecodeIndex(payload)
+	if err != nil {
+		t.Fatalf("DecodeIndex() error = %v", err)
+	}
+	tool, ok := index.ArtifactFor("tool", "context7")
+	if !ok || tool.SourceRepository != "https://github.com/noelle-silva/eucli-tool-context7" {
+		t.Fatalf("tool artifact = %#v, ok=%v", tool, ok)
+	}
+	if tool.Versions[0].ReleaseURL != "https://github.com/noelle-silva/eucli-tool-context7/releases/tag/v0.1.0" {
+		t.Fatalf("releaseUrl = %q", tool.Versions[0].ReleaseURL)
+	}
+	agent, ok := index.ArtifactFor("agent", "coder-agent")
+	if !ok || len(agent.Versions) != 1 {
+		t.Fatalf("future agent artifact = %#v, ok=%v", agent, ok)
+	}
+}
+
+func TestDecodeIndexRejectsInvalidKindAndStrictToolFacts(t *testing.T) {
+	badKind := []byte(`{
+		"schemaVersion": 2,
+		"updatedAt": "2026-12-23T12:00:00Z",
+		"artifacts": [{
+			"kind": "../evil",
+			"id": "demo",
+			"versions": [{
+				"version": "0.1.0",
+				"publishedAt": "2026-12-23T12:00:00Z",
+				"packages": [{
+					"platform": "windows-x64",
+					"fileName": "demo.zip",
+					"sizeBytes": 10,
+					"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+					"url": "https://github.com/noelle-silva/demo/releases/download/v0.1.0/demo.zip"
+				}]
+			}]
+		}]
+	}`)
+	if _, err := DecodeIndex(badKind); err == nil {
+		t.Fatal("DecodeIndex() with unsafe kind error = nil")
+	}
+
+	toolMissingCompat := []byte(`{
+		"schemaVersion": 2,
+		"updatedAt": "2026-12-23T12:00:00Z",
+		"artifacts": [{
+			"kind": "tool",
+			"id": "demo",
+			"versions": [{
+				"version": "0.1.0",
+				"publishedAt": "2026-12-23T12:00:00Z",
+				"packages": [{
+					"platform": "windows-x64",
+					"fileName": "tool-demo_0.1.0_windows-x64.zip",
+					"sizeBytes": 10,
+					"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+					"url": "https://github.com/noelle-silva/demo/releases/download/v0.1.0/tool-demo_0.1.0_windows-x64.zip"
+				}]
+			}]
+		}]
+	}`)
+	if _, err := DecodeIndex(toolMissingCompat); err == nil {
+		t.Fatal("DecodeIndex() tool missing compatibility error = nil")
 	}
 }
 

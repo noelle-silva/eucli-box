@@ -646,6 +646,8 @@ func (d boxOfficialHTTPDoer) allows(target string) bool {
 	return strings.HasPrefix(target, "https://api.github.com/") ||
 		strings.HasPrefix(target, "https://github.com/") ||
 		strings.HasPrefix(target, "https://raw.githubusercontent.com/") ||
+		strings.HasPrefix(target, "https://objects.githubusercontent.com/") ||
+		strings.HasPrefix(target, "https://release-assets.githubusercontent.com/") ||
 		strings.HasPrefix(target, "http://127.0.0.1:")
 }
 

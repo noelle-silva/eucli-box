@@ -38,7 +38,7 @@ func TestRealCheckerReadsIndexThroughNarrowInterface(t *testing.T) {
 	if webSearch.LatestVersion != "0.1.9" || webSearch.UpdateAvailable {
 		t.Fatalf("web_search = %#v", webSearch)
 	}
-	if fixture.kindRequests[types.ReleaseArtifactKindTool] != 1 || len(fixture.kindRequests) != 1 {
-		t.Fatalf("index requests = %#v", fixture.kindRequests)
+	if fixture.indexRequests != 1 {
+		t.Fatalf("index requests = %d, want 1", fixture.indexRequests)
 	}
 }

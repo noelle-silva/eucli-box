@@ -3741,16 +3741,6 @@ func (f *fakeRuntimeStorage) LoadSession(ctx context.Context, roleID string, ses
 	return cloneFakeRuntimeSession(session), nil
 }
 
-func (f *fakeRuntimeStorage) LoadGroupSession(ctx context.Context, groupID string, sessionID string) (types.Session, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	session, ok := f.sessions["groups/"+groupID+"/"+sessionID]
-	if !ok {
-		return types.Session{}, errors.New("group session missing")
-	}
-	return cloneFakeRuntimeSession(session), nil
-}
-
 func (f *fakeRuntimeStorage) LoadWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) (types.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -3779,29 +3769,13 @@ func (f *fakeRuntimeStorage) ListRoles(ctx context.Context) ([]types.RoleSummary
 	}
 	ids := map[string]struct{}{}
 	for _, session := range f.sessions {
-		if strings.TrimSpace(session.RoleID) != "" && strings.TrimSpace(session.GroupID) == "" {
+		if strings.TrimSpace(session.RoleID) != "" {
 			ids[strings.TrimSpace(session.RoleID)] = struct{}{}
 		}
 	}
 	out := make([]types.RoleSummary, 0, len(ids))
 	for id := range ids {
 		out = append(out, types.RoleSummary{ID: id})
-	}
-	return out, nil
-}
-
-func (f *fakeRuntimeStorage) ListChatGroups(ctx context.Context) ([]types.ChatGroupSummary, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ids := map[string]struct{}{}
-	for _, session := range f.sessions {
-		if strings.TrimSpace(session.GroupID) != "" {
-			ids[strings.TrimSpace(session.GroupID)] = struct{}{}
-		}
-	}
-	out := make([]types.ChatGroupSummary, 0, len(ids))
-	for id := range ids {
-		out = append(out, types.ChatGroupSummary{ID: id})
 	}
 	return out, nil
 }
@@ -3829,13 +3803,7 @@ func (f *fakeRuntimeStorage) ListWorkspaces(ctx context.Context) ([]types.Worksp
 
 func (f *fakeRuntimeStorage) ListSessions(ctx context.Context, roleID string) ([]types.SessionSummary, error) {
 	return f.listSessionSummaries(func(session types.Session) bool {
-		return strings.TrimSpace(session.GroupID) == "" && strings.TrimSpace(session.WorkspaceID) == "" && strings.TrimSpace(session.RoleID) == strings.TrimSpace(roleID)
-	}), nil
-}
-
-func (f *fakeRuntimeStorage) ListGroupSessions(ctx context.Context, groupID string) ([]types.SessionSummary, error) {
-	return f.listSessionSummaries(func(session types.Session) bool {
-		return strings.TrimSpace(session.GroupID) == strings.TrimSpace(groupID)
+		return strings.TrimSpace(session.WorkspaceID) == "" && strings.TrimSpace(session.RoleID) == strings.TrimSpace(roleID)
 	}), nil
 }
 
@@ -3853,15 +3821,12 @@ func (f *fakeRuntimeStorage) listSessionSummaries(match func(types.Session) bool
 		if !match(session) {
 			continue
 		}
-		out = append(out, types.SessionSummary{ID: session.ID, RoleID: session.RoleID, GroupID: session.GroupID, WorkspaceID: session.WorkspaceID, Title: session.Title, Status: session.Status, UpdatedAt: session.UpdatedAt, LastActive: session.LastActive})
+		out = append(out, types.SessionSummary{ID: session.ID, RoleID: session.RoleID, WorkspaceID: session.WorkspaceID, Title: session.Title, Status: session.Status, UpdatedAt: session.UpdatedAt, LastActive: session.LastActive})
 	}
 	return out
 }
 
 func (f *fakeRuntimeStorage) sessionKey(session types.Session) string {
-	if strings.TrimSpace(session.GroupID) != "" {
-		return "groups/" + session.GroupID + "/" + session.ID
-	}
 	if strings.TrimSpace(session.WorkspaceID) != "" {
 		return "workspaces/" + session.WorkspaceID + "/" + session.RoleID + "/" + session.ID
 	}
@@ -3933,17 +3898,6 @@ func (f *fakeRuntimeStorage) SaveSessionMessageAttachment(ctx context.Context, r
 		return types.MessageAttachment{}, errors.New("unsupported attachment kind")
 	}
 	path := "sessions/roles/" + roleID + "/" + sessionID + "/attachments/att-image/image.png"
-	f.images[path] = attachment.DataURL
-	return types.MessageAttachment{ID: "att-image", Kind: "image", Name: attachment.Name, Mime: "image/png", Path: path}, nil
-}
-
-func (f *fakeRuntimeStorage) SaveGroupSessionMessageAttachment(ctx context.Context, groupID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if attachment.Kind != "image" {
-		return types.MessageAttachment{}, errors.New("unsupported attachment kind")
-	}
-	path := "sessions/groups/" + groupID + "/" + sessionID + "/attachments/att-image/image.png"
 	f.images[path] = attachment.DataURL
 	return types.MessageAttachment{ID: "att-image", Kind: "image", Name: attachment.Name, Mime: "image/png", Path: path}, nil
 }

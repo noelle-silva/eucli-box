@@ -255,7 +255,7 @@ func validateSessionDeskGroupName(name string) error {
 
 func normalizeSessionDeskChatRef(ref types.SessionDeskChatRef) (types.SessionDeskChatRef, error) {
 	kind := strings.TrimSpace(ref.TargetKind)
-	if kind != "role" && kind != "group" && kind != "workspace" {
+	if kind != "role" && kind != "workspace" {
 		return types.SessionDeskChatRef{}, storageInvalid("desk chat target kind is invalid", nil)
 	}
 	targetID, err := cleanID(ref.TargetID)

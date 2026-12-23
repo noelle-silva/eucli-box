@@ -156,24 +156,11 @@ func (f *fakeToolStorage) UpdateSessionToolAuthorization(ctx context.Context, ro
 	return types.Session{}, nil
 }
 
-func (f *fakeToolStorage) UpdateGroupSessionToolAuthorization(ctx context.Context, groupID string, sessionID string, toolID string, authorized bool) (types.Session, error) {
-	return types.Session{}, nil
-}
-
 func (f *fakeToolStorage) UpdateWorkspaceSessionToolAuthorization(ctx context.Context, workspaceID string, roleID string, sessionID string, toolID string, authorized bool) (types.Session, error) {
 	return types.Session{}, nil
 }
 
-
-func (f *fakeToolStorage) LoadChatGroup(ctx context.Context, groupID string) (types.ChatGroup, error) {
-	return types.ChatGroup{}, fmt.Errorf("group %s not found", groupID)
-}
-
 func (f *fakeToolStorage) LoadSession(ctx context.Context, roleID string, sessionID string) (types.Session, error) {
-	return types.Session{}, fmt.Errorf("session %s not found", sessionID)
-}
-
-func (f *fakeToolStorage) LoadGroupSession(ctx context.Context, groupID string, sessionID string) (types.Session, error) {
 	return types.Session{}, fmt.Errorf("session %s not found", sessionID)
 }
 
@@ -182,10 +169,6 @@ func (f *fakeToolStorage) LoadWorkspaceSession(ctx context.Context, workspaceID 
 }
 
 func (f *fakeToolStorage) SaveSessionMessageAttachment(ctx context.Context, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error) {
-	return types.MessageAttachment{}, fmt.Errorf("attachment storage is not available")
-}
-
-func (f *fakeToolStorage) SaveGroupSessionMessageAttachment(ctx context.Context, groupID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error) {
 	return types.MessageAttachment{}, fmt.Errorf("attachment storage is not available")
 }
 

@@ -13,7 +13,6 @@ import (
 
 type asyncContinuationKey struct {
 	roleID      string
-	groupID     string
 	workspaceID string
 	sessionID   string
 }
@@ -56,7 +55,6 @@ func (s *system) acceptAsyncToolTask(record *runRecord, action types.ToolAction,
 type asyncToolTaskScaffold struct {
 	runID              string
 	roleID             string
-	groupID            string
 	workspaceID        string
 	sessionID          string
 	assistantMessageID string
@@ -70,7 +68,6 @@ func asyncToolTaskScaffoldFromRun(record *runRecord) asyncToolTaskScaffold {
 	return asyncToolTaskScaffold{
 		runID:              record.runID,
 		roleID:             record.roleID,
-		groupID:            record.groupID,
 		workspaceID:        record.workspaceID,
 		sessionID:          record.session.ID,
 		assistantMessageID: record.activeAssistantID,
@@ -84,7 +81,6 @@ func (scaffold asyncToolTaskScaffold) newTask(action types.ToolAction, plan type
 		ID:                 utils.NewID("async-tool-task"),
 		RunID:              scaffold.runID,
 		RoleID:             scaffold.roleID,
-		GroupID:            scaffold.groupID,
 		WorkspaceID:        scaffold.workspaceID,
 		SessionID:          scaffold.sessionID,
 		AssistantMessageID: scaffold.assistantMessageID,
@@ -188,13 +184,12 @@ func asyncToolTaskMatchesRun(record *runRecord, task types.AsyncToolTask) bool {
 		return false
 	}
 	return strings.TrimSpace(record.roleID) == strings.TrimSpace(task.RoleID) &&
-		strings.TrimSpace(record.groupID) == strings.TrimSpace(task.GroupID) &&
 		strings.TrimSpace(record.workspaceID) == strings.TrimSpace(task.WorkspaceID) &&
 		strings.TrimSpace(record.state.SessionID) == strings.TrimSpace(task.SessionID)
 }
 
 func asyncContinuationKeyFromTask(task types.AsyncToolTask) asyncContinuationKey {
-	return asyncContinuationKey{roleID: strings.TrimSpace(task.RoleID), groupID: strings.TrimSpace(task.GroupID), workspaceID: strings.TrimSpace(task.WorkspaceID), sessionID: strings.TrimSpace(task.SessionID)}
+	return asyncContinuationKey{roleID: strings.TrimSpace(task.RoleID), workspaceID: strings.TrimSpace(task.WorkspaceID), sessionID: strings.TrimSpace(task.SessionID)}
 }
 
 func (s *system) continueAfterAsyncToolReady(ctx context.Context, task types.AsyncToolTask, key asyncContinuationKey) {
@@ -209,7 +204,7 @@ func (s *system) continueAfterAsyncToolReady(ctx context.Context, task types.Asy
 
 func runRequestFromAsyncToolContinuation(task types.AsyncToolTask, key asyncContinuationKey) types.RunRequest {
 	// 异步续跑只声明「从会话末条」起点：不自行读会话、不计算锚点，语义是接在当前活动分支最新之后、不分叉。
-	request := types.RunRequest{RoleID: key.roleID, GroupID: key.groupID, WorkspaceID: key.workspaceID, SessionID: key.sessionID, Origin: types.RunOriginSessionTail}
+	request := types.RunRequest{RoleID: key.roleID, WorkspaceID: key.workspaceID, SessionID: key.sessionID, Origin: types.RunOriginSessionTail}
 	continuation := task.Continuation
 	request.Stream = continuation.Stream
 	request.ReasoningEffort = types.TrimReasoningEffort(continuation.ReasoningEffort)
@@ -240,7 +235,7 @@ func (s *system) hasActiveAsyncContinuationTarget(key asyncContinuationKey) bool
 		if record == nil || !isActiveRunStatus(record.state.Status) {
 			continue
 		}
-		if strings.TrimSpace(record.roleID) == key.roleID && strings.TrimSpace(record.groupID) == key.groupID && strings.TrimSpace(record.workspaceID) == key.workspaceID && strings.TrimSpace(record.state.SessionID) == key.sessionID {
+		if strings.TrimSpace(record.roleID) == key.roleID && strings.TrimSpace(record.workspaceID) == key.workspaceID && strings.TrimSpace(record.state.SessionID) == key.sessionID {
 			return true
 		}
 	}
@@ -261,12 +256,12 @@ func (s *system) flushAsyncToolResultsDuringConfirmation(ctx context.Context, re
 }
 
 func (s *system) flushReadyAsyncToolResults(ctx context.Context, record *runRecord, contextSession *types.Session, status types.RunStatus, preserveAssistant bool) (bool, error) {
-	latest, err := s.loadTaskSession(ctx, types.AsyncToolTask{RoleID: record.roleID, GroupID: record.groupID, WorkspaceID: record.workspaceID, SessionID: record.session.ID})
+	latest, err := s.loadTaskSession(ctx, types.AsyncToolTask{RoleID: record.roleID, WorkspaceID: record.workspaceID, SessionID: record.session.ID})
 	if err == nil {
 		latest = s.recoverAsyncToolTasks(latest)
 		record.session.AsyncToolTasks = types.MergeAsyncToolTasks(record.session.AsyncToolTasks, latest.AsyncToolTasks)
 	}
-	record.session.AsyncToolTasks = types.MergeAsyncToolTasks(record.session.AsyncToolTasks, s.runtimeAsyncToolTasks(types.AsyncToolTaskQuery{RoleID: record.roleID, GroupID: record.groupID, WorkspaceID: record.workspaceID, SessionID: record.session.ID}))
+	record.session.AsyncToolTasks = types.MergeAsyncToolTasks(record.session.AsyncToolTasks, s.runtimeAsyncToolTasks(types.AsyncToolTaskQuery{RoleID: record.roleID, WorkspaceID: record.workspaceID, SessionID: record.session.ID}))
 	ready := readyAsyncToolTasks(record.session.AsyncToolTasks)
 	if len(ready) == 0 {
 		return false, nil
@@ -448,7 +443,7 @@ func (s *system) ListAsyncToolTasks(ctx context.Context, query types.AsyncToolTa
 	// 会话落盘的任务作为基线，运行期登记（更鲜活）覆盖其上。
 	tasks := []types.AsyncToolTask{}
 	if strings.TrimSpace(query.SessionID) != "" {
-		if session, err := s.loadTaskSession(ctx, types.AsyncToolTask{RoleID: query.RoleID, GroupID: query.GroupID, WorkspaceID: query.WorkspaceID, SessionID: query.SessionID}); err == nil {
+		if session, err := s.loadTaskSession(ctx, types.AsyncToolTask{RoleID: query.RoleID, WorkspaceID: query.WorkspaceID, SessionID: query.SessionID}); err == nil {
 			for _, task := range session.AsyncToolTasks {
 				if asyncToolTaskMatches(task, query) {
 					tasks = upsertAsyncToolTask(tasks, task)
@@ -474,9 +469,6 @@ func (s *system) runtimeAsyncToolTasks(query types.AsyncToolTaskQuery) []types.A
 
 func asyncToolTaskMatches(task types.AsyncToolTask, query types.AsyncToolTaskQuery) bool {
 	if strings.TrimSpace(query.RoleID) != "" && strings.TrimSpace(task.RoleID) != strings.TrimSpace(query.RoleID) {
-		return false
-	}
-	if strings.TrimSpace(query.GroupID) != "" && strings.TrimSpace(task.GroupID) != strings.TrimSpace(query.GroupID) {
 		return false
 	}
 	if strings.TrimSpace(query.WorkspaceID) != "" && strings.TrimSpace(task.WorkspaceID) != strings.TrimSpace(query.WorkspaceID) {

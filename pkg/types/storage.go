@@ -7,7 +7,6 @@ type StorageItemKind string
 const (
 	StorageItemSession         StorageItemKind = "session"
 	StorageItemRole            StorageItemKind = "role"
-	StorageItemGroup           StorageItemKind = "group"
 	StorageItemWorkspace       StorageItemKind = "workspace"
 	StorageItemProvider        StorageItemKind = "provider"
 	StorageItemTool            StorageItemKind = "tool"

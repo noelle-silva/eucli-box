@@ -28,7 +28,6 @@ func TestSessionChangeEventRoundTripsWithoutLoss(t *testing.T) {
 		locationKey []string
 	}{
 		{name: "role", location: RoleSessionLocation("role-1", "session-1"), locationKey: []string{"kind", "roleId", "sessionId"}},
-		{name: "group", location: GroupSessionLocation("group-1", "session-1"), locationKey: []string{"kind", "groupId", "sessionId"}},
 		{name: "workspace", location: WorkspaceSessionLocation("workspace-1", "role-1", "session-1"), locationKey: []string{"kind", "workspaceId", "roleId", "sessionId"}},
 	}
 	changeTypes := []SessionChangeType{
@@ -94,13 +93,9 @@ func TestSessionLocationRequiresCompleteMatchingFields(t *testing.T) {
 	}{
 		{name: "role missing role", location: SessionLocation{Kind: SessionLocationRole, SessionID: "session-1"}},
 		{name: "role missing session", location: SessionLocation{Kind: SessionLocationRole, RoleID: "role-1"}},
-		{name: "role carries group", location: SessionLocation{Kind: SessionLocationRole, RoleID: "role-1", GroupID: "group-1", SessionID: "session-1"}},
 		{name: "role carries workspace", location: SessionLocation{Kind: SessionLocationRole, RoleID: "role-1", WorkspaceID: "workspace-1", SessionID: "session-1"}},
-		{name: "group missing group", location: SessionLocation{Kind: SessionLocationGroup, SessionID: "session-1"}},
-		{name: "group carries role", location: SessionLocation{Kind: SessionLocationGroup, GroupID: "group-1", RoleID: "role-1", SessionID: "session-1"}},
 		{name: "workspace missing workspace", location: SessionLocation{Kind: SessionLocationWorkspace, RoleID: "role-1", SessionID: "session-1"}},
 		{name: "workspace missing role", location: SessionLocation{Kind: SessionLocationWorkspace, WorkspaceID: "workspace-1", SessionID: "session-1"}},
-		{name: "workspace carries group", location: SessionLocation{Kind: SessionLocationWorkspace, WorkspaceID: "workspace-1", RoleID: "role-1", GroupID: "group-1", SessionID: "session-1"}},
 		{name: "unknown kind", location: SessionLocation{Kind: "unknown", RoleID: "role-1", SessionID: "session-1"}},
 	}
 	for _, testCase := range cases {
@@ -138,7 +133,6 @@ func TestSessionLocationFromSessionCoversEveryForm(t *testing.T) {
 		expected SessionLocation
 	}{
 		{name: "role", session: Session{ID: "session-1", RoleID: "role-1"}, expected: RoleSessionLocation("role-1", "session-1")},
-		{name: "group", session: Session{ID: "session-1", GroupID: "group-1"}, expected: GroupSessionLocation("group-1", "session-1")},
 		{name: "workspace", session: Session{ID: "session-1", WorkspaceID: "workspace-1", RoleID: "role-1"}, expected: WorkspaceSessionLocation("workspace-1", "role-1", "session-1")},
 	}
 	for _, testCase := range cases {
@@ -153,7 +147,6 @@ func TestSessionLocationFromSessionCoversEveryForm(t *testing.T) {
 
 	invalid := []Session{
 		{ID: "session-1"},
-		{ID: "session-1", GroupID: "group-1", RoleID: "role-1"},
 		{ID: "session-1", WorkspaceID: "workspace-1"},
 	}
 	for _, session := range invalid {

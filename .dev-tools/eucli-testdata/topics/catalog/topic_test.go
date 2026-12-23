@@ -95,7 +95,6 @@ func TestFreshGenerateWritesReadableCatalog(t *testing.T) {
 	verifyProviders(t, ctx, storage)
 	verifyModelGroups(t, ctx, storage)
 	verifyRoles(t, ctx, storage)
-	verifyGroups(t, ctx, storage)
 	verifyWorkspaces(t, ctx, storage)
 	verifyDesktopOrganization(t, ctx, storage)
 
@@ -105,8 +104,6 @@ func TestFreshGenerateWritesReadableCatalog(t *testing.T) {
 		"modelGroups":     2,
 		"roles":           3,
 		"roleAvatars":     2,
-		"groups":          2,
-		"groupAvatars":    1,
 		"workspaces":      2,
 		"workspaceIcons":  2,
 		"favoriteFolders": 2,
@@ -223,38 +220,6 @@ func verifyRoles(t *testing.T, ctx context.Context, storage datastorage.System) 
 	}
 	if _, err := storage.LoadRoleAvatar(ctx, "td-b001-role-code-reviewer"); err == nil {
 		t.Fatal("代码审查角色未写入头像，读取应返回错误")
-	}
-}
-
-func verifyGroups(t *testing.T, ctx context.Context, storage datastorage.System) {
-	t.Helper()
-	groups, err := storage.ListChatGroups(ctx)
-	if err != nil {
-		t.Fatalf("ListChatGroups() error = %v", err)
-	}
-	if len(groups) != 2 {
-		t.Fatalf("群组数量 = %d, want 2", len(groups))
-	}
-	roundRobin, err := storage.LoadChatGroup(ctx, "td-b001-group-round-robin")
-	if err != nil {
-		t.Fatalf("LoadChatGroup(round-robin) error = %v", err)
-	}
-	if roundRobin.Mode != "roundRobin" || len(roundRobin.MemberRoleIDs) != 3 {
-		t.Fatalf("轮询群组 = %#v", roundRobin)
-	}
-	random, err := storage.LoadChatGroup(ctx, "td-b001-group-random")
-	if err != nil {
-		t.Fatalf("LoadChatGroup(random) error = %v", err)
-	}
-	if random.Mode != "random" || len(random.Random.WeightsByRoleID) != 2 {
-		t.Fatalf("随机群组 = %#v", random)
-	}
-	avatar, err := storage.LoadChatGroupAvatar(ctx, "td-b001-group-round-robin")
-	if err != nil {
-		t.Fatalf("LoadChatGroupAvatar() error = %v", err)
-	}
-	if !strings.HasPrefix(avatar, "data:image/png;base64,") {
-		t.Fatal("群组头像不是 PNG data URL")
 	}
 }
 

@@ -222,12 +222,9 @@ func (c *capabilitySession) writeSessionAttachment(ctx context.Context, payload 
 		saved types.MessageAttachment
 		err   error
 	)
-	switch {
-	case strings.TrimSpace(scope.GroupID) != "":
-		saved, err = c.storage.SaveGroupSessionMessageAttachment(ctx, strings.TrimSpace(scope.GroupID), sessionID, attachment)
-	case strings.TrimSpace(scope.WorkspaceID) != "":
+	if strings.TrimSpace(scope.WorkspaceID) != "" {
 		saved, err = c.storage.SaveWorkspaceSessionMessageAttachment(ctx, strings.TrimSpace(scope.WorkspaceID), strings.TrimSpace(scope.RoleID), sessionID, attachment)
-	default:
+	} else {
 		saved, err = c.storage.SaveSessionMessageAttachment(ctx, strings.TrimSpace(scope.RoleID), sessionID, attachment)
 	}
 	if err != nil {
@@ -312,11 +309,6 @@ func (c *capabilitySession) readSessionState(ctx context.Context, payload json.R
 	if roleID := strings.TrimSpace(c.plan.Scope.RoleID); roleID != "" {
 		if role, err := c.storage.LoadRole(ctx, roleID); err == nil {
 			values = append(values, types.SessionStateValue{Key: types.SessionStateKeyRoleName, Description: "当前角色名称", Value: role.Name})
-		}
-	}
-	if groupID := strings.TrimSpace(c.plan.Scope.GroupID); groupID != "" {
-		if group, err := c.storage.LoadChatGroup(ctx, groupID); err == nil {
-			values = append(values, types.SessionStateValue{Key: types.SessionStateKeyGroupName, Description: "当前群组名称", Value: group.Name})
 		}
 	}
 	if workspaceID := strings.TrimSpace(c.plan.Scope.WorkspaceID); workspaceID != "" {

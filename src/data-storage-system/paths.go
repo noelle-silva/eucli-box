@@ -34,12 +34,11 @@ func newPaths(root string, toolBodiesRoot string) (paths, error) {
 }
 
 func (p paths) baseDirs() []string {
-	return []string{p.root, p.sessionsRoot(), p.sessionRolesRoot(), p.sessionGroupsRoot(), p.sessionWorkspacesRoot(), p.rolesRoot(), p.groupsRoot(), p.workspacesRoot(), p.providersRoot(), p.toolProgramsRoot(), p.toolDataRoot(), p.stickersRoot(), p.recycleRoot(), p.requestRecordsRoot(), p.metaRoot()}
+	return []string{p.root, p.sessionsRoot(), p.sessionRolesRoot(), p.sessionWorkspacesRoot(), p.rolesRoot(), p.workspacesRoot(), p.providersRoot(), p.toolProgramsRoot(), p.toolDataRoot(), p.stickersRoot(), p.recycleRoot(), p.requestRecordsRoot(), p.metaRoot()}
 }
 
 func (p paths) sessionsRoot() string     { return datapaths.SessionsDir(p.root) }
 func (p paths) rolesRoot() string        { return filepath.Join(p.root, datapaths.RelRolesDir) }
-func (p paths) groupsRoot() string       { return filepath.Join(p.root, datapaths.RelGroupsDir) }
 func (p paths) workspacesRoot() string   { return filepath.Join(p.root, datapaths.RelWorkspacesDir) }
 func (p paths) providersRoot() string    { return filepath.Join(p.root, datapaths.RelProvidersDir) }
 func (p paths) toolProgramsRoot() string { return p.toolBodiesRoot }
@@ -138,18 +137,6 @@ func (p paths) roleDataFile(roleID string) (string, error) {
 
 func (p paths) roleOrderFile() string {
 	return filepath.Join(p.rolesRoot(), "order.json")
-}
-
-func (p paths) groupDir(groupID string) (string, error) {
-	return p.safeJoin(p.groupsRoot(), groupID)
-}
-
-func (p paths) groupDataFile(groupID string) (string, error) {
-	dir, err := p.groupDir(groupID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "data.json"), nil
 }
 
 func (p paths) workspaceDir(workspaceID string) (string, error) {
@@ -254,16 +241,8 @@ func (p paths) sessionRolesRoot() string {
 	return datapaths.SessionRolesDir(p.root)
 }
 
-func (p paths) sessionGroupsRoot() string {
-	return datapaths.SessionGroupsDir(p.root)
-}
-
 func (p paths) sessionWorkspacesRoot() string {
 	return datapaths.SessionWorkspacesDir(p.root)
-}
-
-func (p paths) sessionGroupDir(groupID string) (string, error) {
-	return p.safeJoin(p.sessionGroupsRoot(), groupID)
 }
 
 func (p paths) sessionDir(roleID string, sessionID string) (string, error) {
@@ -292,38 +271,6 @@ func (p paths) sessionAttachmentsDir(roleID string, sessionID string) (string, e
 
 func (p paths) sessionAttachmentDir(roleID string, sessionID string, attachmentID string) (string, error) {
 	dir, err := p.sessionAttachmentsDir(roleID, sessionID)
-	if err != nil {
-		return "", err
-	}
-	return p.safeJoin(dir, attachmentID)
-}
-
-func (p paths) groupSessionDir(groupID string, sessionID string) (string, error) {
-	groupDir, err := p.sessionGroupDir(groupID)
-	if err != nil {
-		return "", err
-	}
-	return p.safeJoin(groupDir, sessionID)
-}
-
-func (p paths) groupSessionDataFile(groupID string, sessionID string) (string, error) {
-	dir, err := p.groupSessionDir(groupID, sessionID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "data.json"), nil
-}
-
-func (p paths) groupSessionAttachmentsDir(groupID string, sessionID string) (string, error) {
-	dir, err := p.groupSessionDir(groupID, sessionID)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "attachments"), nil
-}
-
-func (p paths) groupSessionAttachmentDir(groupID string, sessionID string, attachmentID string) (string, error) {
-	dir, err := p.groupSessionAttachmentsDir(groupID, sessionID)
 	if err != nil {
 		return "", err
 	}

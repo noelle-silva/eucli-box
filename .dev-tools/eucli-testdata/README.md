@@ -72,10 +72,10 @@ go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 | 主题 | 类别 | 职责 |
 | --- | --- | --- |
 | `base` | base | 必备基底：数据版本、供应商、模型组、角色与长期访问 Key |
-| `catalog` | curated | 实体骨架：多协议供应商、模型组、角色、群组、工作区与桌面组织 |
+| `catalog` | curated | 实体骨架：多协议供应商、模型组、角色、工作区与桌面组织 |
 | `rich-render` | curated | 高质量渲染全集：复杂 Markdown、数学公式与 Mermaid 图表、思考/工具/多模态、分支消息树 |
 | `prompts-and-knowledge` | curated | 提示词与配置生态：提示词库、Hook 预设、占位符、任务树、贴纸与请求记录 |
-| `bulk-sessions` | synthetic | 受控随机压测集：固定种子批量生成多角色/群组/工作区会话、长对话与分支树 |
+| `bulk-sessions` | synthetic | 受控随机压测集：固定种子批量生成多角色/工作区会话、长对话与分支树 |
 | `custom-inject` | custom | 参数化定向注入：按 JSON 规格向指定隔离目录写入定制会话、消息与分支 |
 | `legacy-migration` | legacy | 冻结历史迁移样本：1.0.0 干净数据区、损坏版本文件与中断的损坏备份现场 |
 

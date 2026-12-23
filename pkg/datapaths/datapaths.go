@@ -33,10 +33,8 @@ const (
 	RelRequestRecordFile       = ".meta/request-record.json"
 	RelSessionsDir             = "sessions"
 	RelSessionRolesDir         = "sessions/roles"
-	RelSessionGroupsDir        = "sessions/groups"
 	RelSessionWorkspacesDir    = "sessions/workspaces"
 	RelRolesDir                = "roles"
-	RelGroupsDir               = "groups"
 	RelWorkspacesDir           = "workspaces"
 	RelProvidersDir            = "providers"
 	RelStickersDir             = "stickers"
@@ -186,11 +184,6 @@ func RequestRecordsDir(root string) string {
 // SessionRolesDir 返回角色会话存储目录。
 func SessionRolesDir(root string) string {
 	return Join(root, RelSessionRolesDir)
-}
-
-// SessionGroupsDir 返回群组会话存储目录。
-func SessionGroupsDir(root string) string {
-	return Join(root, RelSessionGroupsDir)
 }
 
 // SessionWorkspacesDir 返回工作区会话存储目录。

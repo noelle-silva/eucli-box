@@ -115,44 +115,32 @@ func TestSessionVersionStartsAtOneForEverySessionForm(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateSession() error = %v", err)
 	}
-	groupSession, err := system.CreateGroupSession(ctx, "group-version", "group")
-	if err != nil {
-		t.Fatalf("CreateGroupSession() error = %v", err)
-	}
 	workspaceSession, err := system.CreateWorkspaceSession(ctx, "workspace-version", "role-version", "workspace")
 	if err != nil {
 		t.Fatalf("CreateWorkspaceSession() error = %v", err)
 	}
-	if roleSession.Version != 1 || groupSession.Version != 1 || workspaceSession.Version != 1 {
-		t.Fatalf("created versions = role:%d group:%d workspace:%d, want 1", roleSession.Version, groupSession.Version, workspaceSession.Version)
+	if roleSession.Version != 1 || workspaceSession.Version != 1 {
+		t.Fatalf("created versions = role:%d workspace:%d, want 1", roleSession.Version, workspaceSession.Version)
 	}
 
 	roleUpdated, err := system.UpdateSessionTitle(ctx, "role-version", roleSession.ID, "role-updated")
 	if err != nil {
 		t.Fatalf("UpdateSessionTitle(role) error = %v", err)
 	}
-	groupUpdated, err := system.UpdateGroupSessionTitle(ctx, "group-version", groupSession.ID, "group-updated")
-	if err != nil {
-		t.Fatalf("UpdateGroupSessionTitle() error = %v", err)
-	}
 	workspaceUpdated, err := system.UpdateWorkspaceSessionTitle(ctx, "workspace-version", "role-version", workspaceSession.ID, "workspace-updated")
 	if err != nil {
 		t.Fatalf("UpdateWorkspaceSessionTitle() error = %v", err)
 	}
-	if roleUpdated.Version != 2 || groupUpdated.Version != 2 || workspaceUpdated.Version != 2 {
-		t.Fatalf("updated versions = role:%d group:%d workspace:%d, want 2", roleUpdated.Version, groupUpdated.Version, workspaceUpdated.Version)
+	if roleUpdated.Version != 2 || workspaceUpdated.Version != 2 {
+		t.Fatalf("updated versions = role:%d workspace:%d, want 2", roleUpdated.Version, workspaceUpdated.Version)
 	}
 
-	loadedGroup, err := system.LoadGroupSession(ctx, "group-version", groupSession.ID)
-	if err != nil {
-		t.Fatalf("LoadGroupSession() error = %v", err)
-	}
 	loadedWorkspace, err := system.LoadWorkspaceSession(ctx, "workspace-version", "role-version", workspaceSession.ID)
 	if err != nil {
 		t.Fatalf("LoadWorkspaceSession() error = %v", err)
 	}
-	if loadedGroup.Version != 2 || loadedWorkspace.Version != 2 {
-		t.Fatalf("loaded versions = group:%d workspace:%d, want 2", loadedGroup.Version, loadedWorkspace.Version)
+	if loadedWorkspace.Version != 2 {
+		t.Fatalf("loaded workspace version = %d, want 2", loadedWorkspace.Version)
 	}
 }
 

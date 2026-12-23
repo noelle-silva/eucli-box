@@ -19,9 +19,9 @@ func (s *system) StartRun(ctx context.Context, request types.RunRequest) (types.
 	stream := (request.Stream == nil || *request.Stream) && !compactRun
 	runCtx, cancel := context.WithCancel(context.Background())
 	now := nowUTC()
-	state := types.RunState{ID: utils.NewID("run"), RoleID: request.RoleID, GroupID: strings.TrimSpace(request.GroupID), WorkspaceID: strings.TrimSpace(request.WorkspaceID), SessionID: request.SessionID, Stream: stream, Status: types.RunStatusCreated, CreatedAt: now, UpdatedAt: now}
+	state := types.RunState{ID: utils.NewID("run"), RoleID: request.RoleID, WorkspaceID: strings.TrimSpace(request.WorkspaceID), SessionID: request.SessionID, Stream: stream, Status: types.RunStatusCreated, CreatedAt: now, UpdatedAt: now}
 	modelOverride, _ := types.NormalizeModelOverrideCoordinate(modelOverrideFromRunRequest(request))
-	record := &runRecord{runID: state.ID, roleID: request.RoleID, groupID: state.GroupID, workspaceID: state.WorkspaceID, state: state, stream: stream, streamInput: request.Stream, isCompactRun: compactRun, modelOverride: modelOverride, reasoningEffort: types.TrimReasoningEffort(request.ReasoningEffort), hookPromptSelection: types.NormalizeHookPromptSelection(request.HookPromptMode, request.HookPromptPresetID), hookPromptSelectionInput: hasHookPromptSelectionInput(request), cancel: cancel, inbox: newRunInbox()}
+	record := &runRecord{runID: state.ID, roleID: request.RoleID, workspaceID: state.WorkspaceID, state: state, stream: stream, streamInput: request.Stream, isCompactRun: compactRun, modelOverride: modelOverride, reasoningEffort: types.TrimReasoningEffort(request.ReasoningEffort), hookPromptSelection: types.NormalizeHookPromptSelection(request.HookPromptMode, request.HookPromptPresetID), hookPromptSelectionInput: hasHookPromptSelectionInput(request), cancel: cancel, inbox: newRunInbox()}
 	if compactRun {
 		record.commandName = compactCommandName
 	}
@@ -400,7 +400,7 @@ func (s *system) retryableSessionTailConflict(record *runRecord, err error) bool
 // resetSessionTailRun 在「从会话末条」起点遭遇并发分支槽冲突后，重新载入会话、重解析起点，
 // 丢弃本次未落定的运行副本，让运行从最新事实上重试。
 func (s *system) resetSessionTailRun(ctx context.Context, record *runRecord) (types.Session, error) {
-	request := types.RunRequest{RoleID: record.roleID, GroupID: record.groupID, WorkspaceID: record.workspaceID, SessionID: record.session.ID, Origin: types.RunOriginSessionTail}
+	request := types.RunRequest{RoleID: record.roleID, WorkspaceID: record.workspaceID, SessionID: record.session.ID, Origin: types.RunOriginSessionTail}
 	session, err := s.loadOrCreateSession(ctx, request)
 	if err != nil {
 		return types.Session{}, err
@@ -448,18 +448,10 @@ func validateRunRequest(ctx context.Context, request types.RunRequest) error {
 	if strings.TrimSpace(request.RoleID) == "" {
 		return runtimeInvalid("role id is required", nil)
 	}
-	if strings.TrimSpace(request.GroupID) != "" {
-		if _, err := cleanRuntimeID(request.GroupID); err != nil {
-			return err
-		}
-	}
 	if strings.TrimSpace(request.WorkspaceID) != "" {
 		if _, err := cleanRuntimeID(request.WorkspaceID); err != nil {
 			return err
 		}
-	}
-	if strings.TrimSpace(request.GroupID) != "" && strings.TrimSpace(request.WorkspaceID) != "" {
-		return runtimeInvalid("groupId cannot be combined with workspaceId", nil)
 	}
 	if effort := types.TrimReasoningEffort(request.ReasoningEffort); effort != "" && !types.IsReasoningEffort(effort) {
 		return runtimeInvalid("reasoningEffort is invalid", nil)

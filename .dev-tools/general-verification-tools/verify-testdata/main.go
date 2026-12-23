@@ -405,7 +405,6 @@ func runHTTPChecks(client apiClient, outcome generationOutcome, dataDir string, 
 	runCheck(summary, "供应商列表", func() (string, error) { return checkProviders(client) })
 	runCheck(summary, "角色列表", func() (string, error) { return checkRoles(client) })
 	runCheck(summary, "模型组列表", func() (string, error) { return checkModelGroups(client) })
-	runCheck(summary, "群组列表", func() (string, error) { return checkGroups(client) })
 	runCheck(summary, "工作区列表", func() (string, error) { return checkWorkspaces(client) })
 	runCheck(summary, "长期访问 Key 列表", func() (string, error) {
 		return checkAccessKeys(client, outcome.accessKeyID)
@@ -477,17 +476,6 @@ func checkModelGroups(client apiClient) (string, error) {
 		return "", fmt.Errorf("模型组数量 = %d，期望至少 3", len(groups))
 	}
 	return fmt.Sprintf("共 %d 个模型组", len(groups)), nil
-}
-
-func checkGroups(client apiClient) (string, error) {
-	var groups []types.ChatGroup
-	if err := client.getInto("/api/groups", &groups); err != nil {
-		return "", err
-	}
-	if len(groups) < 2 {
-		return "", fmt.Errorf("群组数量 = %d，期望至少 2", len(groups))
-	}
-	return fmt.Sprintf("共 %d 个群组", len(groups)), nil
 }
 
 func checkWorkspaces(client apiClient) (string, error) {

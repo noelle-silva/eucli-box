@@ -48,9 +48,6 @@ func validateRunRequest(request types.RunRequest) error {
 	if strings.TrimSpace(request.RoleID) == "" {
 		return gatewayInvalid("roleId is required", nil)
 	}
-	if strings.TrimSpace(request.GroupID) != "" && strings.TrimSpace(request.WorkspaceID) != "" {
-		return gatewayInvalid("groupId cannot be combined with workspaceId", nil)
-	}
 	hasAttachments := len(request.Attachments) > 0
 	hasMessage := strings.TrimSpace(request.Message) != "" || hasAttachments
 	hasUserMessageID := strings.TrimSpace(request.UserMessageID) != ""

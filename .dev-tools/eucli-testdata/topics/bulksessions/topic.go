@@ -1,5 +1,5 @@
 // Package bulksessions 提供受控随机的压测数据主题：
-// 以确定性 PRNG 与规模系数批量生成角色、群组与工作区会话，
+// 以确定性 PRNG 与规模系数批量生成角色与工作区会话，
 // 覆盖长对话与多分支消息树，供性能压测与探索测试使用。
 package bulksessions
 
@@ -37,7 +37,7 @@ func (*Topic) Category() engine.TopicCategory {
 
 // Description 返回主题简介。
 func (*Topic) Description() string {
-	return "受控随机压测集：固定种子批量生成多角色/群组/工作区会话、长对话与分支树"
+	return "受控随机压测集：固定种子批量生成多角色/工作区会话、长对话与分支树"
 }
 
 // StandaloneRaw 表示该主题走常规当前态数据布局。
@@ -70,7 +70,7 @@ func (topic *Topic) Generate(ctx context.Context, bc *engine.BatchContext) (engi
 			"branches": summary.branches,
 		},
 		Notes: []string{
-			fmt.Sprintf("角色会话 %d 个，群组会话 %d 个，工作区会话 %d 个", summary.roleSessions, summary.groupSessions, summary.workspaceSessions),
+			fmt.Sprintf("角色会话 %d 个，工作区会话 %d 个", summary.roleSessions, summary.workspaceSessions),
 		},
 	}, nil
 }

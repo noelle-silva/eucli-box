@@ -15,7 +15,6 @@ func (s *system) Prepare(ctx context.Context, scope types.ToolRunScope, action t
 		return types.ToolRunPlan{}, toolInvalid("role id is required", nil)
 	}
 	scope.RoleID = roleID
-	scope.GroupID = strings.TrimSpace(scope.GroupID)
 	scope.WorkspaceID = strings.TrimSpace(scope.WorkspaceID)
 	scope.SessionID = strings.TrimSpace(scope.SessionID)
 	if err := validateAction(action); err != nil {

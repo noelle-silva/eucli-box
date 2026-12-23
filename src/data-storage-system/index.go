@@ -30,9 +30,6 @@ func (s *system) RebuildIndexes(ctx context.Context) error {
 	if err := s.rebuildRoleIndex(ctx); err != nil {
 		return err
 	}
-	if err := s.rebuildChatGroupIndex(ctx); err != nil {
-		return err
-	}
 	if err := s.rebuildWorkspaceIndex(ctx); err != nil {
 		return err
 	}

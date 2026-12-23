@@ -11,10 +11,9 @@ import (
 	"eucli-box/pkg/utils"
 )
 
-// sessionLocator 唯一定位一条持久化会话（普通角色、群组或工作区会话）。
+// sessionLocator 唯一定位一条持久化会话（普通角色或工作区会话）。
 type sessionLocator struct {
 	roleID      string
-	groupID     string
 	workspaceID string
 	sessionID   string
 }
@@ -22,7 +21,6 @@ type sessionLocator struct {
 func sessionLocatorFromSession(session types.Session) sessionLocator {
 	return sessionLocator{
 		roleID:      strings.TrimSpace(session.RoleID),
-		groupID:     strings.TrimSpace(session.GroupID),
 		workspaceID: strings.TrimSpace(session.WorkspaceID),
 		sessionID:   strings.TrimSpace(session.ID),
 	}
@@ -31,7 +29,6 @@ func sessionLocatorFromSession(session types.Session) sessionLocator {
 func sessionLocatorFromTask(task types.AsyncToolTask) sessionLocator {
 	return sessionLocator{
 		roleID:      strings.TrimSpace(task.RoleID),
-		groupID:     strings.TrimSpace(task.GroupID),
 		workspaceID: strings.TrimSpace(task.WorkspaceID),
 		sessionID:   strings.TrimSpace(task.SessionID),
 	}
@@ -47,7 +44,7 @@ type sessionRecoveryOutcome struct {
 }
 
 // recoverPersistedSessions 是「重启崩溃自愈机制」的启动入口：
-// 进程重启后不存在任何上一代活动运行，因此遍历全部角色、群组与工作区会话，
+// 进程重启后不存在任何上一代活动运行，因此遍历全部角色与工作区会话，
 // 统一收口三类依赖宿主进程存活的遗留运行态（未决工具部件、遗留异步任务、
 // 停留在活动态的僵尸会话状态）并落盘，让存储事实重新自洽。
 // 这是启动维护动作，不是启动关键：单条坏数据只记录日志并跳过，不阻断本体启动。
@@ -57,12 +54,6 @@ func (s *system) recoverPersistedSessions(ctx context.Context) {
 		log.Printf("agent-runtime-system: 会话崩溃恢复跳过角色清单：%v", err)
 	}
 	s.recoverRoleSessions(ctx, roles)
-
-	groups, err := s.storage.ListChatGroups(ctx)
-	if err != nil {
-		log.Printf("agent-runtime-system: 会话崩溃恢复跳过群组清单：%v", err)
-	}
-	s.recoverGroupSessions(ctx, groups)
 
 	workspaces, err := s.storage.ListWorkspaces(ctx)
 	if err != nil {
@@ -85,25 +76,6 @@ func (s *system) recoverRoleSessions(ctx context.Context, roles []types.RoleSumm
 		for _, summary := range sessions {
 			if err := s.recoverPersistedSession(ctx, sessionLocator{roleID: roleID, sessionID: summary.ID}); err != nil {
 				log.Printf("agent-runtime-system: 会话崩溃恢复跳过会话 %s/%s：%v", roleID, summary.ID, err)
-			}
-		}
-	}
-}
-
-func (s *system) recoverGroupSessions(ctx context.Context, groups []types.ChatGroupSummary) {
-	for _, group := range groups {
-		groupID := strings.TrimSpace(group.ID)
-		if groupID == "" {
-			continue
-		}
-		sessions, err := s.storage.ListGroupSessions(ctx, groupID)
-		if err != nil {
-			log.Printf("agent-runtime-system: 会话崩溃恢复跳过群组 %s 的会话清单：%v", groupID, err)
-			continue
-		}
-		for _, summary := range sessions {
-			if err := s.recoverPersistedSession(ctx, sessionLocator{groupID: groupID, sessionID: summary.ID}); err != nil {
-				log.Printf("agent-runtime-system: 会话崩溃恢复跳过群组会话 %s/%s：%v", groupID, summary.ID, err)
 			}
 		}
 	}
@@ -139,9 +111,6 @@ func (s *system) recoverWorkspaceRoleSessions(ctx context.Context, workspaceID s
 }
 
 func (s *system) loadSessionByLocator(ctx context.Context, locator sessionLocator) (types.Session, error) {
-	if locator.groupID != "" {
-		return s.storage.LoadGroupSession(ctx, locator.groupID, locator.sessionID)
-	}
 	if locator.workspaceID != "" {
 		return s.storage.LoadWorkspaceSession(ctx, locator.workspaceID, locator.roleID, locator.sessionID)
 	}
@@ -287,9 +256,6 @@ func runMatchesSession(record *runRecord, session types.Session) bool {
 	}
 	if strings.TrimSpace(record.state.SessionID) != strings.TrimSpace(session.ID) {
 		return false
-	}
-	if groupID := strings.TrimSpace(session.GroupID); groupID != "" || strings.TrimSpace(record.groupID) != "" {
-		return groupID != "" && groupID == strings.TrimSpace(record.groupID)
 	}
 	if workspaceID := strings.TrimSpace(session.WorkspaceID); workspaceID != "" || strings.TrimSpace(record.workspaceID) != "" {
 		return workspaceID != "" && workspaceID == strings.TrimSpace(record.workspaceID) && strings.TrimSpace(record.roleID) == strings.TrimSpace(session.RoleID)

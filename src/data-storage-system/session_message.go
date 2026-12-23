@@ -26,7 +26,6 @@ func normalizeSessionStored(session types.Session) types.Session {
 func normalizeSession(session types.Session, clock time.Time, pure bool) types.Session {
 	session.ID = strings.TrimSpace(session.ID)
 	session.RoleID = strings.TrimSpace(session.RoleID)
-	session.GroupID = strings.TrimSpace(session.GroupID)
 	session.WorkspaceID = strings.TrimSpace(session.WorkspaceID)
 	session.Title = types.NormalizeSessionTitle(session.Title)
 	if session.Status == "" {
@@ -90,7 +89,6 @@ func normalizeAsyncToolTasks(tasks []types.AsyncToolTask, session types.Session,
 		seen[task.ID] = struct{}{}
 		task.RunID = strings.TrimSpace(task.RunID)
 		task.RoleID = firstNonEmpty(strings.TrimSpace(task.RoleID), strings.TrimSpace(session.RoleID))
-		task.GroupID = firstNonEmpty(strings.TrimSpace(task.GroupID), strings.TrimSpace(session.GroupID))
 		task.WorkspaceID = firstNonEmpty(strings.TrimSpace(task.WorkspaceID), strings.TrimSpace(session.WorkspaceID))
 		task.SessionID = firstNonEmpty(strings.TrimSpace(task.SessionID), strings.TrimSpace(session.ID))
 		task.AssistantMessageID = strings.TrimSpace(task.AssistantMessageID)
@@ -177,7 +175,6 @@ func normalizeSessionMessages(messages []types.Message, clock time.Time, pure bo
 		seen[message.ID] = struct{}{}
 
 		message.Type = normalizeMessageType(message.Type)
-		message.SpeakerRoleID = strings.TrimSpace(message.SpeakerRoleID)
 		message.Control = normalizeMessageControl(message.Type, message.Control)
 		message.Error = normalizeErrorPayload(message.Error)
 		message.Attachments = normalizeSessionMessageAttachments(message.Attachments, pure)
@@ -566,10 +563,6 @@ func (s *system) UpdateSessionTitle(ctx context.Context, roleID string, sessionI
 	return s.updateSessionTitle(ctx, roleSessionScope(roleID), sessionID, title)
 }
 
-func (s *system) UpdateGroupSessionTitle(ctx context.Context, groupID string, sessionID string, title string) (types.Session, error) {
-	return s.updateSessionTitle(ctx, groupSessionScope(groupID), sessionID, title)
-}
-
 func (s *system) UpdateWorkspaceSessionTitle(ctx context.Context, workspaceID string, roleID string, sessionID string, title string) (types.Session, error) {
 	return s.updateSessionTitle(ctx, workspaceSessionScope(workspaceID, roleID), sessionID, title)
 }
@@ -612,10 +605,6 @@ func normalizeSessionMetadata(metadata map[string]string) map[string]string {
 
 func (s *system) UpdateSessionMessage(ctx context.Context, roleID string, sessionID string, messageID string, patch types.SessionMessagePatch) (types.Message, error) {
 	return s.updateSessionMessage(ctx, roleSessionScope(roleID), sessionID, messageID, patch)
-}
-
-func (s *system) UpdateGroupSessionMessage(ctx context.Context, groupID string, sessionID string, messageID string, patch types.SessionMessagePatch) (types.Message, error) {
-	return s.updateSessionMessage(ctx, groupSessionScope(groupID), sessionID, messageID, patch)
 }
 
 func (s *system) UpdateWorkspaceSessionMessage(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string, patch types.SessionMessagePatch) (types.Message, error) {
@@ -668,10 +657,6 @@ func (s *system) DeleteSessionMessage(ctx context.Context, roleID string, sessio
 	return s.deleteSessionMessage(ctx, roleSessionScope(roleID), sessionID, messageID)
 }
 
-func (s *system) DeleteGroupSessionMessage(ctx context.Context, groupID string, sessionID string, messageID string) (types.Session, error) {
-	return s.deleteSessionMessage(ctx, groupSessionScope(groupID), sessionID, messageID)
-}
-
 func (s *system) DeleteWorkspaceSessionMessage(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string) (types.Session, error) {
 	return s.deleteSessionMessage(ctx, workspaceSessionScope(workspaceID, roleID), sessionID, messageID)
 }
@@ -719,10 +704,6 @@ func (s *system) deleteSessionMessage(ctx context.Context, scope sessionScope, s
 
 func (s *system) DeleteSessionMessageSubtree(ctx context.Context, roleID string, sessionID string, messageID string) (types.Session, error) {
 	return s.deleteSessionMessageSubtree(ctx, roleSessionScope(roleID), sessionID, messageID)
-}
-
-func (s *system) DeleteGroupSessionMessageSubtree(ctx context.Context, groupID string, sessionID string, messageID string) (types.Session, error) {
-	return s.deleteSessionMessageSubtree(ctx, groupSessionScope(groupID), sessionID, messageID)
 }
 
 func (s *system) DeleteWorkspaceSessionMessageSubtree(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string) (types.Session, error) {

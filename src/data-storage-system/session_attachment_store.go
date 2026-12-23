@@ -21,10 +21,6 @@ func (s *system) SaveSessionMessageAttachment(ctx context.Context, roleID string
 	return s.saveSessionMessageAttachment(ctx, roleSessionScope(roleID), sessionID, attachment)
 }
 
-func (s *system) SaveGroupSessionMessageAttachment(ctx context.Context, groupID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error) {
-	return s.saveSessionMessageAttachment(ctx, groupSessionScope(groupID), sessionID, attachment)
-}
-
 func (s *system) SaveWorkspaceSessionMessageAttachment(ctx context.Context, workspaceID string, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error) {
 	return s.saveSessionMessageAttachment(ctx, workspaceSessionScope(workspaceID, roleID), sessionID, attachment)
 }
@@ -145,17 +141,10 @@ func (s *system) sessionAttachmentImagePath(relPath string) (string, string, err
 		attachmentID = parts[6]
 		fileName = strings.TrimSpace(parts[7])
 	} else {
-		if parts[4] != "attachments" {
+		if parts[1] != "roles" || parts[4] != "attachments" {
 			return "", "", storageInvalid("session attachment image path is invalid", nil)
 		}
-		switch parts[1] {
-		case "roles":
-			scope = roleSessionScope(parts[2])
-		case "groups":
-			scope = groupSessionScope(parts[2])
-		default:
-			return "", "", storageInvalid("session attachment image path is invalid", nil)
-		}
+		scope = roleSessionScope(parts[2])
 		sessionID = parts[3]
 		attachmentID = parts[5]
 		fileName = strings.TrimSpace(parts[6])
@@ -194,9 +183,6 @@ func (s *system) sessionAttachmentDir(scope sessionScope, sessionID string, atta
 	if err != nil {
 		return "", err
 	}
-	if scope.Kind == sessionScopeGroup {
-		return s.paths.groupSessionAttachmentDir(scope.ID, sessionID, attachmentID)
-	}
 	if scope.Kind == sessionScopeWorkspace {
 		return s.paths.workspaceSessionAttachmentDir(scope.WorkspaceID, scope.RoleID, sessionID, attachmentID)
 	}
@@ -204,9 +190,6 @@ func (s *system) sessionAttachmentDir(scope sessionScope, sessionID string, atta
 }
 
 func sessionAttachmentRelPath(scope sessionScope, sessionID string, attachmentID string, fileName string) string {
-	if scope.Kind == sessionScopeGroup {
-		return filepath.ToSlash(filepath.Join("sessions", "groups", scope.ID, sessionID, "attachments", attachmentID, fileName))
-	}
 	if scope.Kind == sessionScopeWorkspace {
 		return filepath.ToSlash(filepath.Join("sessions", "workspaces", scope.WorkspaceID, scope.RoleID, sessionID, "attachments", attachmentID, fileName))
 	}

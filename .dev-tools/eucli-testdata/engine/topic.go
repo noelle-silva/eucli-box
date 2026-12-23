@@ -70,7 +70,6 @@ type SharedState struct {
 	ProviderIDs   []string
 	ModelGroupIDs []string
 	RoleIDs       []string
-	GroupIDs      []string
 	WorkspaceIDs  []string
 }
 

@@ -32,16 +32,12 @@ type StorageSystem interface {
 	ClaimAsyncToolResult(ctx context.Context, session types.Session, taskID string, runID string) (bool, error)
 	ReleaseAsyncToolResultClaim(ctx context.Context, session types.Session, taskID string, runID string) error
 	LoadSession(ctx context.Context, roleID string, sessionID string) (types.Session, error)
-	LoadGroupSession(ctx context.Context, groupID string, sessionID string) (types.Session, error)
 	LoadWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) (types.Session, error)
 	ListRoles(ctx context.Context) ([]types.RoleSummary, error)
-	ListChatGroups(ctx context.Context) ([]types.ChatGroupSummary, error)
 	ListWorkspaces(ctx context.Context) ([]types.WorkspaceSummary, error)
 	ListSessions(ctx context.Context, roleID string) ([]types.SessionSummary, error)
-	ListGroupSessions(ctx context.Context, groupID string) ([]types.SessionSummary, error)
 	ListWorkspaceSessions(ctx context.Context, workspaceID string, roleID string) ([]types.SessionSummary, error)
 	SaveSessionMessageAttachment(ctx context.Context, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error)
-	SaveGroupSessionMessageAttachment(ctx context.Context, groupID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error)
 	SaveWorkspaceSessionMessageAttachment(ctx context.Context, workspaceID string, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error)
 	LoadSessionAttachmentImage(ctx context.Context, relPath string) (string, error)
 	LoadSessionAttachmentPreviewImage(ctx context.Context, relPath string) (string, error)
@@ -107,7 +103,6 @@ type system struct {
 type runRecord struct {
 	runID       string
 	roleID      string
-	groupID     string
 	workspaceID string
 	state       types.RunState
 	session     types.Session

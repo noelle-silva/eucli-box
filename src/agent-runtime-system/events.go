@@ -171,10 +171,9 @@ func (s *system) Subscribe(ctx context.Context) (<-chan types.RunEvent, func(), 
 }
 
 // eventSource 是一条事件自带的身份：事件归属由事件源自带，不依赖运行记录是否仍在内存，
-// 因此运行记录可以安全回收，晚到的异步事件仍能确定自己的运行、群组与工作区。
+// 因此运行记录可以安全回收，晚到的异步事件仍能确定自己的运行与工作区。
 type eventSource struct {
 	runID       string
-	groupID     string
 	workspaceID string
 }
 
@@ -182,19 +181,19 @@ func eventSourceFromRecord(record *runRecord) eventSource {
 	if record == nil {
 		return eventSource{}
 	}
-	return eventSource{runID: record.runID, groupID: record.groupID, workspaceID: record.workspaceID}
+	return eventSource{runID: record.runID, workspaceID: record.workspaceID}
 }
 
 func eventSourceFromAsyncTask(task types.AsyncToolTask) eventSource {
-	return eventSource{runID: task.RunID, groupID: task.GroupID, workspaceID: task.WorkspaceID}
+	return eventSource{runID: task.RunID, workspaceID: task.WorkspaceID}
 }
 
 func eventSourceFromToolOutput(output toolOutputContext) eventSource {
-	return eventSource{runID: output.runID, groupID: output.groupID, workspaceID: output.workspaceID}
+	return eventSource{runID: output.runID, workspaceID: output.workspaceID}
 }
 
 func (s *system) publish(source eventSource, eventType string, payload any) {
-	event := types.RunEvent{ID: utils.NewID("event"), RunID: source.runID, GroupID: source.groupID, WorkspaceID: source.workspaceID, Type: eventType, Payload: payload, CreatedAt: time.Now().UTC()}
+	event := types.RunEvent{ID: utils.NewID("event"), RunID: source.runID, WorkspaceID: source.workspaceID, Type: eventType, Payload: payload, CreatedAt: time.Now().UTC()}
 	s.mu.Lock()
 	subs := make([]*eventSubscriber, 0, len(s.subscribers))
 	for sub := range s.subscribers {
@@ -315,13 +314,11 @@ func (s *system) publishAssistantMessageDelta(record *runRecord) {
 	payload := types.RunMessageDelta{
 		RunID:              record.runID,
 		RoleID:             record.roleID,
-		GroupID:            record.groupID,
 		WorkspaceID:        record.workspaceID,
 		SessionID:          record.session.ID,
 		MessageID:          mid,
 		ParentMessageID:    strings.TrimSpace(message.ParentMessageID),
 		BranchID:           strings.TrimSpace(message.BranchID),
-		SpeakerRoleID:      strings.TrimSpace(message.SpeakerRoleID),
 		MessageType:        strings.TrimSpace(message.Type),
 		MessageCreatedAt:   message.CreatedAt,
 		Stream:             record.stream,
@@ -380,7 +377,7 @@ func assistantReasoningSource(message types.Message) string {
 func (s *system) publishRunMessageUpdate(record *runRecord, eventType string, message types.Message) {
 	state, _ := s.getRunState(record.runID)
 	now := time.Now().UTC()
-	s.publish(eventSourceFromRecord(record), eventType, types.RunAssistantMessageUpdate{RunID: record.runID, RoleID: record.roleID, GroupID: record.groupID, WorkspaceID: record.workspaceID, SessionID: record.session.ID, Stream: record.stream, Status: state.Status, Reason: state.Reason, Retry: cloneRunRetryInfo(state.Retry), Error: cloneErrorPayload(state.Error), Message: cloneRunMessageSnapshot(message), CreatedAt: now})
+	s.publish(eventSourceFromRecord(record), eventType, types.RunAssistantMessageUpdate{RunID: record.runID, RoleID: record.roleID, WorkspaceID: record.workspaceID, SessionID: record.session.ID, Stream: record.stream, Status: state.Status, Reason: state.Reason, Retry: cloneRunRetryInfo(state.Retry), Error: cloneErrorPayload(state.Error), Message: cloneRunMessageSnapshot(message), CreatedAt: now})
 }
 
 // toolOutputContext 是工具实时输出广播所需的只读身份快照。
@@ -388,7 +385,6 @@ func (s *system) publishRunMessageUpdate(record *runRecord, eventType string, me
 type toolOutputContext struct {
 	runID       string
 	roleID      string
-	groupID     string
 	workspaceID string
 	sessionID   string
 	messageID   string
@@ -401,7 +397,6 @@ func toolOutputContextFromRun(record *runRecord) toolOutputContext {
 	return toolOutputContext{
 		runID:       record.runID,
 		roleID:      record.roleID,
-		groupID:     record.groupID,
 		workspaceID: record.workspaceID,
 		sessionID:   record.session.ID,
 		messageID:   strings.TrimSpace(record.activeAssistantID),
@@ -416,7 +411,6 @@ func (s *system) publishToolOutputUpdate(output toolOutputContext, entry toolRun
 	payload := types.ToolOutputUpdateEventPayload{
 		RunID:       output.runID,
 		RoleID:      output.roleID,
-		GroupID:     output.groupID,
 		WorkspaceID: output.workspaceID,
 		SessionID:   output.sessionID,
 		MessageID:   output.messageID,

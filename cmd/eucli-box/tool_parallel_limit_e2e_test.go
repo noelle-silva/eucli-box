@@ -95,7 +95,7 @@ func newParallelLimitE2EGateway(t *testing.T, root string) gateway.System {
 	gw, err := gateway.NewSystem(gateway.Config{
 		Addr:           "127.0.0.1:0",
 		SessionChanges: storage,
-	}, runtime, storage, storage, storage, provider, stubs, storage, storage, storage, stubs, stubs, stubs, stubs, records, storage, storage, storage)
+	}, runtime, storage, storage, provider, stubs, storage, storage, storage, stubs, stubs, stubs, stubs, records, storage, storage, storage)
 	if err != nil {
 		t.Fatalf("gateway.NewSystem() error = %v", err)
 	}

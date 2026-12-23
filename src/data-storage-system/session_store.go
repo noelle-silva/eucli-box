@@ -20,14 +20,6 @@ func (s *system) CreateSession(ctx context.Context, roleID string, title string)
 	return s.createSession(ctx, scope, title)
 }
 
-func (s *system) CreateGroupSession(ctx context.Context, groupID string, title string) (types.Session, error) {
-	scope, err := cleanSessionScope(groupSessionScope(groupID))
-	if err != nil {
-		return types.Session{}, err
-	}
-	return s.createSession(ctx, scope, title)
-}
-
 func (s *system) CreateWorkspaceSession(ctx context.Context, workspaceID string, roleID string, title string) (types.Session, error) {
 	scope, err := cleanSessionScope(workspaceSessionScope(workspaceID, roleID))
 	if err != nil {
@@ -47,13 +39,10 @@ func (s *system) createSession(ctx context.Context, scope sessionScope, title st
 		UpdatedAt:  now,
 		LastActive: now,
 	}
-	switch scope.Kind {
-	case sessionScopeGroup:
-		session.GroupID = scope.ID
-	case sessionScopeWorkspace:
+	if scope.Kind == sessionScopeWorkspace {
 		session.WorkspaceID = scope.WorkspaceID
 		session.RoleID = scope.RoleID
-	default:
+	} else {
 		session.RoleID = scope.ID
 	}
 	saved, err := s.persistSession(ctx, session, now)
@@ -256,10 +245,6 @@ func (s *system) UpdateSessionSettings(ctx context.Context, roleID string, sessi
 	return s.updateSessionSettings(ctx, roleSessionScope(roleID), sessionID, patch)
 }
 
-func (s *system) UpdateGroupSessionSettings(ctx context.Context, groupID string, sessionID string, patch types.SessionSettingsPatch) (types.Session, error) {
-	return s.updateSessionSettings(ctx, groupSessionScope(groupID), sessionID, patch)
-}
-
 func (s *system) UpdateWorkspaceSessionSettings(ctx context.Context, workspaceID string, roleID string, sessionID string, patch types.SessionSettingsPatch) (types.Session, error) {
 	return s.updateSessionSettings(ctx, workspaceSessionScope(workspaceID, roleID), sessionID, patch)
 }
@@ -302,10 +287,6 @@ func (s *system) UpdateSessionHookPrompt(ctx context.Context, roleID string, ses
 	return s.updateSessionHookPrompt(ctx, roleSessionScope(roleID), sessionID, selection)
 }
 
-func (s *system) UpdateGroupSessionHookPrompt(ctx context.Context, groupID string, sessionID string, selection types.HookPromptSelection) (types.Session, error) {
-	return s.updateSessionHookPrompt(ctx, groupSessionScope(groupID), sessionID, selection)
-}
-
 func (s *system) UpdateWorkspaceSessionHookPrompt(ctx context.Context, workspaceID string, roleID string, sessionID string, selection types.HookPromptSelection) (types.Session, error) {
 	return s.updateSessionHookPrompt(ctx, workspaceSessionScope(workspaceID, roleID), sessionID, selection)
 }
@@ -319,10 +300,6 @@ func (s *system) updateSessionHookPrompt(ctx context.Context, scope sessionScope
 
 func (s *system) UpdateSessionToolAuthorization(ctx context.Context, roleID string, sessionID string, toolID string, authorized bool) (types.Session, error) {
 	return s.updateSessionToolAuthorization(ctx, roleSessionScope(roleID), sessionID, toolID, authorized)
-}
-
-func (s *system) UpdateGroupSessionToolAuthorization(ctx context.Context, groupID string, sessionID string, toolID string, authorized bool) (types.Session, error) {
-	return s.updateSessionToolAuthorization(ctx, groupSessionScope(groupID), sessionID, toolID, authorized)
 }
 
 func (s *system) UpdateWorkspaceSessionToolAuthorization(ctx context.Context, workspaceID string, roleID string, sessionID string, toolID string, authorized bool) (types.Session, error) {
@@ -393,10 +370,6 @@ func (s *system) mutateSession(ctx context.Context, scope sessionScope, sessionI
 // 公开会话读取只持 scope 读锁做一次 ReadFile，解码与归一化全在锁外。
 func (s *system) LoadSession(ctx context.Context, roleID string, sessionID string) (types.Session, error) {
 	return s.loadSession(ctx, roleSessionScope(roleID), sessionID)
-}
-
-func (s *system) LoadGroupSession(ctx context.Context, groupID string, sessionID string) (types.Session, error) {
-	return s.loadSession(ctx, groupSessionScope(groupID), sessionID)
 }
 
 func (s *system) LoadWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) (types.Session, error) {
@@ -728,10 +701,6 @@ func (s *system) ListSessions(ctx context.Context, roleID string) ([]types.Sessi
 	return s.listSessions(ctx, roleSessionScope(roleID))
 }
 
-func (s *system) ListGroupSessions(ctx context.Context, groupID string) ([]types.SessionSummary, error) {
-	return s.listSessions(ctx, groupSessionScope(groupID))
-}
-
 func (s *system) ListWorkspaceSessions(ctx context.Context, workspaceID string, roleID string) ([]types.SessionSummary, error) {
 	return s.listSessions(ctx, workspaceSessionScope(workspaceID, roleID))
 }
@@ -771,10 +740,6 @@ func (s *system) listSessions(ctx context.Context, scope sessionScope) ([]types.
 
 func (s *system) DeleteSession(ctx context.Context, roleID string, sessionID string) error {
 	return s.removeSession(ctx, roleSessionScope(roleID), sessionID)
-}
-
-func (s *system) DeleteGroupSession(ctx context.Context, groupID string, sessionID string) error {
-	return s.removeSession(ctx, groupSessionScope(groupID), sessionID)
 }
 
 func (s *system) DeleteWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) error {
@@ -883,12 +848,8 @@ func (s *system) rollbackSessionDelete(ctx context.Context, scope sessionScope, 
 }
 
 func recycleOriginalID(scope sessionScope, sessionID string) string {
-	switch scope.Kind {
-	case sessionScopeGroup:
-		return "groups-" + scope.ID + "-" + sessionID
-	case sessionScopeWorkspace:
+	if scope.Kind == sessionScopeWorkspace {
 		return "workspaces-" + scope.WorkspaceID + "-" + scope.RoleID + "-" + sessionID
-	default:
-		return sessionID
 	}
+	return sessionID
 }

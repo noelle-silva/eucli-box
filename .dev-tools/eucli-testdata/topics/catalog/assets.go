@@ -18,12 +18,11 @@ const workspaceSVGIcon = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 6
 type avatarSet struct {
 	architect     string
 	docReviewer   string
-	group         string
 	workspaceIcon string
 }
 
-// buildAvatars 现场编码角色头像、群组头像与工作区图像图标。
-// 三者都必须是可以被存储层真实校验的合法 PNG data URL。
+// buildAvatars 现场编码角色头像与工作区图像图标。
+// 二者都必须是可以被存储层真实校验的合法 PNG data URL。
 func buildAvatars() (avatarSet, error) {
 	architect, err := pngDataURL(color.RGBA{R: 0x25, G: 0x63, B: 0xeb, A: 0xff})
 	if err != nil {
@@ -33,15 +32,11 @@ func buildAvatars() (avatarSet, error) {
 	if err != nil {
 		return avatarSet{}, fmt.Errorf("编码文档审校头像失败：%w", err)
 	}
-	group, err := pngDataURL(color.RGBA{R: 0xf5, G: 0x9e, B: 0x0b, A: 0xff})
-	if err != nil {
-		return avatarSet{}, fmt.Errorf("编码群组头像失败：%w", err)
-	}
 	workspaceIcon, err := pngDataURL(color.RGBA{R: 0x7c, G: 0x3a, B: 0xed, A: 0xff})
 	if err != nil {
 		return avatarSet{}, fmt.Errorf("编码工作区图像图标失败：%w", err)
 	}
-	return avatarSet{architect: architect, docReviewer: docReviewer, group: group, workspaceIcon: workspaceIcon}, nil
+	return avatarSet{architect: architect, docReviewer: docReviewer, workspaceIcon: workspaceIcon}, nil
 }
 
 // pngDataURL 现场编码一张纯色最小 PNG，并封装成 data URL。

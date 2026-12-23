@@ -195,7 +195,6 @@ type ToolAction struct {
 type ToolRunScope struct {
 	RunID       string `json:"runId,omitempty"`
 	RoleID      string `json:"roleId,omitempty"`
-	GroupID     string `json:"groupId,omitempty"`
 	WorkspaceID string `json:"workspaceId,omitempty"`
 	SessionID   string `json:"sessionId,omitempty"`
 }

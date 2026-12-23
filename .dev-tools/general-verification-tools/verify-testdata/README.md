@@ -33,7 +33,7 @@ go -C .dev-tools run ./general-verification-tools/verify-testdata -root ..
    同时断言两批次的主题计划、批次序号与基底实体幂等复用。
 4. **真机核验**：用生成器产出的 `accessKey` 启动业务端，逐项读取：
    - 启动画像访问钥匙与生成器 `accessKey` 一致；
-   - 供应商、角色、模型组、群组与工作区清单；
+   - 供应商、角色、模型组与工作区清单；
    - 长期访问 Key 列表包含 `baseEntities.accessKeyId`；
    - 占位符库、角色作用域提示词库与任务树；
    - 角色会话清单包含 rich-render 的 4 类高质量会话与增量注入的定制会话；

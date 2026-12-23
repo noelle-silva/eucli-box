@@ -146,18 +146,6 @@ func TestSessionChangeEventCarriesEverySessionFormLocation(t *testing.T) {
 	events, unsubscribe := subscribeSessionChanges(t, system)
 	defer unsubscribe()
 
-	groupSession, err := system.CreateGroupSession(ctx, "group-events", "group")
-	if err != nil {
-		t.Fatalf("CreateGroupSession() error = %v", err)
-	}
-	groupEvent := nextSessionChange(t, events)
-	if groupEvent.Location != types.GroupSessionLocation("group-events", groupSession.ID) {
-		t.Fatalf("group event location = %#v", groupEvent.Location)
-	}
-	if groupEvent.Version != 1 {
-		t.Fatalf("group event version = %d, want 1", groupEvent.Version)
-	}
-
 	workspaceSession, err := system.CreateWorkspaceSession(ctx, "workspace-events", "role-events", "workspace")
 	if err != nil {
 		t.Fatalf("CreateWorkspaceSession() error = %v", err)

@@ -13,6 +13,10 @@ import (
 const (
 	providerKindTavily    = "tavily"
 	providerKindAnySearch = "anysearch"
+	providerKindZhihu     = "zhihu"
+
+	zhihuSearchTypeSite   = "zhihu_search"
+	zhihuSearchTypeGlobal = "global_search"
 )
 
 type Config struct {
@@ -23,14 +27,16 @@ type Config struct {
 }
 
 type ProviderConfig struct {
-	ID               string `json:"id"`
-	Kind             string `json:"kind"`
-	Enabled          bool   `json:"enabled"`
-	Endpoint         string `json:"endpoint"`
-	APIKeyEnv        string `json:"apiKeyEnv,omitempty"`
-	APIKeyUserConfig string `json:"apiKeyUserConfig,omitempty"`
-	AnonymousAllowed bool   `json:"anonymousAllowed,omitempty"`
-	MaxResults       int    `json:"maxResults"`
+	ID                   string            `json:"id"`
+	Kind                 string            `json:"kind"`
+	Enabled              bool              `json:"enabled"`
+	Endpoint             string            `json:"endpoint"`
+	Endpoints            map[string]string `json:"endpoints,omitempty"`
+	APIKeyEnv            string            `json:"apiKeyEnv,omitempty"`
+	APIKeyUserConfig     string            `json:"apiKeyUserConfig,omitempty"`
+	AnonymousAllowed     bool              `json:"anonymousAllowed,omitempty"`
+	MaxResults           int               `json:"maxResults"`
+	SearchTypeMaxResults map[string]int    `json:"searchTypeMaxResults,omitempty"`
 }
 
 type LimitsConfig struct {
@@ -61,43 +67,15 @@ func normalizeConfig(config Config) (Config, error) {
 	if defaultProvider == "" {
 		return Config{}, fmt.Errorf("defaultProvider is required")
 	}
-	if config.Limits.DefaultMaxResults <= 0 {
-		return Config{}, fmt.Errorf("limits.defaultMaxResults must be greater than zero")
-	}
-	if config.Limits.MaxResults < config.Limits.DefaultMaxResults {
-		return Config{}, fmt.Errorf("limits.maxResults must be greater than or equal to limits.defaultMaxResults")
-	}
-	if config.Limits.MaxOutputChars <= 0 {
-		return Config{}, fmt.Errorf("limits.maxOutputChars must be greater than zero")
+	if err := validateLimitsConfig(config.Limits); err != nil {
+		return Config{}, err
 	}
 	seen := map[string]struct{}{}
 	defaultEnabled := false
 	for index := range config.Providers {
 		provider := &config.Providers[index]
-		provider.ID = strings.TrimSpace(provider.ID)
-		provider.Kind = strings.TrimSpace(provider.Kind)
-		provider.Endpoint = strings.TrimSpace(provider.Endpoint)
-		if provider.ID == "" {
-			return Config{}, fmt.Errorf("provider id is required")
-		}
-		if _, ok := seen[provider.ID]; ok {
-			return Config{}, fmt.Errorf("duplicate provider id %q", provider.ID)
-		}
-		seen[provider.ID] = struct{}{}
-		if provider.Kind != providerKindTavily && provider.Kind != providerKindAnySearch {
-			return Config{}, fmt.Errorf("provider %q kind %q is unsupported", provider.ID, provider.Kind)
-		}
-		if err := validateEndpoint(provider.ID, provider.Endpoint); err != nil {
+		if err := normalizeProviderConfig(provider, config.Limits, seen); err != nil {
 			return Config{}, err
-		}
-		if provider.MaxResults <= 0 {
-			provider.MaxResults = config.Limits.MaxResults
-		}
-		if provider.MaxResults > config.Limits.MaxResults {
-			return Config{}, fmt.Errorf("provider %q maxResults exceeds limits.maxResults", provider.ID)
-		}
-		if provider.Kind == providerKindTavily && strings.TrimSpace(provider.APIKeyEnv) == "" && strings.TrimSpace(provider.APIKeyUserConfig) == "" {
-			return Config{}, fmt.Errorf("provider %q must declare an API key source", provider.ID)
 		}
 		if provider.ID == defaultProvider && provider.Enabled {
 			defaultEnabled = true
@@ -107,6 +85,115 @@ func normalizeConfig(config Config) (Config, error) {
 		return Config{}, fmt.Errorf("defaultProvider %q must exist and be enabled", defaultProvider)
 	}
 	return config, nil
+}
+
+func validateLimitsConfig(limits LimitsConfig) error {
+	if limits.DefaultMaxResults <= 0 {
+		return fmt.Errorf("limits.defaultMaxResults must be greater than zero")
+	}
+	if limits.MaxResults < limits.DefaultMaxResults {
+		return fmt.Errorf("limits.maxResults must be greater than or equal to limits.defaultMaxResults")
+	}
+	if limits.MaxOutputChars <= 0 {
+		return fmt.Errorf("limits.maxOutputChars must be greater than zero")
+	}
+	return nil
+}
+
+func normalizeProviderConfig(provider *ProviderConfig, limits LimitsConfig, seen map[string]struct{}) error {
+	provider.ID = strings.TrimSpace(provider.ID)
+	provider.Kind = strings.TrimSpace(provider.Kind)
+	provider.Endpoint = strings.TrimSpace(provider.Endpoint)
+	if provider.ID == "" {
+		return fmt.Errorf("provider id is required")
+	}
+	if _, ok := seen[provider.ID]; ok {
+		return fmt.Errorf("duplicate provider id %q", provider.ID)
+	}
+	seen[provider.ID] = struct{}{}
+	if !isSupportedProviderKind(provider.Kind) {
+		return fmt.Errorf("provider %q kind %q is unsupported", provider.ID, provider.Kind)
+	}
+	if err := validateEndpoint(provider.ID, provider.Endpoint); err != nil {
+		return err
+	}
+	if provider.MaxResults <= 0 {
+		provider.MaxResults = limits.MaxResults
+	}
+	if provider.MaxResults > limits.MaxResults {
+		return fmt.Errorf("provider %q maxResults exceeds limits.maxResults", provider.ID)
+	}
+	if requiresAPIKeySource(provider.Kind) && strings.TrimSpace(provider.APIKeyEnv) == "" && strings.TrimSpace(provider.APIKeyUserConfig) == "" {
+		return fmt.Errorf("provider %q must declare an API key source", provider.ID)
+	}
+	if provider.Kind == providerKindZhihu {
+		return normalizeZhihuProvider(provider)
+	}
+	return nil
+}
+
+func isSupportedProviderKind(kind string) bool {
+	return kind == providerKindTavily || kind == providerKindAnySearch || kind == providerKindZhihu
+}
+
+func requiresAPIKeySource(kind string) bool {
+	return kind == providerKindTavily || kind == providerKindZhihu
+}
+
+func normalizeZhihuProvider(provider *ProviderConfig) error {
+	if provider.Endpoints == nil {
+		return fmt.Errorf("provider %q endpoints are required", provider.ID)
+	}
+	for _, searchType := range []string{zhihuSearchTypeSite, zhihuSearchTypeGlobal} {
+		endpoint := strings.TrimSpace(provider.Endpoints[searchType])
+		if endpoint == "" {
+			return fmt.Errorf("provider %q endpoint %q is required", provider.ID, searchType)
+		}
+		if err := validateZhihuEndpoint(provider.ID, searchType, endpoint); err != nil {
+			return err
+		}
+		provider.Endpoints[searchType] = endpoint
+	}
+	if provider.SearchTypeMaxResults == nil {
+		provider.SearchTypeMaxResults = map[string]int{}
+	}
+	defaults := map[string]int{
+		zhihuSearchTypeSite:   minInt(10, provider.MaxResults),
+		zhihuSearchTypeGlobal: minInt(20, provider.MaxResults),
+	}
+	for searchType, fallback := range defaults {
+		limit := provider.SearchTypeMaxResults[searchType]
+		if limit == 0 {
+			limit = fallback
+		}
+		if limit <= 0 || limit > provider.MaxResults {
+			return fmt.Errorf("provider %q searchTypeMaxResults[%q] must be between 1 and %d", provider.ID, searchType, provider.MaxResults)
+		}
+		provider.SearchTypeMaxResults[searchType] = limit
+	}
+	return nil
+}
+
+func validateZhihuEndpoint(providerID string, searchType string, endpoint string) error {
+	if isAbsoluteURL(endpoint) {
+		return validateEndpoint(providerID+" "+searchType, endpoint)
+	}
+	if !strings.HasPrefix(endpoint, "/") {
+		return fmt.Errorf("provider %q endpoint %q must be absolute URL or absolute path", providerID, searchType)
+	}
+	return nil
+}
+
+func isAbsoluteURL(value string) bool {
+	parsed, err := url.Parse(value)
+	return err == nil && parsed.Scheme != "" && parsed.Host != ""
+}
+
+func minInt(a int, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }
 
 func validateEndpoint(providerID string, endpoint string) error {

@@ -34,6 +34,7 @@ type searchRequest struct {
 	Zone                     string
 	Language                 string
 	Params                   map[string]any
+	ZhihuSearchType          string
 }
 
 func parseRequest(input types.ToolExecutionInput, config Config) (searchRequest, error) {
@@ -45,6 +46,9 @@ func parseRequest(input types.ToolExecutionInput, config Config) (searchRequest,
 		return searchRequest{}, err
 	}
 	if err := parseSearchFilters(input, &request); err != nil {
+		return searchRequest{}, err
+	}
+	if err := parseZhihuOptions(input, &request); err != nil {
 		return searchRequest{}, err
 	}
 	return request, nil
@@ -211,6 +215,35 @@ func parseSearchFilters(input types.ToolExecutionInput, request *searchRequest) 
 	request.Language = language
 	request.Params = params
 	return nil
+}
+
+// parseZhihuOptions 解析知乎供应商专有的搜索范围参数并归一化常见别名。
+func parseZhihuOptions(input types.ToolExecutionInput, request *searchRequest) error {
+	searchType, err := mergedString(input, "zhihuSearchType")
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(searchType) == "" {
+		searchType = zhihuSearchTypeSite
+	}
+	normalized, err := normalizeZhihuSearchType(searchType)
+	if err != nil {
+		return err
+	}
+	request.ZhihuSearchType = normalized
+	return nil
+}
+
+func normalizeZhihuSearchType(value string) (string, error) {
+	normalized := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(value), "-", "_"))
+	switch normalized {
+	case "zhihu", "site", "content", zhihuSearchTypeSite:
+		return zhihuSearchTypeSite, nil
+	case "global", "all", zhihuSearchTypeGlobal:
+		return zhihuSearchTypeGlobal, nil
+	default:
+		return "", fmt.Errorf("zhihuSearchType must be zhihu_search or global_search")
+	}
 }
 
 func mergedString(input types.ToolExecutionInput, key string) (string, error) {

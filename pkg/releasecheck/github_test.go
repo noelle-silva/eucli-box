@@ -56,7 +56,7 @@ func TestLatestCandidateRejectsMissingArtifactInIndex(t *testing.T) {
 	fixture := newGitHubFixture(t)
 	fixture.addIndexVersion(types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "context7"}, "0.1.2")
 	checker := fixture.checker(t)
-	if _, err := checker.LatestCandidate(context.Background(), types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "zhihu_search"}); err == nil {
+	if _, err := checker.LatestCandidate(context.Background(), types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "web_fetch"}); err == nil {
 		t.Fatal("LatestCandidate() for artifact missing in index error = nil")
 	}
 }

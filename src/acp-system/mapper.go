@@ -169,13 +169,13 @@ func formatResourceLinkBlock(block ContentBlock) string {
 // MapToolKind 把盒子工具名映射为标准 ACP ToolKind。
 func MapToolKind(toolName string) ToolKind {
 	switch strings.ToLower(strings.TrimSpace(toolName)) {
-	case "file_reader", "image_reader", "hypercortex_reader":
+	case "file_reader", "image_reader":
 		return ToolKindRead
-	case "file_editor", "hypercortex_writer":
+	case "file_editor":
 		return ToolKindEdit
 	case "shell_command":
 		return ToolKindExecute
-	case "web_search", "everything", "zhihu_search", "context7":
+	case "web_search", "everything", "context7":
 		return ToolKindSearch
 	case "web_fetch":
 		return ToolKindFetch

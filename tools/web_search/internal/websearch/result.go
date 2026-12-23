@@ -9,6 +9,9 @@ func formatContent(response searchResponse, request searchRequest) (string, bool
 	var builder strings.Builder
 	builder.WriteString("## Web Search Results\n\n")
 	fmt.Fprintf(&builder, "Provider: `%s`  \n", response.Provider)
+	if searchType, ok := response.Metadata["searchType"].(string); ok && strings.TrimSpace(searchType) != "" {
+		fmt.Fprintf(&builder, "Search Type: `%s`  \n", strings.TrimSpace(searchType))
+	}
 	fmt.Fprintf(&builder, "Query: `%s`\n\n", response.Query)
 	if strings.TrimSpace(response.Answer) != "" {
 		builder.WriteString("### Answer\n\n")
@@ -29,6 +32,15 @@ func formatContent(response searchResponse, request searchRequest) (string, bool
 		}
 		if result.Score != nil {
 			fmt.Fprintf(&builder, "   Score: %.4f\n", *result.Score)
+		}
+		if strings.TrimSpace(result.Author) != "" {
+			fmt.Fprintf(&builder, "   Author: %s\n", strings.TrimSpace(result.Author))
+		}
+		if result.HasEngagement {
+			fmt.Fprintf(&builder, "   Votes/Comments: %d / %d\n", result.VoteUpCount, result.CommentCount)
+		}
+		if strings.TrimSpace(result.EditTime) != "" {
+			fmt.Fprintf(&builder, "   Edit time: %s\n", strings.TrimSpace(result.EditTime))
 		}
 		if strings.TrimSpace(result.Snippet) != "" {
 			builder.WriteString("   ")

@@ -153,13 +153,10 @@ func TestMapToolKind(t *testing.T) {
 	}{
 		{toolName: "file_reader", want: ToolKindRead},
 		{toolName: "image_reader", want: ToolKindRead},
-		{toolName: "hypercortex_reader", want: ToolKindRead},
 		{toolName: "file_editor", want: ToolKindEdit},
-		{toolName: "hypercortex_writer", want: ToolKindEdit},
 		{toolName: "shell_command", want: ToolKindExecute},
 		{toolName: "web_search", want: ToolKindSearch},
 		{toolName: "everything", want: ToolKindSearch},
-		{toolName: "zhihu_search", want: ToolKindSearch},
 		{toolName: "context7", want: ToolKindSearch},
 		{toolName: "web_fetch", want: ToolKindFetch},
 		{toolName: "custom_plugin_tool", want: ToolKindOther},

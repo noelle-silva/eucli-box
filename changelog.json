@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.1.36",
+      "date": "2026-12-23",
+      "changes": [
+        "新增统一会话崩溃恢复机制，Windows 本地密钥改用原生 DPAPI 消除外部进程启动开销，并补齐自隔离多实例启动参数与 Linux 跨平台运行兼容"
+      ]
+    },
+    {
       "version": "0.1.35",
       "date": "2026-12-15",
       "changes": [

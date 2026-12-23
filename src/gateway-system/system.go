@@ -277,6 +277,12 @@ type RelaySystem interface {
 	HandleAnthropicMessages(w http.ResponseWriter, r *http.Request)
 }
 
+// ACPSystem 是 ACP 兼容子系统（acp-system）的网关视图：
+// 网关只负责业务身份鉴权、长期连接托管与 WebSocket 升级，协议处理全部归 ACP 子系统。
+type ACPSystem interface {
+	ServeWebSocket(ctx context.Context, conn *websocket.Conn) error
+}
+
 // AccessSystem 是业务端长期访问能力的网关视图：
 // 长期端口与长期 Key 的 CRUD 以及长期 Key 核对；API 中转密钥的 CRUD 与核对。
 type AccessSystem interface {
@@ -316,6 +322,7 @@ type Config struct {
 	WriteTimeout   time.Duration
 	Access         AccessSystem
 	Relay          RelaySystem
+	ACP            ACPSystem
 	InstallSources map[string]InstallSourceSystem
 	SessionChanges SessionChangeSource
 }
@@ -339,6 +346,7 @@ type system struct {
 	sessionChanges SessionChangeSource
 	access         AccessSystem
 	relay          RelaySystem
+	acp            ACPSystem
 	mux            *http.ServeMux
 	server         *http.Server
 	upgrader       websocket.Upgrader
@@ -451,6 +459,7 @@ func NewSystem(config Config, runtime RuntimeSystem, roles RoleSystem, workspace
 		systemPlugins:  systemPlugins,
 		access:         config.Access,
 		relay:          config.Relay,
+		acp:            config.ACP,
 		mux:            http.NewServeMux(),
 		upgrader:       websocket.Upgrader{CheckOrigin: func(r *http.Request) bool { return true }},
 		connections:    map[*websocket.Conn]struct{}{},

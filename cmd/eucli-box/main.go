@@ -29,6 +29,7 @@ import (
 	"eucli-box/pkg/serviceprofile"
 	"eucli-box/pkg/types"
 	accesssystem "eucli-box/src/access-system"
+	acpsystem "eucli-box/src/acp-system"
 	agentruntime "eucli-box/src/agent-runtime-system"
 	aiassist "eucli-box/src/ai-assist-system"
 	apirelay "eucli-box/src/api-relay-system"
@@ -58,6 +59,9 @@ type cliOptions struct {
 	instance      string
 	port          string
 	secretKeyPath string
+	acp           bool
+	acpURL        string
+	acpKey        string
 }
 
 func parseCLIOptions(args []string, stderr io.Writer) (cliOptions, bool, error) {
@@ -67,6 +71,9 @@ func parseCLIOptions(args []string, stderr io.Writer) (cliOptions, bool, error) 
 	instance := flags.String("instance", "", "当前实例标识，记录在启动日志中（可用 "+envInstance+" 覆盖）")
 	port := flags.String("port", "", "覆盖网关监听端口（1-65535，或 0 表示由系统动态分配空闲端口；可用 "+envPort+" 覆盖）")
 	secretKeyPath := flags.String("secret-key-path", "", "非 Windows 平台本地主密钥文件的绝对路径（可用 "+envSecretKeyPath+" 覆盖）")
+	acpMode := flags.Bool("acp", false, "以 ACP stdio 桥接模式启动，连接已运行的单实例 eucli-box 服务")
+	acpURL := flags.String("acp-url", "", "ACP 模式目标主服务地址（HTTP/WS URL，可用 "+envACPURL+" 覆盖；留空时读取 service-profile.json）")
+	acpKey := flags.String("acp-key", "", "ACP 模式目标主服务访问密钥（可用 "+envACPKey+" 覆盖；留空时读取 service-profile.json）")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return cliOptions{}, true, nil
@@ -81,6 +88,9 @@ func parseCLIOptions(args []string, stderr io.Writer) (cliOptions, bool, error) 
 		instance:      strings.TrimSpace(*instance),
 		port:          strings.TrimSpace(*port),
 		secretKeyPath: strings.TrimSpace(*secretKeyPath),
+		acp:           *acpMode,
+		acpURL:        strings.TrimSpace(*acpURL),
+		acpKey:        strings.TrimSpace(*acpKey),
 	}, false, nil
 }
 
@@ -100,6 +110,10 @@ func main() {
 func run(opts cliOptions) (runErr error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if opts.acp {
+		log.SetOutput(os.Stderr)
+		return runACPRelay(ctx, opts, os.Stdin, os.Stdout, os.Getenv)
+	}
 	boxRelease, err := boxrelease.Load()
 	if err != nil {
 		return fmt.Errorf("load eucli-box release metadata: %w", err)
@@ -398,6 +412,7 @@ type coreSystems struct {
 	systemPlugins systemplugin.System
 	placeholders  placeholdersystem.System
 	runtime       agentruntime.System
+	acp           acpsystem.System
 	assist        aiassist.System
 	releaseSource releasesourcesystem.System
 }
@@ -480,6 +495,15 @@ func startCoreSystems(ctx context.Context, networkSystem networkrequest.System, 
 	}
 	log.Printf("[10/13] agent-runtime-system    ✓")
 
+	if systems.acp, err = acpsystem.NewSystem(acpsystem.Config{
+		AgentName:    "eucli-box",
+		AgentTitle:   "Eucli Box",
+		AgentVersion: boxRelease.Version,
+	}, systems.runtime, storageSystem, systems.roles, storageSystem, systems.provider); err != nil {
+		return nil, fmt.Errorf("start acp system: %w", err)
+	}
+	log.Printf("[10.5/13] acp-system            ✓")
+
 	if systems.assist, err = aiassist.NewSystem(aiassist.Config{}, storageSystem, systems.provider); err != nil {
 		return nil, fmt.Errorf("start ai assist system: %w", err)
 	}
@@ -529,6 +553,7 @@ func startGateway(dataDir string, portOverride *int, ephemeralPort bool, boxVers
 		BoxVersion:     boxVersion,
 		Access:         accessSystem,
 		Relay:          systems.relay,
+		ACP:            systems.acp,
 		SessionChanges: systems.storage,
 		InstallSources: map[string]gateway.InstallSourceSystem{
 			types.ReleaseArtifactKindTool:   install.toolState,

@@ -24,25 +24,45 @@ type searchResponse struct {
 }
 
 type searchResult struct {
-	Title   string
-	URL     string
-	Snippet string
-	Content string
-	Score   *float64
+	Title         string
+	URL           string
+	Author        string
+	Snippet       string
+	Content       string
+	EditTime      string
+	Score         *float64
+	HasEngagement bool
+	VoteUpCount   int
+	CommentCount  int
 }
 
 func callProvider(ctx context.Context, network networkrequest.System, provider ProviderConfig, request searchRequest, input types.ToolExecutionInput) (searchResponse, error) {
-	if request.MaxResults > provider.MaxResults {
-		return searchResponse{}, fmt.Errorf("maxResults must be between 1 and %d for provider %q", provider.MaxResults, provider.ID)
+	maxResults := providerMaxResults(provider, request)
+	if request.MaxResults > maxResults {
+		if provider.Kind == providerKindZhihu {
+			return searchResponse{}, fmt.Errorf("maxResults must be between 1 and %d for provider %q (%s)", maxResults, provider.ID, request.ZhihuSearchType)
+		}
+		return searchResponse{}, fmt.Errorf("maxResults must be between 1 and %d for provider %q", maxResults, provider.ID)
 	}
 	switch provider.Kind {
 	case providerKindTavily:
 		return callTavily(ctx, network, provider, request, input)
 	case providerKindAnySearch:
 		return callAnySearch(ctx, network, provider, request, input)
+	case providerKindZhihu:
+		return callZhihu(ctx, network, provider, request, input)
 	default:
 		return searchResponse{}, fmt.Errorf("provider %q kind %q is unsupported", provider.ID, provider.Kind)
 	}
+}
+
+func providerMaxResults(provider ProviderConfig, request searchRequest) int {
+	if provider.Kind == providerKindZhihu {
+		if limit, ok := provider.SearchTypeMaxResults[request.ZhihuSearchType]; ok && limit > 0 {
+			return limit
+		}
+	}
+	return provider.MaxResults
 }
 
 func doJSONRequest(ctx context.Context, network networkrequest.System, provider ProviderConfig, request searchRequest, headers map[string]string, payload any) ([]byte, int, int64, error) {

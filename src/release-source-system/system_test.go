@@ -65,7 +65,7 @@ func TestListCandidatesComparesInstalledFacts(t *testing.T) {
 			types.ReleaseArtifactKindTool: {
 				{Artifact: types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "context7"}, Candidate: candidate(types.ReleaseArtifactKindTool, "context7", "0.1.2")},
 				{Artifact: types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "web_search"}, Candidate: candidate(types.ReleaseArtifactKindTool, "web_search", "0.1.9")},
-				{Artifact: types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "zhihu_search"}, FailureReason: "官方索引没有该发布物的正式版本"},
+				{Artifact: types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "web_fetch"}, FailureReason: "官方索引没有该发布物的正式版本"},
 			},
 		},
 	})
@@ -84,9 +84,9 @@ func TestListCandidatesComparesInstalledFacts(t *testing.T) {
 	if webSearch.UpdateAvailable {
 		t.Fatalf("web_search = %#v", webSearch)
 	}
-	zhihu := findCandidate(t, list, types.ReleaseArtifactKindTool, "zhihu_search")
-	if zhihu.Status != types.ReleaseCandidateStatusFailed || zhihu.FailureReason == "" {
-		t.Fatalf("zhihu = %#v", zhihu)
+	webFetch := findCandidate(t, list, types.ReleaseArtifactKindTool, "web_fetch")
+	if webFetch.Status != types.ReleaseCandidateStatusFailed || webFetch.FailureReason == "" {
+		t.Fatalf("webFetch = %#v", webFetch)
 	}
 }
 

@@ -59,7 +59,7 @@ go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
 
 - **数据目录进程锁**：`pkg/localrun` 在 Linux/Unix 上采用 `flock` 非阻塞独占锁，双开冲突报错与 Windows 保持一致（`LOCAL_BOX_DATA_IN_USE`）。
 - **本地密钥保护**：`src/access-system` 在 Windows 保持 DPAPI `CurrentUser` 加密；在 Linux/非 Windows 上使用当前用户 `0600` 独占主密钥文件（默认 `$XDG_CONFIG_HOME/eucli-box/secret.key` 或 `~/.config/eucli-box/secret.key`，可通过 `-secret-key-path` 或环境变量 `EUCLI_BOX_SECRET_KEY_PATH` 指定；显式传入独立 `-data-dir` / `EUCLI_BOX_DATA_DIR` 时自动收口到 `<dataDir>/secret.key`）配合 AES-256-GCM 认证加密，不退回明文。
-- **平台边界**：内核、15 个 AI 工具、3 个系统插件、完整隔离自检器（`verify-isolation`）及除工具商店更新外的全部真实实例验收均零外部依赖、支持 Windows / Linux 双端本机与云端 CI 直接运行；官方商店成品发布（`common/releaseartifact`）与 `verify-tool-plugin-update` 当前仍面向 `windows-x64`。
+- **平台边界**：内核、11 个 AI 工具、3 个系统插件、完整隔离自检器（`verify-isolation`）及除工具商店更新外的全部真实实例验收均零外部依赖、支持 Windows / Linux 双端本机与云端 CI 直接运行；官方商店成品发布（`common/releaseartifact`）与 `verify-tool-plugin-update` 当前仍面向 `windows-x64`。
 
 ## 双平台云端 CI 与分支协作流
 

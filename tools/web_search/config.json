@@ -21,6 +21,24 @@
       "apiKeyUserConfig": "anysearchApiKey",
       "anonymousAllowed": true,
       "maxResults": 100
+    },
+    {
+      "id": "zhihu",
+      "kind": "zhihu",
+      "enabled": true,
+      "endpoint": "https://developer.zhihu.com",
+      "endpoints": {
+        "zhihu_search": "/api/v1/content/zhihu_search",
+        "global_search": "/api/v1/content/global_search"
+      },
+      "apiKeyEnv": "ZHIHU_ACCESS_SECRET",
+      "apiKeyUserConfig": "zhihuAccessSecret",
+      "anonymousAllowed": false,
+      "maxResults": 20,
+      "searchTypeMaxResults": {
+        "zhihu_search": 10,
+        "global_search": 20
+      }
     }
   ],
   "limits": {

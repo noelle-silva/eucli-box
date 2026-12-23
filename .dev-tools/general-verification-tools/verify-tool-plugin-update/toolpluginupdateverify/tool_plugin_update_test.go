@@ -1138,7 +1138,7 @@ func TestToolPluginUpdate(t *testing.T) {
 	server := newToolPluginUpdateServer(t)
 	makeToolCandidate(t, server, "context7", "0.1.0", false, false)
 	makePluginCandidate(t, server, "time-plugin", "0.1.0", onDemandPluginHosting(), false, false)
-	makeToolCandidate(t, server, "zhihu_search", "0.1.0", false, true)
+	makeToolCandidate(t, server, "web_fetch", "0.1.0", false, true)
 	makeToolCandidate(t, server, "web_search", "0.1.0", false, false)
 	makePluginCandidate(t, server, "weather-plugin", "0.1.0", residentPluginHosting(), false, false)
 
@@ -1261,12 +1261,12 @@ func TestToolPluginUpdate(t *testing.T) {
 	compareDirSnapshots(t, "插件长期数据", pluginDataBefore, pluginDataAfter)
 
 	// 步骤 10：不适用工具和不适用插件在下载前拒绝。
-	status, payload = box.call(http.MethodPost, "/api/tools/zhihu_search/install", "{}")
+	status, payload = box.call(http.MethodPost, "/api/tools/web_fetch/install", "{}")
 	state = box.dataJSON(status, payload)
 	if state["status"] != types.ArtifactStatusBlocked || state["error"].(map[string]any)["code"] != types.ArtifactErrorCompatibility {
 		t.Fatalf("不适用工具状态 = %#v", state)
 	}
-	if count := server.archiveRequestCount(types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "zhihu_search"}, "0.1.0"); count != 0 {
+	if count := server.archiveRequestCount(types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "web_fetch"}, "0.1.0"); count != 0 {
 		t.Fatalf("不适用工具候选发生 %d 次下载", count)
 	}
 	makePluginCandidate(t, server, "system-info-plugin", "0.1.0", onDemandPluginHosting(), false, true)
@@ -1278,7 +1278,7 @@ func TestToolPluginUpdate(t *testing.T) {
 	if count := server.archiveRequestCount(types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindPlugin, ID: "system-info-plugin"}, "0.1.0"); count != 0 {
 		t.Fatalf("不适用插件候选发生 %d 次下载", count)
 	}
-	if _, err := os.Stat(filepath.Join(programRoot, "ai-tools", "zhihu_search", "work")); err == nil {
+	if _, err := os.Stat(filepath.Join(programRoot, "ai-tools", "web_fetch", "work")); err == nil {
 		t.Fatal("不适用工具产生了下载工作区")
 	}
 

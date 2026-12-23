@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.3.0",
+      "date": "2026-12-23",
+      "changes": [
+        "并入知乎开放平台搜索能力，新增 zhihu 供应商与 zhihuSearchType 站内/全局搜索范围参数，并支持 zhihuAccessSecret 与环境变量配置。"
+      ]
+    },
+    {
       "version": "0.2.1",
       "date": "2026-10-07",
       "changes": [

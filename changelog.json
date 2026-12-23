@@ -2,6 +2,13 @@
   "schemaVersion": 1,
   "entries": [
     {
+      "version": "0.1.37",
+      "date": "2026-12-23",
+      "changes": [
+        "接入统一总索引仓 eucli-box-series-release 并完成工具与插件源码仓库拆分"
+      ]
+    },
+    {
       "version": "0.1.36",
       "date": "2026-12-23",
       "changes": [

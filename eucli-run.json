@@ -10,6 +10,7 @@
       }
     },
     "test": "go test ./pkg/... ./src/... ./cmd/... ./internal/...",
+    "dev-preview": "go -C .dev-tools run ./dev-preview -root ..",
     "version-check": "go -C .dev-tools run ./eucli-version -root .. -target eucli-box",
     "atom-static-lint": "go -C .dev-tools run ./general-verification-tools/verify-static-lint -root ..",
     "atom-secret-scan": "go -C .dev-tools run ./general-verification-tools/verify-secret-scan -root ..",

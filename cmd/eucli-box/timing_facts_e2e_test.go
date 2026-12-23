@@ -316,7 +316,7 @@ func startTimingE2EStack(t *testing.T, dataDir string, toolBodiesRoot string) *t
 	gw, err := gateway.NewSystem(gateway.Config{
 		Addr:           "127.0.0.1:0",
 		SessionChanges: storage,
-	}, rt, storage, storage, storage, provider, tools, storage, storage, storage, placeholders, stubs, stubs, stubs, records, storage, storage, storage)
+	}, rt, storage, storage, provider, tools, storage, storage, storage, placeholders, stubs, stubs, stubs, records, storage, storage, storage)
 	if err != nil {
 		t.Fatalf("gateway.NewSystem: %v", err)
 	}

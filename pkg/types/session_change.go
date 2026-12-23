@@ -20,7 +20,6 @@ type SessionLocationKind string
 
 const (
 	SessionLocationRole      SessionLocationKind = "role"
-	SessionLocationGroup     SessionLocationKind = "group"
 	SessionLocationWorkspace SessionLocationKind = "workspace"
 )
 
@@ -28,17 +27,12 @@ const (
 type SessionLocation struct {
 	Kind        SessionLocationKind `json:"kind"`
 	RoleID      string              `json:"roleId,omitempty"`
-	GroupID     string              `json:"groupId,omitempty"`
 	WorkspaceID string              `json:"workspaceId,omitempty"`
 	SessionID   string              `json:"sessionId"`
 }
 
 func RoleSessionLocation(roleID string, sessionID string) SessionLocation {
 	return SessionLocation{Kind: SessionLocationRole, RoleID: strings.TrimSpace(roleID), SessionID: strings.TrimSpace(sessionID)}
-}
-
-func GroupSessionLocation(groupID string, sessionID string) SessionLocation {
-	return SessionLocation{Kind: SessionLocationGroup, GroupID: strings.TrimSpace(groupID), SessionID: strings.TrimSpace(sessionID)}
 }
 
 func WorkspaceSessionLocation(workspaceID string, roleID string, sessionID string) SessionLocation {
@@ -49,28 +43,18 @@ func WorkspaceSessionLocation(workspaceID string, roleID string, sessionID strin
 func SessionLocationFromSession(session Session) (SessionLocation, error) {
 	sessionID := strings.TrimSpace(session.ID)
 	roleID := strings.TrimSpace(session.RoleID)
-	groupID := strings.TrimSpace(session.GroupID)
 	workspaceID := strings.TrimSpace(session.WorkspaceID)
-	switch {
-	case groupID != "":
-		if roleID != "" || workspaceID != "" {
-			return SessionLocation{}, fmt.Errorf("session cannot belong to both group and role or workspace")
-		}
-		location := GroupSessionLocation(groupID, sessionID)
-		return location, location.Validate()
-	case workspaceID != "":
+	if workspaceID != "" {
 		location := WorkspaceSessionLocation(workspaceID, roleID, sessionID)
 		return location, location.Validate()
-	default:
-		location := RoleSessionLocation(roleID, sessionID)
-		return location, location.Validate()
 	}
+	location := RoleSessionLocation(roleID, sessionID)
+	return location, location.Validate()
 }
 
 // Validate 要求定位形态与字段完全匹配：不缺字段，也不夹带其他形态的字段。
 func (location SessionLocation) Validate() error {
 	roleID := strings.TrimSpace(location.RoleID)
-	groupID := strings.TrimSpace(location.GroupID)
 	workspaceID := strings.TrimSpace(location.WorkspaceID)
 	sessionID := strings.TrimSpace(location.SessionID)
 	if sessionID == "" {
@@ -81,15 +65,8 @@ func (location SessionLocation) Validate() error {
 		if roleID == "" {
 			return fmt.Errorf("role session location requires role id")
 		}
-		if groupID != "" || workspaceID != "" {
-			return fmt.Errorf("role session location cannot carry group or workspace id")
-		}
-	case SessionLocationGroup:
-		if groupID == "" {
-			return fmt.Errorf("group session location requires group id")
-		}
-		if roleID != "" || workspaceID != "" {
-			return fmt.Errorf("group session location cannot carry role or workspace id")
+		if workspaceID != "" {
+			return fmt.Errorf("role session location cannot carry workspace id")
 		}
 	case SessionLocationWorkspace:
 		if workspaceID == "" {
@@ -97,9 +74,6 @@ func (location SessionLocation) Validate() error {
 		}
 		if roleID == "" {
 			return fmt.Errorf("workspace session location requires role id")
-		}
-		if groupID != "" {
-			return fmt.Errorf("workspace session location cannot carry group id")
 		}
 	default:
 		return fmt.Errorf("session location kind is invalid: %s", location.Kind)

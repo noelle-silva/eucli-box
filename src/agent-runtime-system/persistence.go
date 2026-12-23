@@ -309,11 +309,6 @@ func sameRunTarget(left *runRecord, right *runRecord) bool {
 	if left == nil || right == nil {
 		return false
 	}
-	leftGroupID := strings.TrimSpace(left.groupID)
-	rightGroupID := strings.TrimSpace(right.groupID)
-	if leftGroupID != "" || rightGroupID != "" {
-		return leftGroupID != "" && leftGroupID == rightGroupID
-	}
 	leftWorkspaceID := strings.TrimSpace(left.workspaceID)
 	rightWorkspaceID := strings.TrimSpace(right.workspaceID)
 	if leftWorkspaceID != "" || rightWorkspaceID != "" {

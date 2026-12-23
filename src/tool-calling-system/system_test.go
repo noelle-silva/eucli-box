@@ -702,7 +702,6 @@ type fakeToolStorage struct {
 	tools         map[string]types.ToolDefinition
 	workspaces    map[string]types.Workspace
 	roles         map[string]types.Role
-	groups        map[string]types.ChatGroup
 	sessions      map[string]types.Session
 	attachments   map[string]types.RunAttachment
 	images        map[string]string
@@ -710,7 +709,7 @@ type fakeToolStorage struct {
 }
 
 func newFakeToolStorage() *fakeToolStorage {
-	return &fakeToolStorage{tools: map[string]types.ToolDefinition{}, workspaces: map[string]types.Workspace{}, roles: map[string]types.Role{}, groups: map[string]types.ChatGroup{}, sessions: map[string]types.Session{}, attachments: map[string]types.RunAttachment{}, images: map[string]string{}}
+	return &fakeToolStorage{tools: map[string]types.ToolDefinition{}, workspaces: map[string]types.Workspace{}, roles: map[string]types.Role{}, sessions: map[string]types.Session{}, attachments: map[string]types.RunAttachment{}, images: map[string]string{}}
 }
 
 func (f *fakeToolStorage) SaveTool(ctx context.Context, tool types.ToolDefinition) error {
@@ -801,23 +800,7 @@ func (f *fakeToolStorage) ListRoles(ctx context.Context) ([]types.RoleSummary, e
 	return out, nil
 }
 
-func (f *fakeToolStorage) LoadChatGroup(ctx context.Context, groupID string) (types.ChatGroup, error) {
-	group, ok := f.groups[groupID]
-	if !ok {
-		return types.ChatGroup{}, errors.New("group missing")
-	}
-	return group, nil
-}
-
 func (f *fakeToolStorage) LoadSession(ctx context.Context, roleID string, sessionID string) (types.Session, error) {
-	session, ok := f.sessions[sessionID]
-	if !ok {
-		return types.Session{}, errors.New("session missing")
-	}
-	return session, nil
-}
-
-func (f *fakeToolStorage) LoadGroupSession(ctx context.Context, groupID string, sessionID string) (types.Session, error) {
 	session, ok := f.sessions[sessionID]
 	if !ok {
 		return types.Session{}, errors.New("session missing")
@@ -837,10 +820,6 @@ func (f *fakeToolStorage) UpdateSessionToolAuthorization(ctx context.Context, ro
 	return f.updateSessionToolAuthorization(sessionID, toolID, authorized)
 }
 
-func (f *fakeToolStorage) UpdateGroupSessionToolAuthorization(ctx context.Context, groupID string, sessionID string, toolID string, authorized bool) (types.Session, error) {
-	return f.updateSessionToolAuthorization(sessionID, toolID, authorized)
-}
-
 func (f *fakeToolStorage) UpdateWorkspaceSessionToolAuthorization(ctx context.Context, workspaceID string, roleID string, sessionID string, toolID string, authorized bool) (types.Session, error) {
 	return f.updateSessionToolAuthorization(sessionID, toolID, authorized)
 }
@@ -857,10 +836,6 @@ func (f *fakeToolStorage) updateSessionToolAuthorization(sessionID string, toolI
 
 func (f *fakeToolStorage) SaveSessionMessageAttachment(ctx context.Context, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error) {
 	return f.saveAttachment("roles", roleID, sessionID, attachment)
-}
-
-func (f *fakeToolStorage) SaveGroupSessionMessageAttachment(ctx context.Context, groupID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error) {
-	return f.saveAttachment("groups", groupID, sessionID, attachment)
 }
 
 func (f *fakeToolStorage) SaveWorkspaceSessionMessageAttachment(ctx context.Context, workspaceID string, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error) {

@@ -145,12 +145,12 @@ func TestAsyncTaskUpdateCarriesOwnIdentity(t *testing.T) {
 	}
 	defer unsubscribe()
 
-	task := types.AsyncToolTask{ID: "async-1", RunID: "run-gone", GroupID: "group-1", WorkspaceID: "ws-1", Status: types.AsyncToolTaskStatusSucceeded}
+	task := types.AsyncToolTask{ID: "async-1", RunID: "run-gone", WorkspaceID: "ws-1", Status: types.AsyncToolTaskStatusSucceeded}
 	runtime.publishAsyncToolTaskUpdate(task)
 
 	select {
 	case event := <-events:
-		if event.RunID != "run-gone" || event.GroupID != "group-1" || event.WorkspaceID != "ws-1" {
+		if event.RunID != "run-gone" || event.WorkspaceID != "ws-1" {
 			t.Fatalf("event identity = %#v", event)
 		}
 	case <-time.After(2 * time.Second):

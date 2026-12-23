@@ -176,7 +176,6 @@ const (
 	SessionStateKeySessionMessageCount  = "session-message-count"
 	SessionStateKeySessionTokenEstimate = "session-token-estimate"
 	SessionStateKeyRoleName             = "role-name"
-	SessionStateKeyGroupName            = "group-name"
 	SessionStateKeyWorkspaceName        = "workspace-name"
 )
 

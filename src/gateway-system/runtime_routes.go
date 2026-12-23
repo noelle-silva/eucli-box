@@ -65,7 +65,6 @@ func (s *system) handleListAsyncToolTasks(w http.ResponseWriter, r *http.Request
 	values := r.URL.Query()
 	query := types.AsyncToolTaskQuery{
 		RoleID:      strings.TrimSpace(values.Get("roleId")),
-		GroupID:     strings.TrimSpace(values.Get("groupId")),
 		WorkspaceID: strings.TrimSpace(values.Get("workspaceId")),
 		SessionID:   strings.TrimSpace(values.Get("sessionId")),
 	}

@@ -630,7 +630,7 @@ func TestSessionSettingsRoute(t *testing.T) {
 	}
 }
 
-func TestGroupAndWorkspaceSessionSettingsRoutes(t *testing.T) {
+func TestWorkspaceSessionSettingsRoutes(t *testing.T) {
 	now := time.Now().UTC()
 	for _, test := range []struct {
 		name       string
@@ -638,12 +638,6 @@ func TestGroupAndWorkspaceSessionSettingsRoutes(t *testing.T) {
 		storageKey string
 		session    types.Session
 	}{
-		{
-			name:       "group",
-			path:       "/api/groups/group-1/sessions/session-1/settings",
-			storageKey: "groups/group-1/session-1",
-			session:    types.Session{ID: "session-1", GroupID: "group-1", Title: "Group chat", Status: string(types.RunStatusCreated), Metadata: map[string]string{"custom": "keep"}, CreatedAt: now, UpdatedAt: now, LastActive: now},
-		},
 		{
 			name:       "workspace",
 			path:       "/api/workspaces/workspace-1/roles/role-1/sessions/session-1/settings",
@@ -1029,7 +1023,7 @@ func newTestGateway(t *testing.T, fakes *gatewayFakes) System {
 // 需要特殊配置（例如固定 Key、安装来源）的用例走这里，其余用例仍用 newTestGateway 拿默认配置。
 func newTestGatewayWithConfig(t *testing.T, fakes *gatewayFakes, config Config) System {
 	t.Helper()
-	system, err := NewSystem(config, fakes.runtime, fakes.roles, fakes.groups, fakes.workspaces, fakes.providers, fakes.tools, fakes.sessions, fakes.stickers, fakes.hooks, fakes.placeholders, fakes.systemPlugins, fakes.assist, fakes.releaseSource, fakes.requestRecords, fakes.promptLibraries, fakes.promptFolders, fakes.taskTrees)
+	system, err := NewSystem(config, fakes.runtime, fakes.roles, fakes.workspaces, fakes.providers, fakes.tools, fakes.sessions, fakes.stickers, fakes.hooks, fakes.placeholders, fakes.systemPlugins, fakes.assist, fakes.releaseSource, fakes.requestRecords, fakes.promptLibraries, fakes.promptFolders, fakes.taskTrees)
 	if err != nil {
 		t.Fatalf("NewSystem() error = %v", err)
 	}
@@ -1039,7 +1033,6 @@ func newTestGatewayWithConfig(t *testing.T, fakes *gatewayFakes, config Config) 
 type gatewayFakes struct {
 	runtime             *fakeGatewayRuntime
 	roles               *fakeGatewayRoles
-	groups              *fakeGatewayGroups
 	workspaces          *fakeGatewayWorkspaces
 	providers           *fakeGatewayProviders
 	tools               *fakeGatewayTools
@@ -1062,7 +1055,7 @@ type gatewayFakes struct {
 
 func newGatewayFakes() *gatewayFakes {
 	stickers := newFakeGatewayStickers()
-	return &gatewayFakes{runtime: newFakeGatewayRuntime(), roles: newFakeGatewayRoles(), groups: newFakeGatewayGroups(), workspaces: newFakeGatewayWorkspaces(), providers: newFakeGatewayProviders(), tools: newFakeGatewayTools(), sessions: newFakeGatewaySessions(), stickers: stickers, hooks: &fakeGatewayHooks{}, placeholders: &fakeGatewayPlaceholders{}, systemPlugins: &fakeGatewaySystemPlugins{}, assist: &fakeGatewayAssist{stickers: stickers}, releaseSource: &fakeGatewayReleaseSource{}, requestRecords: newFakeGatewayRequestRecords(), promptLibraries: newFakeGatewayPromptLibraries(), promptFolders: newFakeGatewayPromptFolders(), taskTrees: newFakeGatewayTaskTrees(), installSource: newFakeGatewayInstallSource(), installSourcePlugin: newFakeGatewayInstallSource(), sessionChanges: newFakeGatewaySessionChanges()}
+	return &gatewayFakes{runtime: newFakeGatewayRuntime(), roles: newFakeGatewayRoles(), workspaces: newFakeGatewayWorkspaces(), providers: newFakeGatewayProviders(), tools: newFakeGatewayTools(), sessions: newFakeGatewaySessions(), stickers: stickers, hooks: &fakeGatewayHooks{}, placeholders: &fakeGatewayPlaceholders{}, systemPlugins: &fakeGatewaySystemPlugins{}, assist: &fakeGatewayAssist{stickers: stickers}, releaseSource: &fakeGatewayReleaseSource{}, requestRecords: newFakeGatewayRequestRecords(), promptLibraries: newFakeGatewayPromptLibraries(), promptFolders: newFakeGatewayPromptFolders(), taskTrees: newFakeGatewayTaskTrees(), installSource: newFakeGatewayInstallSource(), installSourcePlugin: newFakeGatewayInstallSource(), sessionChanges: newFakeGatewaySessionChanges()}
 }
 
 type fakeGatewayInstallSource struct {
@@ -1482,13 +1475,6 @@ func (f *fakeGatewaySessions) CreateSession(ctx context.Context, roleID string, 
 	return session, nil
 }
 
-func (f *fakeGatewaySessions) CreateGroupSession(ctx context.Context, groupID string, title string) (types.Session, error) {
-	now := time.Now().UTC()
-	session := types.Session{ID: "session-created", GroupID: groupID, Title: title, Status: string(types.RunStatusCreated), Messages: []types.Message{}, CreatedAt: now, LastActive: now}
-	f.sessions[f.sessionKey(session)] = session
-	return session, nil
-}
-
 func (f *fakeGatewaySessions) CreateWorkspaceSession(ctx context.Context, workspaceID string, roleID string, title string) (types.Session, error) {
 	now := time.Now().UTC()
 	session := types.Session{ID: "session-created", RoleID: roleID, WorkspaceID: workspaceID, Title: title, Status: string(types.RunStatusCreated), Messages: []types.Message{}, CreatedAt: now, LastActive: now}
@@ -1498,10 +1484,6 @@ func (f *fakeGatewaySessions) CreateWorkspaceSession(ctx context.Context, worksp
 
 func (f *fakeGatewaySessions) LoadSession(ctx context.Context, roleID string, sessionID string) (types.Session, error) {
 	return f.sessions[roleID+"/"+sessionID], nil
-}
-
-func (f *fakeGatewaySessions) LoadGroupSession(ctx context.Context, groupID string, sessionID string) (types.Session, error) {
-	return f.sessions["groups/"+groupID+"/"+sessionID], nil
 }
 
 func (f *fakeGatewaySessions) LoadWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) (types.Session, error) {
@@ -1515,17 +1497,6 @@ func (f *fakeGatewaySessions) ListSessions(ctx context.Context, roleID string) (
 			continue
 		}
 		out = append(out, types.SessionSummary{ID: s.ID, RoleID: s.RoleID, Title: s.Title, Status: s.Status, LastActive: s.LastActive})
-	}
-	return out, nil
-}
-
-func (f *fakeGatewaySessions) ListGroupSessions(ctx context.Context, groupID string) ([]types.SessionSummary, error) {
-	out := []types.SessionSummary{}
-	for _, s := range f.sessions {
-		if s.GroupID != groupID {
-			continue
-		}
-		out = append(out, types.SessionSummary{ID: s.ID, GroupID: s.GroupID, Title: s.Title, Status: s.Status, LastActive: s.LastActive})
 	}
 	return out, nil
 }
@@ -1546,11 +1517,6 @@ func (f *fakeGatewaySessions) DeleteSession(ctx context.Context, roleID string, 
 	return nil
 }
 
-func (f *fakeGatewaySessions) DeleteGroupSession(ctx context.Context, groupID string, sessionID string) error {
-	delete(f.sessions, "groups/"+groupID+"/"+sessionID)
-	return nil
-}
-
 func (f *fakeGatewaySessions) DeleteWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) error {
 	delete(f.sessions, "workspaces/"+workspaceID+"/"+roleID+"/"+sessionID)
 	return nil
@@ -1564,14 +1530,6 @@ func (f *fakeGatewaySessions) UpdateSessionTitle(ctx context.Context, roleID str
 	return session, nil
 }
 
-func (f *fakeGatewaySessions) UpdateGroupSessionTitle(ctx context.Context, groupID string, sessionID string, title string) (types.Session, error) {
-	session := f.sessions["groups/"+groupID+"/"+sessionID]
-	session.Title = title
-	session.UpdatedAt = time.Now().UTC()
-	f.sessions["groups/"+groupID+"/"+sessionID] = session
-	return session, nil
-}
-
 func (f *fakeGatewaySessions) UpdateWorkspaceSessionTitle(ctx context.Context, workspaceID string, roleID string, sessionID string, title string) (types.Session, error) {
 	session := f.sessions["workspaces/"+workspaceID+"/"+roleID+"/"+sessionID]
 	session.Title = title
@@ -1582,10 +1540,6 @@ func (f *fakeGatewaySessions) UpdateWorkspaceSessionTitle(ctx context.Context, w
 
 func (f *fakeGatewaySessions) UpdateSessionSettings(ctx context.Context, roleID string, sessionID string, patch types.SessionSettingsPatch) (types.Session, error) {
 	return f.updateSessionSettingsByKey(roleID+"/"+sessionID, patch)
-}
-
-func (f *fakeGatewaySessions) UpdateGroupSessionSettings(ctx context.Context, groupID string, sessionID string, patch types.SessionSettingsPatch) (types.Session, error) {
-	return f.updateSessionSettingsByKey("groups/"+groupID+"/"+sessionID, patch)
 }
 
 func (f *fakeGatewaySessions) UpdateWorkspaceSessionSettings(ctx context.Context, workspaceID string, roleID string, sessionID string, patch types.SessionSettingsPatch) (types.Session, error) {
@@ -1626,10 +1580,6 @@ func (f *fakeGatewaySessions) UpdateSessionHookPrompt(ctx context.Context, roleI
 	return f.updateSessionHookPromptByKey(roleID+"/"+sessionID, selection)
 }
 
-func (f *fakeGatewaySessions) UpdateGroupSessionHookPrompt(ctx context.Context, groupID string, sessionID string, selection types.HookPromptSelection) (types.Session, error) {
-	return f.updateSessionHookPromptByKey("groups/"+groupID+"/"+sessionID, selection)
-}
-
 func (f *fakeGatewaySessions) UpdateWorkspaceSessionHookPrompt(ctx context.Context, workspaceID string, roleID string, sessionID string, selection types.HookPromptSelection) (types.Session, error) {
 	return f.updateSessionHookPromptByKey("workspaces/"+workspaceID+"/"+roleID+"/"+sessionID, selection)
 }
@@ -1661,10 +1611,6 @@ func (f *fakeGatewaySessions) UpdateSessionMessage(ctx context.Context, roleID s
 	return updated, nil
 }
 
-func (f *fakeGatewaySessions) UpdateGroupSessionMessage(ctx context.Context, groupID string, sessionID string, messageID string, patch types.SessionMessagePatch) (types.Message, error) {
-	return f.updateSessionMessageByKey("groups/"+groupID+"/"+sessionID, messageID, patch)
-}
-
 func (f *fakeGatewaySessions) UpdateWorkspaceSessionMessage(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string, patch types.SessionMessagePatch) (types.Message, error) {
 	return f.updateSessionMessageByKey("workspaces/"+workspaceID+"/"+roleID+"/"+sessionID, messageID, patch)
 }
@@ -1682,10 +1628,6 @@ func (f *fakeGatewaySessions) DeleteSessionMessage(ctx context.Context, roleID s
 	return session, nil
 }
 
-func (f *fakeGatewaySessions) DeleteGroupSessionMessage(ctx context.Context, groupID string, sessionID string, messageID string) (types.Session, error) {
-	return f.deleteSessionMessageByKey("groups/"+groupID+"/"+sessionID, messageID)
-}
-
 func (f *fakeGatewaySessions) DeleteWorkspaceSessionMessage(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string) (types.Session, error) {
 	return f.deleteSessionMessageByKey("workspaces/"+workspaceID+"/"+roleID+"/"+sessionID, messageID)
 }
@@ -1694,18 +1636,11 @@ func (f *fakeGatewaySessions) DeleteSessionMessageSubtree(ctx context.Context, r
 	return f.DeleteSessionMessage(ctx, roleID, sessionID, messageID)
 }
 
-func (f *fakeGatewaySessions) DeleteGroupSessionMessageSubtree(ctx context.Context, groupID string, sessionID string, messageID string) (types.Session, error) {
-	return f.DeleteGroupSessionMessage(ctx, groupID, sessionID, messageID)
-}
-
 func (f *fakeGatewaySessions) DeleteWorkspaceSessionMessageSubtree(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string) (types.Session, error) {
 	return f.DeleteWorkspaceSessionMessage(ctx, workspaceID, roleID, sessionID, messageID)
 }
 
 func (f *fakeGatewaySessions) sessionKey(session types.Session) string {
-	if strings.TrimSpace(session.GroupID) != "" {
-		return "groups/" + session.GroupID + "/" + session.ID
-	}
 	if strings.TrimSpace(session.WorkspaceID) != "" {
 		return "workspaces/" + session.WorkspaceID + "/" + session.RoleID + "/" + session.ID
 	}
@@ -1954,56 +1889,6 @@ func (f *fakeGatewayRoles) LoadRoleAvatar(ctx context.Context, roleID string) (s
 }
 func (f *fakeGatewayRoles) DeleteRoleAvatar(ctx context.Context, roleID string) error {
 	delete(f.avatars, roleID)
-	return nil
-}
-
-type fakeGatewayGroups struct {
-	groups  map[string]types.ChatGroup
-	avatars map[string]string
-}
-
-func newFakeGatewayGroups() *fakeGatewayGroups {
-	return &fakeGatewayGroups{groups: map[string]types.ChatGroup{}, avatars: map[string]string{}}
-}
-
-func (f *fakeGatewayGroups) SaveChatGroup(ctx context.Context, group types.ChatGroup) error {
-	f.groups[group.ID] = group
-	return nil
-}
-
-func (f *fakeGatewayGroups) LoadChatGroup(ctx context.Context, groupID string) (types.ChatGroup, error) {
-	group, ok := f.groups[groupID]
-	if !ok {
-		return types.ChatGroup{}, errors.New("group missing")
-	}
-	return group, nil
-}
-
-func (f *fakeGatewayGroups) ListChatGroups(ctx context.Context) ([]types.ChatGroupSummary, error) {
-	groups := make([]types.ChatGroupSummary, 0, len(f.groups))
-	for _, group := range f.groups {
-		groups = append(groups, types.ChatGroupSummary{ID: group.ID, Name: group.Name, UpdatedAt: group.UpdatedAt})
-	}
-	return groups, nil
-}
-
-func (f *fakeGatewayGroups) DeleteChatGroup(ctx context.Context, groupID string) error {
-	delete(f.groups, groupID)
-	delete(f.avatars, groupID)
-	return nil
-}
-
-func (f *fakeGatewayGroups) SaveChatGroupAvatar(ctx context.Context, groupID string, dataURL string) error {
-	f.avatars[groupID] = dataURL
-	return nil
-}
-
-func (f *fakeGatewayGroups) LoadChatGroupAvatar(ctx context.Context, groupID string) (string, error) {
-	return f.avatars[groupID], nil
-}
-
-func (f *fakeGatewayGroups) DeleteChatGroupAvatar(ctx context.Context, groupID string) error {
-	delete(f.avatars, groupID)
 	return nil
 }
 

@@ -19,7 +19,7 @@ func TestInitializeCreatesStorageLayout(t *testing.T) {
 	for _, dir := range []string{datapaths.RelSessionsDir, datapaths.RelRolesDir, datapaths.RelProvidersDir, datapaths.RelToolBodiesDir, datapaths.RelToolDataDir, datapaths.RelStickersDir, datapaths.RelRecycleDir, datapaths.RelMetaDir} {
 		assertDir(t, filepath.Join(system.paths.root, filepath.FromSlash(dir)))
 	}
-	for _, dir := range []string{datapaths.RelSessionRolesDir, datapaths.RelSessionGroupsDir, datapaths.RelSessionWorkspacesDir} {
+	for _, dir := range []string{datapaths.RelSessionRolesDir, datapaths.RelSessionWorkspacesDir} {
 		assertDir(t, filepath.Join(system.paths.root, filepath.FromSlash(dir)))
 	}
 	assertFile(t, datapaths.VersionFile(system.paths.root))

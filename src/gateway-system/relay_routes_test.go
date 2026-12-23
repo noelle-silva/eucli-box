@@ -128,7 +128,7 @@ func newRelayMatrixGateway(t *testing.T, fakes *gatewayFakes, config Config) Sys
 	if config.SessionChanges == nil {
 		config.SessionChanges = fakes.sessionChanges
 	}
-	system, err := NewSystem(config, fakes.runtime, fakes.roles, fakes.groups, fakes.workspaces, fakes.providers, fakes.tools, fakes.sessions, fakes.stickers, fakes.hooks, fakes.placeholders, fakes.systemPlugins, fakes.assist, fakes.releaseSource, fakes.requestRecords, fakes.promptLibraries, fakes.promptFolders, fakes.taskTrees)
+	system, err := NewSystem(config, fakes.runtime, fakes.roles, fakes.workspaces, fakes.providers, fakes.tools, fakes.sessions, fakes.stickers, fakes.hooks, fakes.placeholders, fakes.systemPlugins, fakes.assist, fakes.releaseSource, fakes.requestRecords, fakes.promptLibraries, fakes.promptFolders, fakes.taskTrees)
 	if err != nil {
 		t.Fatalf("NewSystem() error = %v", err)
 	}

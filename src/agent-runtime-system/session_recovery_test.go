@@ -190,17 +190,9 @@ func TestStartupRecoverySettlesStaleActiveStatusWithoutToolParts(t *testing.T) {
 	}
 }
 
-func TestStartupRecoveryCoversGroupAndWorkspaceSessions(t *testing.T) {
+func TestStartupRecoveryCoversWorkspaceSessions(t *testing.T) {
 	fakes := newRuntimeFakes()
 	now := time.Now().UTC()
-	groupSession := crashedToolSession(now, types.RunStatusRunning, []types.MessagePart{
-		{ID: "part-g", Type: "tool", CallID: "call-g", ToolName: "file-reader", State: "running", CreatedAt: now, UpdatedAt: now},
-	})
-	groupSession.ID = "group-session-1"
-	groupSession.RoleID = ""
-	groupSession.GroupID = "group-1"
-	fakes.storage.sessions["groups/group-1/group-session-1"] = groupSession
-
 	wsSession := crashedToolSession(now, types.RunStatusWaitingConfirmation, []types.MessagePart{
 		{ID: "part-w", Type: "tool", CallID: "call-w", ToolName: "shell_command", State: "needs_confirmation", CreatedAt: now, UpdatedAt: now},
 	})
@@ -213,13 +205,9 @@ func TestStartupRecoveryCoversGroupAndWorkspaceSessions(t *testing.T) {
 	_ = newTestRuntime(t, fakes, Config{})
 
 	fakes.storage.mu.Lock()
-	storedGroup := fakes.storage.sessions["groups/group-1/group-session-1"]
 	storedWS := fakes.storage.sessions["workspaces/ws-1/developer/ws-session-1"]
 	fakes.storage.mu.Unlock()
 
-	if storedGroup.Status != string(types.RunStatusFailed) || storedGroup.Messages[1].Parts[0].Result == nil {
-		t.Fatalf("group session not recovered: status=%q part=%#v", storedGroup.Status, storedGroup.Messages[1].Parts[0])
-	}
 	if storedWS.Status != string(types.RunStatusFailed) || storedWS.Messages[1].Parts[0].Result == nil {
 		t.Fatalf("workspace session not recovered: status=%q part=%#v", storedWS.Status, storedWS.Messages[1].Parts[0])
 	}

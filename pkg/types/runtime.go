@@ -28,7 +28,6 @@ const MessagePartDisplayHideResult = "hideResult"
 type Message struct {
 	ID              string              `json:"id"`
 	Type            string              `json:"type"`
-	SpeakerRoleID   string              `json:"speakerRoleId,omitempty"`
 	Content         string              `json:"content"`
 	Control         *MessageControl     `json:"control,omitempty"`
 	Error           *ErrorPayload       `json:"error,omitempty"`
@@ -218,7 +217,6 @@ type RunAttachment struct {
 type Session struct {
 	ID          string `json:"id"`
 	RoleID      string `json:"roleId"`
-	GroupID     string `json:"groupId,omitempty"`
 	WorkspaceID string `json:"workspaceId,omitempty"`
 	Title       string `json:"title"`
 	Status      string `json:"status"`
@@ -256,7 +254,6 @@ type AsyncToolTask struct {
 	ID                 string              `json:"id"`
 	RunID              string              `json:"runId,omitempty"`
 	RoleID             string              `json:"roleId,omitempty"`
-	GroupID            string              `json:"groupId,omitempty"`
 	WorkspaceID        string              `json:"workspaceId,omitempty"`
 	SessionID          string              `json:"sessionId"`
 	AssistantMessageID string              `json:"assistantMessageId,omitempty"`
@@ -330,7 +327,6 @@ func MergeAsyncToolTasks(current []AsyncToolTask, incoming []AsyncToolTask) []As
 
 type AsyncToolTaskQuery struct {
 	RoleID      string `json:"roleId,omitempty"`
-	GroupID     string `json:"groupId,omitempty"`
 	WorkspaceID string `json:"workspaceId,omitempty"`
 	SessionID   string `json:"sessionId,omitempty"`
 }
@@ -338,7 +334,6 @@ type AsyncToolTaskQuery struct {
 type SessionSummary struct {
 	ID                 string    `json:"id"`
 	RoleID             string    `json:"roleId"`
-	GroupID            string    `json:"groupId,omitempty"`
 	WorkspaceID        string    `json:"workspaceId,omitempty"`
 	Title              string    `json:"title"`
 	LastMessagePreview string    `json:"lastMessagePreview"`
@@ -351,7 +346,7 @@ type SessionSummary struct {
 	// ContextTokens 是该会话已使用的上下文规模：取最后一条带真值的消息，与消息上的
 	// contextTokens 同一口径。0 表示上游从未给过用量，不推算、不估算。
 	ContextTokens int `json:"contextTokens"`
-	// Source 是会话所属 scope 的指纹（role:/group:/workspace:）。
+	// Source 是会话所属 scope 的指纹（role:/workspace:）。
 	// 索引条目必须自证来源，错放的索引在读取时会被判为无效并重建。
 	Source string `json:"source,omitempty"`
 }
@@ -393,7 +388,6 @@ func NormalizeRunOrigin(origin RunOrigin) RunOrigin {
 
 type RunRequest struct {
 	RoleID             string           `json:"roleId"`
-	GroupID            string           `json:"groupId,omitempty"`
 	WorkspaceID        string           `json:"workspaceId,omitempty"`
 	SessionID          string           `json:"sessionId"`
 	Message            string           `json:"message"`
@@ -412,7 +406,6 @@ type RunRequest struct {
 type RunState struct {
 	ID                   string        `json:"id"`
 	RoleID               string        `json:"roleId"`
-	GroupID              string        `json:"groupId,omitempty"`
 	WorkspaceID          string        `json:"workspaceId,omitempty"`
 	SessionID            string        `json:"sessionId"`
 	InputMessageID       string        `json:"inputMessageId,omitempty"`
@@ -432,13 +425,11 @@ type RunState struct {
 type RunMessageDelta struct {
 	RunID              string        `json:"runId"`
 	RoleID             string        `json:"roleId"`
-	GroupID            string        `json:"groupId,omitempty"`
 	WorkspaceID        string        `json:"workspaceId,omitempty"`
 	SessionID          string        `json:"sessionId"`
 	MessageID          string        `json:"messageId"`
 	ParentMessageID    string        `json:"parentMessageId,omitempty"`
 	BranchID           string        `json:"branchId,omitempty"`
-	SpeakerRoleID      string        `json:"speakerRoleId,omitempty"`
 	MessageType        string        `json:"messageType,omitempty"`
 	MessageCreatedAt   time.Time     `json:"messageCreatedAt"`
 	Stream             bool          `json:"stream,omitempty"`
@@ -457,7 +448,6 @@ type RunMessageDelta struct {
 type RunAssistantMessageUpdate struct {
 	RunID       string        `json:"runId"`
 	RoleID      string        `json:"roleId"`
-	GroupID     string        `json:"groupId,omitempty"`
 	WorkspaceID string        `json:"workspaceId,omitempty"`
 	SessionID   string        `json:"sessionId"`
 	Stream      bool          `json:"stream,omitempty"`
@@ -472,7 +462,6 @@ type RunAssistantMessageUpdate struct {
 type RunEvent struct {
 	ID          string    `json:"id"`
 	RunID       string    `json:"runId"`
-	GroupID     string    `json:"groupId,omitempty"`
 	WorkspaceID string    `json:"workspaceId,omitempty"`
 	Type        string    `json:"type"`
 	Payload     any       `json:"payload,omitempty"`
@@ -483,7 +472,6 @@ type RunEvent struct {
 type ToolOutputUpdateEventPayload struct {
 	RunID       string    `json:"runId"`
 	RoleID      string    `json:"roleId,omitempty"`
-	GroupID     string    `json:"groupId,omitempty"`
 	WorkspaceID string    `json:"workspaceId,omitempty"`
 	SessionID   string    `json:"sessionId"`
 	MessageID   string    `json:"messageId,omitempty"`

@@ -182,17 +182,17 @@ func TestSessionIndexUpdatedIncrementallyPerScope(t *testing.T) {
 	}
 	roleScope := roleSessionScope("developer")
 	roleIndexBefore := readSessionIndexDocument(t, system, roleScope)
-	if err := system.SaveSession(ctx, types.Session{ID: "session-group", GroupID: "group-1", Title: "group", LastActive: now}); err != nil {
-		t.Fatalf("SaveSession(group) error = %v", err)
+	if err := system.SaveSession(ctx, types.Session{ID: "session-workspace", WorkspaceID: "workspace-1", RoleID: "developer", Title: "workspace", LastActive: now}); err != nil {
+		t.Fatalf("SaveSession(workspace) error = %v", err)
 	}
 
 	roleIndexAfter := readSessionIndexDocument(t, system, roleScope)
 	if roleIndexAfter.Rev != roleIndexBefore.Rev {
-		t.Fatalf("role index rev changed by a group write: before=%d after=%d", roleIndexBefore.Rev, roleIndexAfter.Rev)
+		t.Fatalf("role index rev changed by a workspace write: before=%d after=%d", roleIndexBefore.Rev, roleIndexAfter.Rev)
 	}
-	groupIndex := readSessionIndexDocument(t, system, groupSessionScope("group-1"))
-	if len(groupIndex.Sessions) != 1 || groupIndex.Sessions[0].ID != "session-group" {
-		t.Fatalf("group index = %#v", groupIndex.Sessions)
+	workspaceIndex := readSessionIndexDocument(t, system, workspaceSessionScope("workspace-1", "developer"))
+	if len(workspaceIndex.Sessions) != 1 || workspaceIndex.Sessions[0].ID != "session-workspace" {
+		t.Fatalf("workspace index = %#v", workspaceIndex.Sessions)
 	}
 	metrics := system.SessionStorageMetrics()
 	if metrics.IndexRebuilds != 0 {

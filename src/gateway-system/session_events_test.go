@@ -73,7 +73,7 @@ func sessionChangeFixture() []types.SessionChangeEvent {
 	occurredAt := time.Now().UTC()
 	return []types.SessionChangeEvent{
 		{TargetKind: types.SessionChangeTargetMessage, Location: types.RoleSessionLocation("role-a", "session-1"), ChangeType: types.SessionChangeMessageAdded, Version: 1, OccurredAt: occurredAt},
-		{TargetKind: types.SessionChangeTargetMessage, Location: types.GroupSessionLocation("group-a", "session-2"), ChangeType: types.SessionChangeMessageEdited, Version: 2, OccurredAt: occurredAt.Add(time.Millisecond)},
+		{TargetKind: types.SessionChangeTargetMessage, Location: types.RoleSessionLocation("role-a", "session-2"), ChangeType: types.SessionChangeMessageEdited, Version: 2, OccurredAt: occurredAt.Add(time.Millisecond)},
 		{TargetKind: types.SessionChangeTargetMessage, Location: types.RoleSessionLocation("role-b", "session-3"), ChangeType: types.SessionChangeMessageDeleted, Version: 3, OccurredAt: occurredAt.Add(2 * time.Millisecond)},
 		{TargetKind: types.SessionChangeTargetMessage, Location: types.WorkspaceSessionLocation("workspace-a", "role-c", "session-4"), ChangeType: types.SessionChangeMessageSubtreeDeleted, Version: 4, OccurredAt: occurredAt.Add(3 * time.Millisecond)},
 		{TargetKind: types.SessionChangeTargetSession, Location: types.WorkspaceSessionLocation("workspace-b", "role-d", "session-5"), ChangeType: types.SessionChangeSessionPersisted, Version: 5, OccurredAt: occurredAt.Add(4 * time.Millisecond)},
@@ -201,7 +201,7 @@ func assertSessionChangeFrame(t *testing.T, payload []byte) types.SessionChangeE
 	return event
 }
 
-// assertSessionLocationShape 校验定位载荷只携带该形态应有的字段，三种形态互不夹带。
+// assertSessionLocationShape 校验定位载荷只携带该形态应有的字段，两种形态互不夹带。
 func assertSessionLocationShape(t *testing.T, payload []byte, raw json.RawMessage, kind types.SessionLocationKind) {
 	t.Helper()
 	var location map[string]json.RawMessage
@@ -212,8 +212,6 @@ func assertSessionLocationShape(t *testing.T, payload []byte, raw json.RawMessag
 	switch kind {
 	case types.SessionLocationRole:
 		want["roleId"] = true
-	case types.SessionLocationGroup:
-		want["groupId"] = true
 	case types.SessionLocationWorkspace:
 		want["workspaceId"] = true
 		want["roleId"] = true

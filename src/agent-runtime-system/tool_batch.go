@@ -37,7 +37,7 @@ func (s *system) handleToolIntents(ctx context.Context, record *runRecord, conte
 		if entries[index].HasResult {
 			continue
 		}
-		scope := types.ToolRunScope{RunID: record.runID, RoleID: record.roleID, GroupID: record.groupID, WorkspaceID: record.workspaceID, SessionID: record.session.ID}
+		scope := types.ToolRunScope{RunID: record.runID, RoleID: record.roleID, WorkspaceID: record.workspaceID, SessionID: record.session.ID}
 		plan, err := s.tools.Prepare(ctx, scope, entries[index].Action)
 		if err != nil {
 			if isToolContextCancelled(err) {

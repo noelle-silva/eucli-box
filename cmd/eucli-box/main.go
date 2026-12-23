@@ -535,7 +535,7 @@ func startGateway(dataDir string, portOverride *int, ephemeralPort bool, boxVers
 			types.ReleaseArtifactKindPlugin: install.pluginState,
 		},
 	}
-	gatewaySystem, err := gateway.NewSystem(gatewayConfig, systems.runtime, systems.roles, systems.storage, systems.storage, systems.provider, systems.tools, systems.storage, systems.storage, systems.storage, systems.placeholders, systems.systemPlugins, systems.assist, systems.releaseSource, systems.requestRecord, systems.storage, systems.storage, systems.storage)
+	gatewaySystem, err := gateway.NewSystem(gatewayConfig, systems.runtime, systems.roles, systems.storage, systems.provider, systems.tools, systems.storage, systems.storage, systems.storage, systems.placeholders, systems.systemPlugins, systems.assist, systems.releaseSource, systems.requestRecord, systems.storage, systems.storage, systems.storage)
 	if err != nil {
 		return binding, fmt.Errorf("start gateway system: %w", err)
 	}

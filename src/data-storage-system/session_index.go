@@ -63,7 +63,6 @@ func sessionSummaryFromStored(session types.Session, scope sessionScope) types.S
 	return types.SessionSummary{
 		ID:                 session.ID,
 		RoleID:             session.RoleID,
-		GroupID:            session.GroupID,
 		WorkspaceID:        session.WorkspaceID,
 		Title:              session.Title,
 		LastMessagePreview: sessionLastMessagePreview(session.Messages),
@@ -284,10 +283,7 @@ func (s *system) ensureScopeCatalog(ctx context.Context, scope sessionScope) err
 	if err := ensureDirs(scopeDir); err != nil {
 		return storageWriteFailed("failed to create session scope directory", err)
 	}
-	switch scope.Kind {
-	case sessionScopeGroup:
-		return s.upsertCatalogFolder(ctx, s.paths.sessionGroupsRoot(), scope.ID)
-	case sessionScopeWorkspace:
+	if scope.Kind == sessionScopeWorkspace {
 		workspaceDir, err := s.workspaceDir(scope.WorkspaceID)
 		if err != nil {
 			return err
@@ -296,9 +292,8 @@ func (s *system) ensureScopeCatalog(ctx context.Context, scope sessionScope) err
 			return err
 		}
 		return s.upsertCatalogFolder(ctx, s.paths.sessionWorkspacesRoot(), scope.WorkspaceID)
-	default:
-		return s.upsertCatalogFolder(ctx, s.paths.sessionRolesRoot(), scope.ID)
 	}
+	return s.upsertCatalogFolder(ctx, s.paths.sessionRolesRoot(), scope.ID)
 }
 
 func (s *system) upsertCatalogFolder(ctx context.Context, root string, folderID string) error {
@@ -401,9 +396,6 @@ func (s *system) rebuildSessionIndexes(ctx context.Context) error {
 	if err := s.rebuildRoleSessionIndexes(ctx); err != nil {
 		return err
 	}
-	if err := s.rebuildGroupSessionIndexes(ctx); err != nil {
-		return err
-	}
 	return s.rebuildWorkspaceSessionIndexes(ctx)
 }
 
@@ -426,27 +418,6 @@ func (s *system) rebuildRoleSessionIndexes(ctx context.Context) error {
 		}
 	}
 	return writeIndex(ctx, filepath.Join(s.paths.sessionRolesRoot(), "index.json"), sessionRoleIndex{Folders: folderIDs(ids)})
-}
-
-func (s *system) rebuildGroupSessionIndexes(ctx context.Context) error {
-	ids, err := scanDirectoryIDs(s.paths.sessionGroupsRoot())
-	if err != nil {
-		return err
-	}
-	for _, groupID := range ids {
-		scope, err := cleanSessionScope(groupSessionScope(groupID))
-		if err != nil {
-			return err
-		}
-		lock, err := s.scopeLock(scope)
-		if err != nil {
-			return err
-		}
-		if _, err := s.rebuildScopeIndex(ctx, scope, lock, true); err != nil {
-			return err
-		}
-	}
-	return writeIndex(ctx, filepath.Join(s.paths.sessionGroupsRoot(), "index.json"), sessionRoleIndex{Folders: folderIDs(ids)})
 }
 
 func (s *system) rebuildWorkspaceSessionIndexes(ctx context.Context) error {

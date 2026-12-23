@@ -141,7 +141,7 @@ func newRelayE2EStack(t *testing.T) *relayE2EStack {
 		Access:         access,
 		Relay:          relay,
 		SessionChanges: storage,
-	}, unused, storage, storage, storage, provider, unused, storage, storage, storage, unused, unused, unused, unused, records, storage, storage, storage)
+	}, unused, storage, storage, provider, unused, storage, storage, storage, unused, unused, unused, unused, records, storage, storage, storage)
 	if err != nil {
 		t.Fatalf("gateway.NewSystem() error = %v", err)
 	}

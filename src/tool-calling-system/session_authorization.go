@@ -14,9 +14,6 @@ func loadSessionForScope(ctx context.Context, storage StorageSystem, scope types
 	if sessionID == "" {
 		return types.Session{}, toolInvalid("tool run scope is missing session id", nil)
 	}
-	if groupID := strings.TrimSpace(scope.GroupID); groupID != "" {
-		return storage.LoadGroupSession(ctx, groupID, sessionID)
-	}
 	if workspaceID := strings.TrimSpace(scope.WorkspaceID); workspaceID != "" {
 		return storage.LoadWorkspaceSession(ctx, workspaceID, strings.TrimSpace(scope.RoleID), sessionID)
 	}
@@ -50,12 +47,9 @@ func (s *system) rememberToolAuthorization(ctx context.Context, scope types.Tool
 		return nil
 	}
 	var err error
-	switch {
-	case strings.TrimSpace(scope.GroupID) != "":
-		_, err = s.storage.UpdateGroupSessionToolAuthorization(ctx, strings.TrimSpace(scope.GroupID), strings.TrimSpace(scope.SessionID), toolID, true)
-	case strings.TrimSpace(scope.WorkspaceID) != "":
+	if strings.TrimSpace(scope.WorkspaceID) != "" {
 		_, err = s.storage.UpdateWorkspaceSessionToolAuthorization(ctx, strings.TrimSpace(scope.WorkspaceID), strings.TrimSpace(scope.RoleID), strings.TrimSpace(scope.SessionID), toolID, true)
-	default:
+	} else {
 		_, err = s.storage.UpdateSessionToolAuthorization(ctx, strings.TrimSpace(scope.RoleID), strings.TrimSpace(scope.SessionID), toolID, true)
 	}
 	if err != nil {

@@ -186,7 +186,7 @@ func normalizeSessionFavoriteChatRefs(refs []types.SessionFavoriteChatRef) ([]ty
 	seen := map[string]struct{}{}
 	for _, ref := range refs {
 		kind := strings.TrimSpace(ref.TargetKind)
-		if kind != "role" && kind != "group" && kind != "workspace" {
+		if kind != "role" && kind != "workspace" {
 			return nil, storageInvalid("favorite chat target kind is invalid", nil)
 		}
 		targetID, err := cleanID(ref.TargetID)

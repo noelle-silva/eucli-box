@@ -7,7 +7,7 @@ import (
 )
 
 // 工作区身份图标是独立资源：与工作区配置解耦，读写都走本组路由，
-// 全量保存工作区的请求不会碰到图标（与角色头像、群组头像同一形态）。
+// 全量保存工作区的请求不会碰到图标（与角色头像同一形态）。
 func (s *system) handleSaveWorkspaceIcon(w http.ResponseWriter, r *http.Request) {
 	workspaceID, err := pathValue(r, "workspaceID")
 	if err != nil {

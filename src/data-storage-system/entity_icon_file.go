@@ -9,7 +9,7 @@ import (
 )
 
 // entityIconImageFormats 是实体图标允许的图片格式：MIME 是键、落盘扩展名是值。
-// 角色头像、群组头像与工作区图标共用同一份白名单，扩展名反查也由它派生，
+// 角色头像与工作区图标共用同一份白名单，扩展名反查也由它派生，
 // 同一份格式集合不在多处各写一份。
 var entityIconImageFormats = map[string]string{
 	"image/png":  "png",

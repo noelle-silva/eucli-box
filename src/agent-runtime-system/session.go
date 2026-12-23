@@ -12,10 +12,9 @@ import (
 const defaultRuntimeBranchID = "main"
 
 func (s *system) loadOrCreateSession(ctx context.Context, request types.RunRequest) (types.Session, error) {
-	groupID := strings.TrimSpace(request.GroupID)
 	workspaceID := strings.TrimSpace(request.WorkspaceID)
 	if strings.TrimSpace(request.SessionID) != "" {
-		return s.loadExistingSession(ctx, request, groupID, workspaceID)
+		return s.loadExistingSession(ctx, request, workspaceID)
 	}
 	now := time.Now().UTC()
 	metadata := map[string]string{}
@@ -24,24 +23,14 @@ func (s *system) loadOrCreateSession(ctx context.Context, request types.RunReque
 	}
 	// 新会话默认以用户发送的第一条消息为标题；无文本（如纯附件）时回落默认标题。
 	title := types.NormalizeSessionTitle(request.Message)
-	if groupID != "" {
-		return types.Session{ID: utils.NewID("session"), GroupID: groupID, Title: title, Status: string(types.RunStatusCreated), Messages: []types.Message{}, Metadata: metadata, CreatedAt: now, UpdatedAt: now, LastActive: now}, nil
-	}
 	if workspaceID != "" {
 		return types.Session{ID: utils.NewID("session"), WorkspaceID: workspaceID, RoleID: request.RoleID, Title: title, Status: string(types.RunStatusCreated), Messages: []types.Message{}, Metadata: metadata, CreatedAt: now, UpdatedAt: now, LastActive: now}, nil
 	}
 	return types.Session{ID: utils.NewID("session"), RoleID: request.RoleID, Title: title, Status: string(types.RunStatusCreated), Messages: []types.Message{}, Metadata: metadata, CreatedAt: now, UpdatedAt: now, LastActive: now}, nil
 }
 
-// loadExistingSession 按群组、工作区、角色的归属优先级载入既有会话。
-func (s *system) loadExistingSession(ctx context.Context, request types.RunRequest, groupID string, workspaceID string) (types.Session, error) {
-	if groupID != "" {
-		session, err := s.storage.LoadGroupSession(ctx, groupID, request.SessionID)
-		if err != nil {
-			return types.Session{}, runtimeStorageFailed("failed to load group session", err)
-		}
-		return s.recoverAsyncToolTasks(session), nil
-	}
+// loadExistingSession 按工作区、角色的归属优先级载入既有会话。
+func (s *system) loadExistingSession(ctx context.Context, request types.RunRequest, workspaceID string) (types.Session, error) {
 	if workspaceID != "" {
 		session, err := s.storage.LoadWorkspaceSession(ctx, workspaceID, request.RoleID, request.SessionID)
 		if err != nil {
@@ -174,9 +163,7 @@ func (s *system) saveRunAttachments(ctx context.Context, session types.Session, 
 	for _, attachment := range attachments {
 		var saved types.MessageAttachment
 		var err error
-		if strings.TrimSpace(session.GroupID) != "" {
-			saved, err = s.storage.SaveGroupSessionMessageAttachment(ctx, session.GroupID, session.ID, attachment)
-		} else if strings.TrimSpace(session.WorkspaceID) != "" {
+		if strings.TrimSpace(session.WorkspaceID) != "" {
 			saved, err = s.storage.SaveWorkspaceSessionMessageAttachment(ctx, session.WorkspaceID, session.RoleID, session.ID, attachment)
 		} else {
 			saved, err = s.storage.SaveSessionMessageAttachment(ctx, session.RoleID, session.ID, attachment)
@@ -191,9 +178,6 @@ func (s *system) saveRunAttachments(ctx context.Context, session types.Session, 
 
 func appendAssistantReplyForRun(record *runRecord, content string) types.Session {
 	message := assistantMessage(content)
-	if strings.TrimSpace(record.groupID) != "" {
-		message.SpeakerRoleID = record.roleID
-	}
 	if record.forceBranchReply {
 		message.BranchID = branchIDFromMessageID(message.ID)
 	} else {
@@ -312,9 +296,6 @@ func dropEmptyAssistantOutput(record *runRecord) {
 }
 
 func appendRunMessage(record *runRecord, message types.Message) {
-	if strings.TrimSpace(record.groupID) != "" && message.Type == "assistant" {
-		message.SpeakerRoleID = record.roleID
-	}
 	record.session = appendChildMessage(record.session, message, record.messageParent)
 	record.messageParent = lastSessionMessage(record.session)
 	record.lastMessageID = record.messageParent.ID

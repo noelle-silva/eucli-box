@@ -15,7 +15,6 @@ type System interface {
 	Initialize(ctx context.Context) error
 
 	CreateSession(ctx context.Context, roleID string, title string) (types.Session, error)
-	CreateGroupSession(ctx context.Context, groupID string, title string) (types.Session, error)
 	CreateWorkspaceSession(ctx context.Context, workspaceID string, roleID string, title string) (types.Session, error)
 	SubscribeSessionChanges(ctx context.Context) (<-chan types.SessionChangeEvent, func(), error)
 	SaveSession(ctx context.Context, session types.Session) error
@@ -23,37 +22,26 @@ type System interface {
 	ClaimAsyncToolResult(ctx context.Context, session types.Session, taskID string, runID string) (bool, error)
 	ReleaseAsyncToolResultClaim(ctx context.Context, session types.Session, taskID string, runID string) error
 	LoadSession(ctx context.Context, roleID string, sessionID string) (types.Session, error)
-	LoadGroupSession(ctx context.Context, groupID string, sessionID string) (types.Session, error)
 	LoadWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) (types.Session, error)
 	ListSessions(ctx context.Context, roleID string) ([]types.SessionSummary, error)
-	ListGroupSessions(ctx context.Context, groupID string) ([]types.SessionSummary, error)
 	ListWorkspaceSessions(ctx context.Context, workspaceID string, roleID string) ([]types.SessionSummary, error)
 	DeleteSession(ctx context.Context, roleID string, sessionID string) error
-	DeleteGroupSession(ctx context.Context, groupID string, sessionID string) error
 	DeleteWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) error
 	UpdateSessionTitle(ctx context.Context, roleID string, sessionID string, title string) (types.Session, error)
-	UpdateGroupSessionTitle(ctx context.Context, groupID string, sessionID string, title string) (types.Session, error)
 	UpdateWorkspaceSessionTitle(ctx context.Context, workspaceID string, roleID string, sessionID string, title string) (types.Session, error)
 	UpdateSessionSettings(ctx context.Context, roleID string, sessionID string, patch types.SessionSettingsPatch) (types.Session, error)
-	UpdateGroupSessionSettings(ctx context.Context, groupID string, sessionID string, patch types.SessionSettingsPatch) (types.Session, error)
 	UpdateWorkspaceSessionSettings(ctx context.Context, workspaceID string, roleID string, sessionID string, patch types.SessionSettingsPatch) (types.Session, error)
 	UpdateSessionHookPrompt(ctx context.Context, roleID string, sessionID string, selection types.HookPromptSelection) (types.Session, error)
-	UpdateGroupSessionHookPrompt(ctx context.Context, groupID string, sessionID string, selection types.HookPromptSelection) (types.Session, error)
 	UpdateWorkspaceSessionHookPrompt(ctx context.Context, workspaceID string, roleID string, sessionID string, selection types.HookPromptSelection) (types.Session, error)
 	UpdateSessionToolAuthorization(ctx context.Context, roleID string, sessionID string, toolID string, authorized bool) (types.Session, error)
-	UpdateGroupSessionToolAuthorization(ctx context.Context, groupID string, sessionID string, toolID string, authorized bool) (types.Session, error)
 	UpdateWorkspaceSessionToolAuthorization(ctx context.Context, workspaceID string, roleID string, sessionID string, toolID string, authorized bool) (types.Session, error)
 	UpdateSessionMessage(ctx context.Context, roleID string, sessionID string, messageID string, patch types.SessionMessagePatch) (types.Message, error)
-	UpdateGroupSessionMessage(ctx context.Context, groupID string, sessionID string, messageID string, patch types.SessionMessagePatch) (types.Message, error)
 	UpdateWorkspaceSessionMessage(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string, patch types.SessionMessagePatch) (types.Message, error)
 	DeleteSessionMessage(ctx context.Context, roleID string, sessionID string, messageID string) (types.Session, error)
-	DeleteGroupSessionMessage(ctx context.Context, groupID string, sessionID string, messageID string) (types.Session, error)
 	DeleteWorkspaceSessionMessage(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string) (types.Session, error)
 	DeleteSessionMessageSubtree(ctx context.Context, roleID string, sessionID string, messageID string) (types.Session, error)
-	DeleteGroupSessionMessageSubtree(ctx context.Context, groupID string, sessionID string, messageID string) (types.Session, error)
 	DeleteWorkspaceSessionMessageSubtree(ctx context.Context, workspaceID string, roleID string, sessionID string, messageID string) (types.Session, error)
 	SaveSessionMessageAttachment(ctx context.Context, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error)
-	SaveGroupSessionMessageAttachment(ctx context.Context, groupID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error)
 	SaveWorkspaceSessionMessageAttachment(ctx context.Context, workspaceID string, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error)
 	LoadSessionAttachmentImage(ctx context.Context, relPath string) (string, error)
 	LoadSessionAttachmentPreviewImage(ctx context.Context, relPath string) (string, error)
@@ -102,14 +90,6 @@ type System interface {
 	SaveRoleAvatar(ctx context.Context, roleID string, dataURL string) error
 	LoadRoleAvatar(ctx context.Context, roleID string) (string, error)
 	DeleteRoleAvatar(ctx context.Context, roleID string) error
-
-	SaveChatGroup(ctx context.Context, group types.ChatGroup) error
-	LoadChatGroup(ctx context.Context, groupID string) (types.ChatGroup, error)
-	ListChatGroups(ctx context.Context) ([]types.ChatGroupSummary, error)
-	DeleteChatGroup(ctx context.Context, groupID string) error
-	SaveChatGroupAvatar(ctx context.Context, groupID string, dataURL string) error
-	LoadChatGroupAvatar(ctx context.Context, groupID string) (string, error)
-	DeleteChatGroupAvatar(ctx context.Context, groupID string) error
 
 	SaveWorkspace(ctx context.Context, workspace types.Workspace) error
 	LoadWorkspace(ctx context.Context, workspaceID string) (types.Workspace, error)

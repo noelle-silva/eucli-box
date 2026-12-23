@@ -9,7 +9,6 @@ import (
 type sessionStorageDocument struct {
 	ID             string                 `json:"id"`
 	RoleID         string                 `json:"roleId"`
-	GroupID        string                 `json:"groupId,omitempty"`
 	WorkspaceID    string                 `json:"workspaceId,omitempty"`
 	Title          string                 `json:"title"`
 	Status         string                 `json:"status"`
@@ -25,7 +24,6 @@ type sessionStorageDocument struct {
 type messageStorageRecord struct {
 	ID              string                    `json:"id"`
 	Type            string                    `json:"type"`
-	SpeakerRoleID   string                    `json:"speakerRoleId,omitempty"`
 	Content         string                    `json:"content,omitempty"`
 	Control         *types.MessageControl     `json:"control,omitempty"`
 	Error           *types.ErrorPayload       `json:"error,omitempty"`
@@ -56,7 +54,6 @@ func toSessionStorageDocument(session types.Session) sessionStorageDocument {
 	return sessionStorageDocument{
 		ID:             session.ID,
 		RoleID:         session.RoleID,
-		GroupID:        session.GroupID,
 		WorkspaceID:    session.WorkspaceID,
 		Title:          session.Title,
 		Status:         session.Status,
@@ -78,7 +75,6 @@ func toMessageStorageRecord(message types.Message) messageStorageRecord {
 	return messageStorageRecord{
 		ID:              message.ID,
 		Type:            message.Type,
-		SpeakerRoleID:   message.SpeakerRoleID,
 		Content:         content,
 		Control:         message.Control,
 		Error:           message.Error,

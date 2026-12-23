@@ -13,6 +13,9 @@ import (
 	"eucli-box/pkg/utils"
 )
 
+// globalToolWorkDirectoryAlias 是全局工具默认工作目录在路径围栏命中结果中的统一标识。
+const globalToolWorkDirectoryAlias = "tool-work-directory"
+
 type workspaceFencePathCandidate struct {
 	Argument string
 	RawPath  string
@@ -25,6 +28,7 @@ type workspaceFenceDirectory struct {
 
 // evaluateWorkspaceFence 只对声明了工作区能力的工具评估路径围栏；
 // 路径候选统一来自工具自身对路径类参数的声明，不存在按工具名开的小灶。
+// 全局工具默认工作目录作为跨工作区、跨角色的公共放行区，自动并入围栏范围。
 func (s *system) evaluateWorkspaceFence(ctx context.Context, scope types.ToolRunScope, tool types.ToolDefinition, action types.ToolAction) (*types.ToolWorkspaceFence, error) {
 	workspaceID := strings.TrimSpace(scope.WorkspaceID)
 	if workspaceID == "" {
@@ -48,19 +52,22 @@ func (s *system) evaluateWorkspaceFence(ctx context.Context, scope types.ToolRun
 	if err != nil {
 		return nil, err
 	}
-	hostWorkingDirectory, err := os.Getwd()
+	globalWorkDirectory, err := s.normalizeGlobalToolWorkDirectory(ctx)
 	if err != nil {
-		return nil, toolInvalid("failed to resolve host working directory", err)
+		return nil, err
 	}
 	// 解析基准与工具侧一致：工作区注册目录存在时以首个目录为基准，
-	// 否则退回宿主工作目录，保证围栏与工具对相对路径的理解相同。
-	baseDirectory := hostWorkingDirectory
+	// 否则退回全局工具默认工作目录，保证围栏与工具对相对路径的理解相同。
+	baseDirectory := globalWorkDirectory.Absolute
 	if len(directories) > 0 {
 		baseDirectory = directories[0].Absolute
 	}
+	allowedDirectories := make([]workspaceFenceDirectory, 0, len(directories)+1)
+	allowedDirectories = append(allowedDirectories, directories...)
+	allowedDirectories = append(allowedDirectories, globalWorkDirectory)
 	fence := &types.ToolWorkspaceFence{WorkspaceID: workspace.ID, RegisteredDirectories: workspace.Directories, Paths: make([]types.ToolWorkspaceFencePath, 0, len(candidates))}
 	for _, candidate := range candidates {
-		path, err := evaluateWorkspaceFencePath(baseDirectory, directories, candidate)
+		path, err := evaluateWorkspaceFencePath(baseDirectory, allowedDirectories, len(directories) > 0, candidate)
 		if err != nil {
 			return nil, err
 		}
@@ -168,20 +175,42 @@ func normalizeWorkspaceFenceDirectories(directories []types.WorkspaceDirectory) 
 	return normalized, nil
 }
 
-func evaluateWorkspaceFencePath(hostWorkingDirectory string, directories []workspaceFenceDirectory, candidate workspaceFencePathCandidate) (types.ToolWorkspaceFencePath, error) {
-	absolute, err := resolveWorkspaceFencePath(hostWorkingDirectory, candidate.RawPath)
+// normalizeGlobalToolWorkDirectory 读取并规范化全局工具默认工作目录，
+// 使该目录在任意工作区、任意角色下都作为公共放行区生效；
+// 目录尚未在磁盘创建时沿最近已存在父目录求取规范路径，保证与候选路径解析口径一致。
+func (s *system) normalizeGlobalToolWorkDirectory(ctx context.Context) (workspaceFenceDirectory, error) {
+	config, err := s.LoadToolWorkDirectoryConfig(ctx)
+	if err != nil {
+		return workspaceFenceDirectory{}, err
+	}
+	absolute, err := filepath.Abs(config.Directory)
+	if err != nil {
+		return workspaceFenceDirectory{}, toolInvalid("failed to resolve tool work directory path", err)
+	}
+	canonical, err := canonicalWorkspaceFencePath(filepath.Clean(absolute))
+	if err != nil {
+		return workspaceFenceDirectory{}, toolInvalid("failed to resolve tool work directory real path", err)
+	}
+	return workspaceFenceDirectory{
+		Directory: types.WorkspaceDirectory{Path: config.Directory, Alias: globalToolWorkDirectoryAlias},
+		Absolute:  filepath.Clean(canonical),
+	}, nil
+}
+
+func evaluateWorkspaceFencePath(baseDirectory string, allowedDirectories []workspaceFenceDirectory, hasRegisteredDirectories bool, candidate workspaceFencePathCandidate) (types.ToolWorkspaceFencePath, error) {
+	absolute, err := resolveWorkspaceFencePath(baseDirectory, candidate.RawPath)
 	if err != nil {
 		return types.ToolWorkspaceFencePath{}, err
 	}
 	path := types.ToolWorkspaceFencePath{Argument: candidate.Argument, RawPath: candidate.RawPath, AbsolutePath: absolute}
-	for _, directory := range directories {
+	for _, directory := range allowedDirectories {
 		if pathWithin(directory.Absolute, absolute) {
 			path.WithinWorkspace = true
 			path.MatchedDirectoryAlias = directory.Directory.Alias
 			return path, nil
 		}
 	}
-	path.Reason = workspaceFenceOutsideReason(directories)
+	path.Reason = workspaceFenceOutsideReason(hasRegisteredDirectories)
 	return path, nil
 }
 
@@ -254,8 +283,8 @@ func nearestExistingWorkspaceFenceParent(path string) (string, error) {
 	}
 }
 
-func workspaceFenceOutsideReason(directories []workspaceFenceDirectory) string {
-	if len(directories) == 0 {
+func workspaceFenceOutsideReason(hasRegisteredDirectories bool) string {
+	if !hasRegisteredDirectories {
 		return "workspace has no registered directories"
 	}
 	return "path is outside workspace registered directories"

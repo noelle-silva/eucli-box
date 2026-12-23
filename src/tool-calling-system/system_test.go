@@ -275,6 +275,7 @@ import "fmt"
 func main() { fmt.Print(`+"`"+`{"status":"success","content":"ok","metadata":{}}`+"`"+`) }
 `))
 	storage := newFakeToolStorage()
+	storage.workDirectory = t.TempDir()
 	storage.tools[tool.ID] = tool
 	storage.workspaces["workspace-1"] = types.Workspace{ID: "workspace-1", Name: "Workspace", Directories: []types.WorkspaceDirectory{{Path: workspaceDir, Alias: "work"}}}
 	system := newTestToolSystem(t, &fakePermission{decision: types.PermissionDecision{ID: "d1", ActionID: "a1", ToolName: tool.Name, Status: types.PermissionStatusAllowed}}, storage, Config{})
@@ -302,6 +303,7 @@ import "fmt"
 func main() { fmt.Print(`+"`"+`{"status":"success","content":"ok","metadata":{}}`+"`"+`) }
 `))
 	storage := newFakeToolStorage()
+	storage.workDirectory = t.TempDir()
 	storage.tools[tool.ID] = tool
 	storage.workspaces["workspace-1"] = types.Workspace{ID: "workspace-1", Name: "Workspace", Directories: []types.WorkspaceDirectory{{Path: workspaceDir, Alias: "work"}}}
 	system := newTestToolSystem(t, &fakePermission{decision: types.PermissionDecision{ID: "d1", ActionID: "a1", ToolName: tool.Name, Status: types.PermissionStatusAllowed}}, storage, Config{})
@@ -368,6 +370,7 @@ import "fmt"
 func main() { fmt.Print(`+"`"+`{"status":"success","content":"ok","metadata":{}}`+"`"+`) }
 `))
 	storage := newFakeToolStorage()
+	storage.workDirectory = t.TempDir()
 	storage.tools[tool.ID] = tool
 	storage.workspaces["workspace-1"] = types.Workspace{ID: "workspace-1", Name: "Workspace", Directories: []types.WorkspaceDirectory{{Path: hostDir, Alias: "host"}}}
 	system := newTestToolSystem(t, &fakePermission{decision: types.PermissionDecision{ID: "d1", ActionID: "a1", ToolName: tool.Name, Status: types.PermissionStatusAllowed}}, storage, Config{})
@@ -393,6 +396,7 @@ import "fmt"
 func main() { fmt.Print(`+"`"+`{"status":"success","content":"ok","metadata":{}}`+"`"+`) }
 `))
 	storage := newFakeToolStorage()
+	storage.workDirectory = t.TempDir()
 	storage.tools[tool.ID] = tool
 	storage.workspaces["workspace-1"] = types.Workspace{ID: "workspace-1", Name: "Workspace", Directories: []types.WorkspaceDirectory{{Path: hostDir, Alias: "host"}}}
 	permissions := &fakePermission{decision: types.PermissionDecision{ID: "role-decision", ActionID: "a1", ToolName: tool.Name, Status: types.PermissionStatusNeedsConfirmation}}
@@ -703,9 +707,10 @@ type fakeToolStorage struct {
 	workspaces    map[string]types.Workspace
 	roles         map[string]types.Role
 	sessions      map[string]types.Session
-	attachments   map[string]types.RunAttachment
-	images        map[string]string
-	workDirectory string
+	attachments      map[string]types.RunAttachment
+	images           map[string]string
+	workDirectory    string
+	workDirectoryErr error
 }
 
 func newFakeToolStorage() *fakeToolStorage {
@@ -765,6 +770,9 @@ func (f *fakeToolStorage) LoadWorkspace(ctx context.Context, workspaceID string)
 }
 
 func (f *fakeToolStorage) LoadToolWorkDirectoryConfig(ctx context.Context) (types.ToolWorkDirectoryConfig, error) {
+	if f.workDirectoryErr != nil {
+		return types.ToolWorkDirectoryConfig{}, f.workDirectoryErr
+	}
 	if f.workDirectory == "" {
 		return types.ToolWorkDirectoryConfig{Directory: types.DefaultToolWorkDirectory()}, nil
 	}

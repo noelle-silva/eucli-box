@@ -11,18 +11,13 @@ import (
 
 type targets struct {
 	roleIDs      []string
-	groupIDs     []string
 	workspaceIDs []string
 }
 
-// resolveTargets 按「批次共享 > 存储实况」的顺序解析可写入的角色、群组与工作区。
+// resolveTargets 按「批次共享 > 存储实况」的顺序解析可写入的角色与工作区。
 // 共享切片为空时回落读取存储，确保 --append 批次能发现前批创建的实体。
 func resolveTargets(ctx context.Context, bc *engine.BatchContext) (targets, error) {
 	roleIDs, err := resolveRoleIDs(ctx, bc)
-	if err != nil {
-		return targets{}, err
-	}
-	groupIDs, err := resolveGroupIDs(ctx, bc)
 	if err != nil {
 		return targets{}, err
 	}
@@ -30,7 +25,7 @@ func resolveTargets(ctx context.Context, bc *engine.BatchContext) (targets, erro
 	if err != nil {
 		return targets{}, err
 	}
-	return targets{roleIDs: roleIDs, groupIDs: groupIDs, workspaceIDs: workspaceIDs}, nil
+	return targets{roleIDs: roleIDs, workspaceIDs: workspaceIDs}, nil
 }
 
 func resolveRoleIDs(ctx context.Context, bc *engine.BatchContext) ([]string, error) {
@@ -47,21 +42,6 @@ func resolveRoleIDs(ctx context.Context, bc *engine.BatchContext) ([]string, err
 	ids = appendUniqueID(ids, bc.State.DefaultRoleID)
 	if len(ids) == 0 {
 		return nil, errors.New("bulk-sessions 需要至少一个角色；请先运行 base 或 catalog 主题")
-	}
-	return ids, nil
-}
-
-func resolveGroupIDs(ctx context.Context, bc *engine.BatchContext) ([]string, error) {
-	ids := mergeUniqueIDs(bc.State.GroupIDs)
-	if len(ids) > 0 {
-		return ids, nil
-	}
-	groups, err := bc.Storage.ListChatGroups(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("读取群组列表失败：%w", err)
-	}
-	for _, group := range groups {
-		ids = appendUniqueID(ids, group.ID)
 	}
 	return ids, nil
 }

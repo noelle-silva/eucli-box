@@ -32,14 +32,12 @@ func (*Topic) Generate(ctx context.Context, bc *engine.BatchContext) (engine.Top
 	registerState(bc.State, plan)
 	return engine.TopicReport{
 		Topic:   topicName,
-		Summary: "已写入实体骨架：供应商、模型组、角色、群组、工作区与会话组织",
+		Summary: "已写入实体骨架：供应商、模型组、角色、工作区与会话组织",
 		Counts: map[string]int{
 			"providers":       len(plan.providers),
 			"modelGroups":     len(plan.modelGroups),
 			"roles":           len(plan.roles),
 			"roleAvatars":     len(plan.roleAvatars),
-			"groups":          len(plan.groups),
-			"groupAvatars":    len(plan.groupAvatars),
 			"workspaces":      len(plan.workspaces),
 			"workspaceIcons":  len(plan.workspaceIcons),
 			"favoriteFolders": len(plan.favorites.Folders),
@@ -47,7 +45,6 @@ func (*Topic) Generate(ctx context.Context, bc *engine.BatchContext) (engine.Top
 		},
 		Notes: []string{
 			"实体 ID 均携带批次前缀 " + bc.BatchPrefix + "，--append 不覆盖前序批次",
-			"群组模式采用存储层认的 roundRobin 与 random 取值",
 			"会话收藏夹与桌面分组为结构骨架，真实会话由会话主题写入",
 		},
 	}, nil
@@ -63,9 +60,6 @@ func registerState(state *engine.SharedState, plan *blueprint) {
 	}
 	for _, role := range plan.roles {
 		state.RoleIDs = append(state.RoleIDs, role.ID)
-	}
-	for _, group := range plan.groups {
-		state.GroupIDs = append(state.GroupIDs, group.ID)
 	}
 	for _, workspace := range plan.workspaces {
 		state.WorkspaceIDs = append(state.WorkspaceIDs, workspace.ID)

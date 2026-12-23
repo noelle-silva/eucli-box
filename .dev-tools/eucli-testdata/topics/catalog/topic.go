@@ -1,5 +1,5 @@
 // Package catalog 提供 eucli-testdata 的实体骨架主题：
-// 多协议供应商、模型组、角色、群组、工作区与会话收藏夹/桌面组织。
+// 多协议供应商、模型组、角色、工作区与会话收藏夹/桌面组织。
 package catalog
 
 import "devtools/eucli-testdata/engine"
@@ -30,7 +30,7 @@ func (*Topic) Category() engine.TopicCategory {
 
 // Description 返回主题简介。
 func (*Topic) Description() string {
-	return "实体骨架：多协议供应商、模型组、角色、群组、工作区与桌面组织"
+	return "实体骨架：多协议供应商、模型组、角色、工作区与桌面组织"
 }
 
 // StandaloneRaw 表示该主题走常规当前态数据布局。

@@ -36,7 +36,6 @@ func TestAppendKeepsPriorBatchEntities(t *testing.T) {
 	assertCount(t, "供应商", countProviders(t, ctx, storage), 7)
 	assertCount(t, "模型组", countModelGroups(t, ctx, storage), 5)
 	assertCount(t, "角色", countRoles(t, ctx, storage), 7)
-	assertCount(t, "群组", countChatGroups(t, ctx, storage), 4)
 	assertCount(t, "工作区", countWorkspaces(t, ctx, storage), 4)
 
 	favorites, err := storage.LoadSessionFavorites(ctx)
@@ -115,15 +114,6 @@ func countRoles(t *testing.T, ctx context.Context, storage datastorage.System) i
 	return len(items)
 }
 
-func countChatGroups(t *testing.T, ctx context.Context, storage datastorage.System) int {
-	t.Helper()
-	items, err := storage.ListChatGroups(ctx)
-	if err != nil {
-		t.Fatalf("ListChatGroups() error = %v", err)
-	}
-	return len(items)
-}
-
 func countWorkspaces(t *testing.T, ctx context.Context, storage datastorage.System) int {
 	t.Helper()
 	items, err := storage.ListWorkspaces(ctx)
@@ -180,13 +170,6 @@ func TestSameSeedProducesIdenticalCatalog(t *testing.T) {
 		right := loadRole(t, ctx, secondStorage, id)
 		if !reflect.DeepEqual(left, right) {
 			t.Fatalf("相同种子的角色 %s 内容不一致", id)
-		}
-	}
-	for _, id := range []string{"td-b001-group-round-robin", "td-b001-group-random"} {
-		left := loadChatGroup(t, ctx, firstStorage, id)
-		right := loadChatGroup(t, ctx, secondStorage, id)
-		if !reflect.DeepEqual(left, right) {
-			t.Fatalf("相同种子的群组 %s 内容不一致", id)
 		}
 	}
 	firstGroups, err := firstStorage.LoadModelGroups(ctx)
@@ -250,15 +233,6 @@ func loadRole(t *testing.T, ctx context.Context, storage datastorage.System, id 
 	entity, err := storage.LoadRole(ctx, id)
 	if err != nil {
 		t.Fatalf("LoadRole(%s) error = %v", id, err)
-	}
-	return entity
-}
-
-func loadChatGroup(t *testing.T, ctx context.Context, storage datastorage.System, id string) types.ChatGroup {
-	t.Helper()
-	entity, err := storage.LoadChatGroup(ctx, id)
-	if err != nil {
-		t.Fatalf("LoadChatGroup(%s) error = %v", id, err)
 	}
 	return entity
 }

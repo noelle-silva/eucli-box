@@ -47,7 +47,6 @@ type generationSummary struct {
 	messages          int
 	branches          int
 	roleSessions      int
-	groupSessions     int
 	workspaceSessions int
 }
 
@@ -61,7 +60,7 @@ func generateAll(ctx context.Context, bc *engine.BatchContext, targets targets, 
 		if err != nil {
 			return generationSummary{}, fmt.Errorf("创建压测角色会话失败：%w", err)
 		}
-		messageCount, branchCount, err := populateSession(ctx, bc, session, sessionIndex, scale, nil)
+		messageCount, branchCount, err := populateSession(ctx, bc, session, sessionIndex, scale)
 		if err != nil {
 			return generationSummary{}, err
 		}
@@ -69,42 +68,12 @@ func generateAll(ctx context.Context, bc *engine.BatchContext, targets targets, 
 		summary.addSession(messageCount, branchCount)
 		sessionIndex++
 	}
-	groupSummary, groupIndex, err := generateGroupSessions(ctx, bc, targets, scale, sessionIndex)
-	if err != nil {
-		return generationSummary{}, err
-	}
-	summary.add(groupSummary)
-	sessionIndex = groupIndex
 	workspaceSummary, _, err := generateWorkspaceSessions(ctx, bc, targets, scale, sessionIndex)
 	if err != nil {
 		return generationSummary{}, err
 	}
 	summary.add(workspaceSummary)
 	return summary, nil
-}
-
-func generateGroupSessions(ctx context.Context, bc *engine.BatchContext, targets targets, scale int, sessionIndex int) (generationSummary, int, error) {
-	summary := generationSummary{}
-	for index := 0; index < scopeSessionsPerScale*scale && len(targets.groupIDs) > 0; index++ {
-		groupID := targets.groupIDs[index%len(targets.groupIDs)]
-		group, err := bc.Storage.LoadChatGroup(ctx, groupID)
-		if err != nil {
-			return generationSummary{}, sessionIndex, fmt.Errorf("读取群组 %s 失败：%w", groupID, err)
-		}
-		title := bulkSessionTitle(bc, sessionIndex, "群组会话")
-		session, err := bc.Storage.CreateGroupSession(ctx, groupID, title)
-		if err != nil {
-			return generationSummary{}, sessionIndex, fmt.Errorf("创建压测群组会话失败：%w", err)
-		}
-		messageCount, branchCount, err := populateSession(ctx, bc, session, sessionIndex, scale, group.MemberRoleIDs)
-		if err != nil {
-			return generationSummary{}, sessionIndex, err
-		}
-		summary.groupSessions++
-		summary.addSession(messageCount, branchCount)
-		sessionIndex++
-	}
-	return summary, sessionIndex, nil
 }
 
 func generateWorkspaceSessions(ctx context.Context, bc *engine.BatchContext, targets targets, scale int, sessionIndex int) (generationSummary, int, error) {
@@ -121,7 +90,7 @@ func generateWorkspaceSessions(ctx context.Context, bc *engine.BatchContext, tar
 		if err != nil {
 			return generationSummary{}, sessionIndex, fmt.Errorf("创建压测工作区会话失败：%w", err)
 		}
-		messageCount, branchCount, err := populateSession(ctx, bc, session, sessionIndex, scale, nil)
+		messageCount, branchCount, err := populateSession(ctx, bc, session, sessionIndex, scale)
 		if err != nil {
 			return generationSummary{}, sessionIndex, err
 		}
@@ -143,13 +112,12 @@ func (summary *generationSummary) add(other generationSummary) {
 	summary.messages += other.messages
 	summary.branches += other.branches
 	summary.roleSessions += other.roleSessions
-	summary.groupSessions += other.groupSessions
 	summary.workspaceSessions += other.workspaceSessions
 }
 
-func populateSession(ctx context.Context, bc *engine.BatchContext, session types.Session, sessionIndex int, scale int, speakerRoleIDs []string) (int, int, error) {
+func populateSession(ctx context.Context, bc *engine.BatchContext, session types.Session, sessionIndex int, scale int) (int, int, error) {
 	start := bc.BaseTime.Add(time.Duration(sessionIndex) * 4 * time.Hour)
-	messages, branches := buildSessionMessages(bc, sessionIndex, scale, start, speakerRoleIDs)
+	messages, branches := buildSessionMessages(bc, sessionIndex, scale, start)
 	session.Messages = messages
 	session.Status = string(types.RunStatusCompleted)
 	session.CreatedAt = start
@@ -166,7 +134,7 @@ func bulkSessionTitle(bc *engine.BatchContext, sessionIndex int, kind string) st
 	return fmt.Sprintf("%s 压测%s %02d · %s", bc.BatchPrefix, kind, sessionIndex+1, theme)
 }
 
-func buildSessionMessages(bc *engine.BatchContext, sessionIndex int, scale int, start time.Time, speakerRoleIDs []string) ([]types.Message, int) {
+func buildSessionMessages(bc *engine.BatchContext, sessionIndex int, scale int, start time.Time) ([]types.Message, int) {
 	rng := bc.RNG
 	maxMessages := maxMessagesForScale(scale)
 	total := minMessagesPerSession + rng.IntN(maxMessages-minMessagesPerSession+1)
@@ -178,9 +146,6 @@ func buildSessionMessages(bc *engine.BatchContext, sessionIndex int, scale int, 
 		message := newBulkMessage(bulkMessageID(bc, sessionIndex, index+1), messageTypeAt(index), content, start, index)
 		if index > 0 {
 			message.ParentMessageID = messages[index-1].ID
-		}
-		if message.Type == "assistant" && len(speakerRoleIDs) > 0 {
-			message.SpeakerRoleID = speakerRoleIDs[index%len(speakerRoleIDs)]
 		}
 		messages = append(messages, message)
 	}
@@ -203,9 +168,6 @@ func buildSessionMessages(bc *engine.BatchContext, sessionIndex int, scale int, 
 			// 第三条分支消息与第一条共享同一主链父消息，形成并列的兄弟分支。
 			message.ParentMessageID = messages[parentIndices[0]].ID
 			message.BranchID = "branch-" + id
-		}
-		if len(speakerRoleIDs) > 0 {
-			message.SpeakerRoleID = speakerRoleIDs[branch%len(speakerRoleIDs)]
 		}
 		messages = append(messages, message)
 		branches++

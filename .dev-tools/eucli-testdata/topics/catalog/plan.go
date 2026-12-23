@@ -23,9 +23,6 @@ const (
 	suffixRoleDocReviewer  = "role-doc-reviewer"
 	suffixRoleCodeReviewer = "role-code-reviewer"
 
-	suffixGroupRoundRobin = "group-round-robin"
-	suffixGroupRandom     = "group-random"
-
 	suffixWorkspaceCore = "workspace-core"
 	suffixWorkspaceLab  = "workspace-lab"
 
@@ -54,8 +51,6 @@ type blueprint struct {
 	modelGroups    []types.ModelGroup
 	roles          []types.Role
 	roleAvatars    []assetRef
-	groups         []types.ChatGroup
-	groupAvatars   []assetRef
 	workspaces     []types.Workspace
 	workspaceIcons []iconAsset
 	favorites      types.SessionFavorites
@@ -76,9 +71,7 @@ func buildBlueprint(bc *engine.BatchContext) (*blueprint, error) {
 			{ownerID: prefix + "-" + suffixRoleArchitect, dataURL: avatars.architect},
 			{ownerID: prefix + "-" + suffixRoleDocReviewer, dataURL: avatars.docReviewer},
 		},
-		groups:       buildGroups(prefix, bc.BaseTime),
-		groupAvatars: []assetRef{{ownerID: prefix + "-" + suffixGroupRoundRobin, dataURL: avatars.group}},
-		workspaces:   buildWorkspaces(prefix, bc.BatchPrefix, bc.BaseTime, bc.OutDir),
+		workspaces: buildWorkspaces(prefix, bc.BatchPrefix, bc.BaseTime, bc.OutDir),
 		workspaceIcons: []iconAsset{
 			{workspaceID: prefix + "-" + suffixWorkspaceCore, content: types.WorkspaceIconContent{Kind: types.WorkspaceIconKindSVG, SVG: workspaceSVGIcon}},
 			{workspaceID: prefix + "-" + suffixWorkspaceLab, content: types.WorkspaceIconContent{Kind: types.WorkspaceIconKindImage, DataURL: avatars.workspaceIcon}},
@@ -288,40 +281,6 @@ func newRole(prefix string, spec roleSpec, at time.Time) types.Role {
 		},
 		CreatedAt: at,
 		UpdatedAt: at,
-	}
-}
-
-func buildGroups(prefix string, base time.Time) []types.ChatGroup {
-	architect := prefix + "-" + suffixRoleArchitect
-	docReviewer := prefix + "-" + suffixRoleDocReviewer
-	codeReviewer := prefix + "-" + suffixRoleCodeReviewer
-	return []types.ChatGroup{
-		{
-			ID:              prefix + "-" + suffixGroupRoundRobin,
-			Name:            "圆桌评审组",
-			Prompt:          "按成员顺序轮流给出评审意见，避免重复已确认的结论。",
-			Mode:            "roundRobin",
-			MemberRoleIDs:   []string{architect, docReviewer, codeReviewer},
-			RoundRobinOrder: []string{architect, docReviewer, codeReviewer},
-			Random:          types.ChatGroupRandomConfig{MinCount: 1, MaxCount: 1},
-			CreatedAt:       stampAt(base, 20),
-			UpdatedAt:       stampAt(base, 20),
-		},
-		{
-			ID:              prefix + "-" + suffixGroupRandom,
-			Name:            "随机头脑风暴组",
-			Prompt:          "每次随机抽取 1 到 2 位成员发言，优先补充尚未覆盖的角度。",
-			Mode:            "random",
-			MemberRoleIDs:   []string{architect, codeReviewer},
-			RoundRobinOrder: []string{architect, codeReviewer},
-			Random: types.ChatGroupRandomConfig{
-				WeightsByRoleID: map[string]float64{architect: 0.7, codeReviewer: 0.3},
-				MinCount:        1,
-				MaxCount:        2,
-			},
-			CreatedAt: stampAt(base, 21),
-			UpdatedAt: stampAt(base, 21),
-		},
 	}
 }
 

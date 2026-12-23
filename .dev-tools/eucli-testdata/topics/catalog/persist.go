@@ -24,12 +24,6 @@ func persistBlueprint(ctx context.Context, bc *engine.BatchContext, plan *bluepr
 	if err := persistRoleAvatars(ctx, bc, plan.roleAvatars); err != nil {
 		return err
 	}
-	if err := persistGroups(ctx, bc, plan.groups); err != nil {
-		return err
-	}
-	if err := persistGroupAvatars(ctx, bc, plan.groupAvatars); err != nil {
-		return err
-	}
 	if err := persistWorkspaces(ctx, bc, plan.workspaces); err != nil {
 		return err
 	}
@@ -92,24 +86,6 @@ func persistRoleAvatars(ctx context.Context, bc *engine.BatchContext, avatars []
 	for _, avatar := range avatars {
 		if err := bc.Storage.SaveRoleAvatar(ctx, avatar.ownerID, avatar.dataURL); err != nil {
 			return fmt.Errorf("写入角色 %s 头像失败：%w", avatar.ownerID, err)
-		}
-	}
-	return nil
-}
-
-func persistGroups(ctx context.Context, bc *engine.BatchContext, groups []types.ChatGroup) error {
-	for _, group := range groups {
-		if err := bc.Storage.SaveChatGroup(ctx, group); err != nil {
-			return fmt.Errorf("写入群组 %s 失败：%w", group.ID, err)
-		}
-	}
-	return nil
-}
-
-func persistGroupAvatars(ctx context.Context, bc *engine.BatchContext, avatars []assetRef) error {
-	for _, avatar := range avatars {
-		if err := bc.Storage.SaveChatGroupAvatar(ctx, avatar.ownerID, avatar.dataURL); err != nil {
-			return fmt.Errorf("写入群组 %s 头像失败：%w", avatar.ownerID, err)
 		}
 	}
 	return nil

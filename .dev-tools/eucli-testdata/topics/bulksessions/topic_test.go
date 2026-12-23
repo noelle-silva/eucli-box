@@ -177,7 +177,7 @@ func TestSameSeedProducesIdenticalSessions(t *testing.T) {
 	}
 }
 
-func TestAppendDiscoversGroupsAndWorkspaces(t *testing.T) {
+func TestAppendDiscoversWorkspaces(t *testing.T) {
 	registry := newTestRegistry()
 	outDir := filepath.Join(t.TempDir(), "data")
 	first := runGenerate(t, registry, engine.GenerateRequest{
@@ -190,19 +190,6 @@ func TestAppendDiscoversGroupsAndWorkspaces(t *testing.T) {
 	ctx := context.Background()
 	roleID := first.BaseEntities.RoleID
 	fixedTime := time.Date(2026, time.January, 2, 0, 0, 0, 0, time.UTC)
-	groupID := "td-b001-group-bulk"
-	group := types.ChatGroup{
-		ID:              groupID,
-		Name:            "压测群组",
-		Mode:            "roundRobin",
-		MemberRoleIDs:   []string{roleID},
-		RoundRobinOrder: []string{roleID},
-		CreatedAt:       fixedTime,
-		UpdatedAt:       fixedTime,
-	}
-	if err := storage.SaveChatGroup(ctx, group); err != nil {
-		t.Fatalf("SaveChatGroup() error = %v", err)
-	}
 	workspaceDir := filepath.Join(t.TempDir(), "workspace")
 	if err := os.MkdirAll(workspaceDir, 0o755); err != nil {
 		t.Fatalf("MkdirAll() error = %v", err)
@@ -232,16 +219,12 @@ func TestAppendDiscoversGroupsAndWorkspaces(t *testing.T) {
 	if len(roleSessions) != 12 {
 		t.Fatalf("append 后角色会话数量 = %d, want 12", len(roleSessions))
 	}
-	groupSessions := loadGroupSessions(t, storage, groupID)
-	if len(groupSessions) != 2 {
-		t.Fatalf("append 后群组会话数量 = %d, want 2", len(groupSessions))
-	}
 	workspaceSessions := loadWorkspaceSessions(t, storage, workspaceID, roleID)
 	if len(workspaceSessions) != 2 {
 		t.Fatalf("append 后工作区会话数量 = %d, want 2", len(workspaceSessions))
 	}
-	if report.Counts["sessions"] != 10 {
-		t.Errorf("append 批次报告 sessions = %d, want 10", report.Counts["sessions"])
+	if report.Counts["sessions"] != 8 {
+		t.Errorf("append 批次报告 sessions = %d, want 8", report.Counts["sessions"])
 	}
 	appendedMessages := 0
 	for _, session := range roleSessions {
@@ -249,22 +232,11 @@ func TestAppendDiscoversGroupsAndWorkspaces(t *testing.T) {
 			appendedMessages += len(session.Messages)
 		}
 	}
-	for _, session := range groupSessions {
-		appendedMessages += len(session.Messages)
-	}
 	for _, session := range workspaceSessions {
 		appendedMessages += len(session.Messages)
 	}
 	if report.Counts["messages"] != appendedMessages {
 		t.Errorf("append 批次报告 messages = %d, want %d", report.Counts["messages"], appendedMessages)
-	}
-	for _, session := range groupSessions {
-		if !strings.HasPrefix(session.Title, second.BatchPrefix+" ") {
-			t.Errorf("群组会话标题 %q 缺少批次前缀", session.Title)
-		}
-		if session.GroupID != groupID {
-			t.Errorf("群组会话 GroupID = %q, want %q", session.GroupID, groupID)
-		}
 	}
 	for _, session := range workspaceSessions {
 		if !strings.HasPrefix(session.Title, second.BatchPrefix+" ") {
@@ -274,24 +246,6 @@ func TestAppendDiscoversGroupsAndWorkspaces(t *testing.T) {
 			t.Errorf("工作区会话作用域 = %q/%q", session.WorkspaceID, session.RoleID)
 		}
 	}
-}
-
-func loadGroupSessions(t *testing.T, storage datastorage.System, groupID string) []types.Session {
-	t.Helper()
-	ctx := context.Background()
-	summaries, err := storage.ListGroupSessions(ctx, groupID)
-	if err != nil {
-		t.Fatalf("ListGroupSessions() error = %v", err)
-	}
-	sessions := make([]types.Session, 0, len(summaries))
-	for _, summary := range summaries {
-		session, err := storage.LoadGroupSession(ctx, groupID, summary.ID)
-		if err != nil {
-			t.Fatalf("LoadGroupSession(%s) error = %v", summary.ID, err)
-		}
-		sessions = append(sessions, session)
-	}
-	return sessions
 }
 
 func loadWorkspaceSessions(t *testing.T, storage datastorage.System, workspaceID string, roleID string) []types.Session {

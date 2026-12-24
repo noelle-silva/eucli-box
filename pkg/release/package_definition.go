@@ -68,6 +68,26 @@ func ReadPluginPackageDefinition(directory string) (types.SystemPluginManifest, 
 	return manifest, nil
 }
 
+// ReadProviderPluginPackageDefinition 读取供应商插件包内的身份声明。
+// 它只做身份与版本的解析，供包核验与版本目录读取共用；协议与托管的校验属于供应商插件系统。
+func ReadProviderPluginPackageDefinition(directory string) (types.ProviderPluginManifest, error) {
+	payload, err := os.ReadFile(filepath.Join(directory, "manifest.json"))
+	if err != nil {
+		return types.ProviderPluginManifest{}, fmt.Errorf("供应商插件包缺少身份声明：%w", err)
+	}
+	var manifest types.ProviderPluginManifest
+	if err := json.Unmarshal(payload, &manifest); err != nil {
+		return types.ProviderPluginManifest{}, fmt.Errorf("供应商插件身份声明无效：%w", err)
+	}
+	if strings.TrimSpace(manifest.ID) == "" {
+		return types.ProviderPluginManifest{}, fmt.Errorf("供应商插件身份声明缺少 ID")
+	}
+	if err := ValidateVersion(manifest.Version); err != nil {
+		return types.ProviderPluginManifest{}, fmt.Errorf("供应商插件身份声明版本无效：%w", err)
+	}
+	return manifest, nil
+}
+
 // PackageIdentity 从包内定义文件读身份与版本。
 func PackageIdentity(directory string, kind string) (types.ReleaseArtifactIdentity, string, error) {
 	switch strings.TrimSpace(kind) {
@@ -83,6 +103,12 @@ func PackageIdentity(directory string, kind string) (types.ReleaseArtifactIdenti
 			return types.ReleaseArtifactIdentity{}, "", err
 		}
 		return types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindPlugin, ID: strings.TrimSpace(manifest.ID)}, strings.TrimSpace(manifest.Version), nil
+	case types.ReleaseArtifactKindProviderPlugin:
+		manifest, err := ReadProviderPluginPackageDefinition(directory)
+		if err != nil {
+			return types.ReleaseArtifactIdentity{}, "", err
+		}
+		return types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindProviderPlugin, ID: strings.TrimSpace(manifest.ID)}, strings.TrimSpace(manifest.Version), nil
 	default:
 		return types.ReleaseArtifactIdentity{}, "", fmt.Errorf("未知发布物类别 %q", kind)
 	}
@@ -118,6 +144,17 @@ func ValidatePackageDirectory(options ValidatePackageDirectoryOptions) (Validate
 		if err := requireCurrentPlatformExecutable(directory, pluginBinaries(manifest.Binaries)); err != nil {
 			return ValidatedPackage{}, err
 		}
+	case types.ReleaseArtifactKindProviderPlugin:
+		manifest, err := ReadProviderPluginPackageDefinition(directory)
+		if err != nil {
+			return ValidatedPackage{}, err
+		}
+		if err := requirePackageFile(directory, "config.json"); err != nil {
+			return ValidatedPackage{}, err
+		}
+		if err := requireCurrentPlatformExecutable(directory, providerPluginBinaries(manifest.Binaries)); err != nil {
+			return ValidatedPackage{}, err
+		}
 	default:
 		return ValidatedPackage{}, fmt.Errorf("未知发布物类别 %q", options.Kind)
 	}
@@ -148,6 +185,14 @@ func toolBinaries(binaries []types.ToolBinary) []packageBinary {
 }
 
 func pluginBinaries(binaries []types.SystemPluginBinary) []packageBinary {
+	out := make([]packageBinary, 0, len(binaries))
+	for _, binary := range binaries {
+		out = append(out, packageBinary{goos: binary.GOOS, goarch: binary.GOARCH, path: binary.Path})
+	}
+	return out
+}
+
+func providerPluginBinaries(binaries []types.ProviderPluginBinary) []packageBinary {
 	out := make([]packageBinary, 0, len(binaries))
 	for _, binary := range binaries {
 		out = append(out, packageBinary{goos: binary.GOOS, goarch: binary.GOARCH, path: binary.Path})
@@ -194,6 +239,12 @@ func ensureCurrentPlatformExecutables(directory string, kind string) error {
 			return err
 		}
 		binaries = pluginBinaries(manifest.Binaries)
+	case types.ReleaseArtifactKindProviderPlugin:
+		manifest, err := ReadProviderPluginPackageDefinition(directory)
+		if err != nil {
+			return err
+		}
+		binaries = providerPluginBinaries(manifest.Binaries)
 	default:
 		return nil
 	}

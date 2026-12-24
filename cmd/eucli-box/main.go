@@ -41,6 +41,7 @@ import (
 	networkrequest "eucli-box/src/network-request-system"
 	permission "eucli-box/src/permission-system"
 	placeholdersystem "eucli-box/src/placeholder-system"
+	providerplugin "eucli-box/src/provider-plugin-system"
 	releasesourcesystem "eucli-box/src/release-source-system"
 	requestrecord "eucli-box/src/request-record-system"
 	roleprompt "eucli-box/src/role-prompt-system"
@@ -191,7 +192,7 @@ func run(opts cliOptions) (runErr error) {
 	if err != nil {
 		return err
 	}
-	log.Printf("[2.6/13] candidate reader %s (tool-source: %s, plugin-source: %s)", programStatusLabel(layout.programsRoot), installSourceLabel(install.toolState), installSourceLabel(install.pluginState))
+	log.Printf("[2.6/13] candidate reader %s (tool-source: %s, plugin-source: %s, provider-plugin-source: %s)", programStatusLabel(layout.programsRoot), installSourceLabel(install.toolState), installSourceLabel(install.pluginState), installSourceLabel(install.providerPluginState))
 
 	systems, err := startCoreSystems(ctx, networkSystem, storageSystem, layout, boxRelease, officialChecker, install)
 	if err != nil {
@@ -232,6 +233,11 @@ func run(opts cliOptions) (runErr error) {
 	if err := systems.systemPlugins.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown system plugin system: %w", err)
 	}
+	if systems.providerPlugins != nil {
+		if err := systems.providerPlugins.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("shutdown provider plugin system: %w", err)
+		}
+	}
 	select {
 	case <-maintenanceDone:
 	case <-shutdownCtx.Done():
@@ -262,10 +268,11 @@ func startStartupMaintenance(parent context.Context, storage datastorage.System,
 
 // instanceLayout 汇总本体程序区与数据目录的定位结果。
 type instanceLayout struct {
-	dataDir         string
-	programsRoot    string
-	toolBodiesRoot  string
-	pluginSourceDir string
+	dataDir                 string
+	programsRoot            string
+	toolBodiesRoot          string
+	pluginSourceDir         string
+	providerPluginSourceDir string
 }
 
 // runtimeOverrides 汇总按「命令行 > 环境变量 > launch.local.json」解析后的运行期隔离参数。
@@ -375,11 +382,12 @@ func prepareInstance(opts cliOptions) (instanceLayout, runtimeOverrides, error) 
 		log.Printf("launch instance: %s", overrides.instance)
 	}
 	layout = instanceLayout{
-		programsRoot:    filepath.Join(instanceRoot, "programs"),
-		toolBodiesRoot:  filepath.Join(instanceRoot, "programs", "ai-tools"),
-		pluginSourceDir: filepath.Join(instanceRoot, "programs", "system-plugins"),
+		programsRoot:            filepath.Join(instanceRoot, "programs"),
+		toolBodiesRoot:          filepath.Join(instanceRoot, "programs", "ai-tools"),
+		pluginSourceDir:         filepath.Join(instanceRoot, "programs", "system-plugins"),
+		providerPluginSourceDir: filepath.Join(instanceRoot, "programs", "provider-plugins"),
 	}
-	for _, directory := range []string{layout.programsRoot, layout.toolBodiesRoot, layout.pluginSourceDir} {
+	for _, directory := range []string{layout.programsRoot, layout.toolBodiesRoot, layout.pluginSourceDir, layout.providerPluginSourceDir} {
 		if err := os.MkdirAll(directory, 0o755); err != nil {
 			return layout, overrides, fmt.Errorf("建立程序区 %s 失败：%w", directory, err)
 		}
@@ -397,15 +405,17 @@ func prepareInstance(opts cliOptions) (instanceLayout, runtimeOverrides, error) 
 
 // installContext 汇总某次启动的安装来源状态与按类别隔离的候选读取能力。
 type installContext struct {
-	toolState        *installsource.State
-	pluginState      *installsource.State
-	remote           remoteStoreDoer
-	fetch            releaseFetchDoer
-	toolCandidates   *installsource.CandidateSelector
-	pluginCandidates *installsource.CandidateSelector
+	toolState                *installsource.State
+	pluginState              *installsource.State
+	providerPluginState      *installsource.State
+	remote                   remoteStoreDoer
+	fetch                    releaseFetchDoer
+	toolCandidates           *installsource.CandidateSelector
+	pluginCandidates         *installsource.CandidateSelector
+	providerPluginCandidates *installsource.CandidateSelector
 }
 
-// loadInstallContext 加载两类发布物的安装来源，并装配来源门控与候选选择器。
+// loadInstallContext 加载三类发布物的安装来源，并装配来源门控与候选选择器。
 func loadInstallContext(ctx context.Context, storage datastorage.System, officialChecker *releasecheck.Checker, officialDoer boxOfficialHTTPDoer) (installContext, error) {
 	var install installContext
 	toolState, err := loadInstallSourceState(ctx, storage, types.ReleaseArtifactKindTool)
@@ -416,9 +426,14 @@ func loadInstallContext(ctx context.Context, storage datastorage.System, officia
 	if err != nil {
 		return install, err
 	}
+	providerPluginState, err := loadInstallSourceState(ctx, storage, types.ReleaseArtifactKindProviderPlugin)
+	if err != nil {
+		return install, err
+	}
 	install.toolState = toolState
 	install.pluginState = pluginState
-	install.remote = newRemoteStoreDoer(officialDoer.network, toolState, pluginState)
+	install.providerPluginState = providerPluginState
+	install.remote = newRemoteStoreDoer(officialDoer.network, toolState, pluginState, providerPluginState)
 	install.fetch = releaseFetchDoer{official: officialDoer, remote: install.remote}
 	install.toolCandidates, err = installsource.NewCandidateSelector(toolState, officialChecker, install.remote, types.ReleaseArtifactKindTool)
 	if err != nil {
@@ -428,24 +443,29 @@ func loadInstallContext(ctx context.Context, storage datastorage.System, officia
 	if err != nil {
 		return install, err
 	}
+	install.providerPluginCandidates, err = installsource.NewCandidateSelector(providerPluginState, officialChecker, install.remote, types.ReleaseArtifactKindProviderPlugin)
+	if err != nil {
+		return install, err
+	}
 	return install, nil
 }
 
 // coreSystems 汇总网关启动所需的业务系统。
 type coreSystems struct {
-	storage       datastorage.System
-	requestRecord requestrecord.System
-	provider      modelprovider.System
-	relay         apirelay.System
-	roles         roleprompt.System
-	permission    permission.System
-	tools         toolcalling.System
-	systemPlugins systemplugin.System
-	placeholders  placeholdersystem.System
-	runtime       agentruntime.System
-	acp           acpsystem.System
-	assist        aiassist.System
-	releaseSource releasesourcesystem.System
+	storage         datastorage.System
+	requestRecord   requestrecord.System
+	providerPlugins providerplugin.System
+	provider        modelprovider.System
+	relay           apirelay.System
+	roles           roleprompt.System
+	permission      permission.System
+	tools           toolcalling.System
+	systemPlugins   systemplugin.System
+	placeholders    placeholdersystem.System
+	runtime         agentruntime.System
+	acp             acpsystem.System
+	assist          aiassist.System
+	releaseSource   releasesourcesystem.System
 }
 
 // startCoreSystems 按依赖顺序启动业务系统，并连接工具消息与确认能力。
@@ -457,7 +477,26 @@ func startCoreSystems(ctx context.Context, networkSystem networkrequest.System, 
 	}
 	log.Printf("[3.5/13] request-record-system    ✓")
 
-	if systems.provider, err = modelprovider.NewSystem(modelprovider.Config{}, systems.requestRecord, storageSystem); err != nil {
+	providerPluginDataDir := datapaths.ProviderPluginsDataDir(layout.dataDir)
+	if systems.providerPlugins, err = providerplugin.NewSystem(providerplugin.Config{
+		SourceDir:   layout.providerPluginSourceDir,
+		DataDir:     providerPluginDataDir,
+		BoxVersion:  boxRelease.Version,
+		ProgramRoot: layout.providerPluginSourceDir,
+		Candidates:  install.providerPluginCandidates,
+		HTTPClient:  install.fetch,
+		OnEvent: func(pluginID string, event string, _ map[string]any) {
+			log.Printf("[provider-plugin:%s] event %s", pluginID, event)
+		},
+	}); err != nil {
+		return nil, fmt.Errorf("start provider plugin system: %w", err)
+	}
+	if err := systems.providerPlugins.Start(ctx); err != nil {
+		return nil, fmt.Errorf("initialize provider plugin system: %w", err)
+	}
+	log.Printf("[3.8/13] provider-plugin-system   ✓")
+
+	if systems.provider, err = modelprovider.NewSystem(modelprovider.Config{ProviderPlugins: systems.providerPlugins}, systems.requestRecord, storageSystem); err != nil {
 		return nil, fmt.Errorf("start model provider system: %w", err)
 	}
 	log.Printf("[4/13] model-provider-system   ✓")
@@ -541,11 +580,13 @@ func startCoreSystems(ctx context.Context, networkSystem networkrequest.System, 
 	log.Printf("[11/13] ai-assist-system        ✓")
 
 	if systems.releaseSource, err = releasesourcesystem.NewSystemWithChecker(releasesourcesystem.Config{
-		BoxVersion:   boxRelease.Version,
-		RemoteClient: install.remote,
+		BoxVersion:      boxRelease.Version,
+		RemoteClient:    install.remote,
+		ProviderPlugins: systems.providerPlugins,
 		States: map[string]releasesourcesystem.SourceState{
-			types.ReleaseArtifactKindTool:   install.toolState,
-			types.ReleaseArtifactKindPlugin: install.pluginState,
+			types.ReleaseArtifactKindTool:           install.toolState,
+			types.ReleaseArtifactKindPlugin:         install.pluginState,
+			types.ReleaseArtifactKindProviderPlugin: install.providerPluginState,
 		},
 	}, officialChecker, systems.tools, systems.systemPlugins); err != nil {
 		return nil, fmt.Errorf("start release source system: %w", err)
@@ -579,16 +620,18 @@ func startGateway(dataDir string, portOverride *int, ephemeralPort bool, boxVers
 		listenAddr = "127.0.0.1:0"
 	}
 	gatewayConfig := gateway.Config{
-		Addr:           listenAddr,
-		Key:            profile.Key,
-		BoxVersion:     boxVersion,
-		Access:         accessSystem,
-		Relay:          systems.relay,
-		ACP:            systems.acp,
-		SessionChanges: systems.storage,
+		Addr:            listenAddr,
+		Key:             profile.Key,
+		BoxVersion:      boxVersion,
+		Access:          accessSystem,
+		Relay:           systems.relay,
+		ACP:             systems.acp,
+		ProviderPlugins: systems.providerPlugins,
+		SessionChanges:  systems.storage,
 		InstallSources: map[string]gateway.InstallSourceSystem{
-			types.ReleaseArtifactKindTool:   install.toolState,
-			types.ReleaseArtifactKindPlugin: install.pluginState,
+			types.ReleaseArtifactKindTool:           install.toolState,
+			types.ReleaseArtifactKindPlugin:         install.pluginState,
+			types.ReleaseArtifactKindProviderPlugin: install.providerPluginState,
 		},
 	}
 	gatewaySystem, err := gateway.NewSystem(gatewayConfig, systems.runtime, systems.roles, systems.storage, systems.provider, systems.tools, systems.storage, systems.storage, systems.storage, systems.placeholders, systems.systemPlugins, systems.assist, systems.releaseSource, systems.requestRecord, systems.storage, systems.storage, systems.storage)

@@ -101,7 +101,26 @@ func resolveRegisteredModel(provider types.Provider, registeredID string) (types
 			return types.ModelInfo{}, providerModelNotFound("registered model has empty sourceModelId", nil)
 		}
 		// 注册模型只保留对外 ID 与上游模型名：解析结果的模型名就是上游真名。
-		return types.ModelInfo{ID: sourceID, Name: sourceID, SupportsReasoning: registered.SupportsReasoning, DefaultReasoningEffort: registered.DefaultReasoningEffort}, nil
+		// 协议优先取登记模型显式声明，其次取缓存原始模型声明，最后退回供应商默认协议。
+		protocol := registered.Protocol
+		if protocol == "" {
+			for _, cached := range provider.Models {
+				if strings.TrimSpace(cached.ID) == sourceID && cached.Protocol != "" {
+					protocol = cached.Protocol
+					break
+				}
+			}
+		}
+		if protocol == "" {
+			protocol = provider.Protocol
+		}
+		return types.ModelInfo{
+			ID:                     sourceID,
+			Name:                   sourceID,
+			Protocol:               protocol,
+			SupportsReasoning:      registered.SupportsReasoning,
+			DefaultReasoningEffort: registered.DefaultReasoningEffort,
+		}, nil
 	}
 	return types.ModelInfo{}, providerModelNotFound("registered model does not exist", nil)
 }

@@ -34,6 +34,10 @@ type PluginSystem interface {
 	ListPlugins(ctx context.Context) ([]types.SystemPluginSummary, error)
 }
 
+type ProviderPluginSystem interface {
+	ListPlugins(ctx context.Context) ([]types.ProviderPluginSummary, error)
+}
+
 // CandidateLister 是官方统一版本索引的按分类读取能力。
 type CandidateLister interface {
 	ListCandidates(ctx context.Context, kind string) ([]releasecheck.CandidateRecord, error)
@@ -49,20 +53,22 @@ type SourceState interface {
 // Config 是发行来源读取的装配事实；States 按发布物类别给出该类别的来源状态，
 // 缺少某类别的状态时按始终使用官方源处理。
 type Config struct {
-	BoxVersion   string
-	IndexBase    string
-	RemoteClient releasecheck.HTTPDoer
-	States       map[string]SourceState
+	BoxVersion      string
+	IndexBase       string
+	RemoteClient    releasecheck.HTTPDoer
+	States          map[string]SourceState
+	ProviderPlugins ProviderPluginSystem
 }
 
 type system struct {
-	boxVersion   string
-	checker      CandidateLister
-	sources      releasecatalog.Sources
-	remoteClient releasecheck.HTTPDoer
-	tools        ToolSystem
-	plugins      PluginSystem
-	states       map[string]SourceState
+	boxVersion      string
+	checker         CandidateLister
+	sources         releasecatalog.Sources
+	remoteClient    releasecheck.HTTPDoer
+	tools           ToolSystem
+	plugins         PluginSystem
+	providerPlugins ProviderPluginSystem
+	states          map[string]SourceState
 }
 
 // NewSystem 创建发行来源读取系统：装配官方候选读取器，并持有工具与插件状态读取能力。
@@ -94,13 +100,14 @@ func NewSystemWithChecker(config Config, checker CandidateLister, tools ToolSyst
 		return nil, err
 	}
 	return &system{
-		boxVersion:   boxVersion,
-		checker:      checker,
-		sources:      sources,
-		remoteClient: config.RemoteClient,
-		tools:        tools,
-		plugins:      plugins,
-		states:       config.States,
+		boxVersion:      boxVersion,
+		checker:         checker,
+		sources:         sources,
+		remoteClient:    config.RemoteClient,
+		tools:           tools,
+		plugins:         plugins,
+		providerPlugins: config.ProviderPlugins,
+		states:          config.States,
 	}, nil
 }
 
@@ -157,7 +164,9 @@ func (s *system) ListCandidates(ctx context.Context, kind string) (types.Artifac
 
 // supportsKind 判断分类在当前来源下是否可读；本体不参与发行候选。
 func (s *system) supportsKind(kind string) bool {
-	return kind == types.ReleaseArtifactKindTool || kind == types.ReleaseArtifactKindPlugin
+	return kind == types.ReleaseArtifactKindTool ||
+		kind == types.ReleaseArtifactKindPlugin ||
+		kind == types.ReleaseArtifactKindProviderPlugin
 }
 
 func (s *system) officialCandidates(ctx context.Context, kind string, installed []types.ArtifactInstallation, installedByIdentity map[string]types.ArtifactInstallation) []types.ArtifactReleaseCandidate {
@@ -330,46 +339,9 @@ func (s *system) currentSourceRef(kind string) types.ReleaseSourceRef {
 // installedArtifacts 读取可用工具与已装插件的真实版本事实。
 func (s *system) installedArtifacts(ctx context.Context) []types.ArtifactInstallation {
 	installed := make([]types.ArtifactInstallation, 0)
-	tools, err := s.tools.ListTools(ctx)
-	if err != nil {
-		installed = append(installed, failedInstallation(types.ReleaseArtifactKindTool, "读取当前工具状态失败："+err.Error()))
-	} else {
-		for _, tool := range tools {
-			if tool.Status != types.ToolAvailabilityActive {
-				continue
-			}
-			identity := types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: strings.TrimSpace(tool.ID)}
-			version := strings.TrimSpace(tool.Version)
-			if identity.ID == "" || release.ValidateVersion(version) != nil {
-				continue
-			}
-			if release.ValidateEucliBoxCompatibility(tool.EucliBoxCompatibility) != nil {
-				continue
-			}
-			compatibility := tool.EucliBoxCompatibility
-			installed = append(installed, types.ArtifactInstallation{Artifact: identity, Version: version, Compatibility: &compatibility})
-		}
-	}
-	plugins, err := s.plugins.ListPlugins(ctx)
-	if err != nil {
-		installed = append(installed, failedInstallation(types.ReleaseArtifactKindPlugin, "读取当前插件状态失败："+err.Error()))
-	} else {
-		for _, plugin := range plugins {
-			if !plugin.Installed {
-				continue
-			}
-			identity := types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindPlugin, ID: strings.TrimSpace(plugin.ID)}
-			version := strings.TrimSpace(plugin.Version)
-			if identity.ID == "" || release.ValidateVersion(version) != nil {
-				continue
-			}
-			if release.ValidateEucliBoxCompatibility(plugin.EucliBoxCompatibility) != nil {
-				continue
-			}
-			compatibility := plugin.EucliBoxCompatibility
-			installed = append(installed, types.ArtifactInstallation{Artifact: identity, Version: version, Compatibility: &compatibility})
-		}
-	}
+	installed = append(installed, s.installedToolArtifacts(ctx)...)
+	installed = append(installed, s.installedPluginArtifacts(ctx)...)
+	installed = append(installed, s.installedProviderPluginArtifacts(ctx)...)
 	sort.Slice(installed, func(i int, j int) bool {
 		if installed[i].Artifact.Kind != installed[j].Artifact.Kind {
 			return installed[i].Artifact.Kind < installed[j].Artifact.Kind
@@ -377,6 +349,74 @@ func (s *system) installedArtifacts(ctx context.Context) []types.ArtifactInstall
 		return installed[i].Artifact.ID < installed[j].Artifact.ID
 	})
 	return installed
+}
+
+func makeValidInstallation(kind string, rawID string, rawVersion string, compat types.EucliBoxCompatibility) (types.ArtifactInstallation, bool) {
+	id := strings.TrimSpace(rawID)
+	version := strings.TrimSpace(rawVersion)
+	if id == "" || release.ValidateVersion(version) != nil || release.ValidateEucliBoxCompatibility(compat) != nil {
+		return types.ArtifactInstallation{}, false
+	}
+	compatibility := compat
+	return types.ArtifactInstallation{
+		Artifact:      types.ReleaseArtifactIdentity{Kind: kind, ID: id},
+		Version:       version,
+		Compatibility: &compatibility,
+	}, true
+}
+
+func (s *system) installedToolArtifacts(ctx context.Context) []types.ArtifactInstallation {
+	tools, err := s.tools.ListTools(ctx)
+	if err != nil {
+		return []types.ArtifactInstallation{failedInstallation(types.ReleaseArtifactKindTool, "读取当前工具状态失败："+err.Error())}
+	}
+	result := make([]types.ArtifactInstallation, 0, len(tools))
+	for _, tool := range tools {
+		if tool.Status != types.ToolAvailabilityActive {
+			continue
+		}
+		if item, ok := makeValidInstallation(types.ReleaseArtifactKindTool, tool.ID, tool.Version, tool.EucliBoxCompatibility); ok {
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+func (s *system) installedPluginArtifacts(ctx context.Context) []types.ArtifactInstallation {
+	plugins, err := s.plugins.ListPlugins(ctx)
+	if err != nil {
+		return []types.ArtifactInstallation{failedInstallation(types.ReleaseArtifactKindPlugin, "读取当前插件状态失败："+err.Error())}
+	}
+	result := make([]types.ArtifactInstallation, 0, len(plugins))
+	for _, plugin := range plugins {
+		if !plugin.Installed {
+			continue
+		}
+		if item, ok := makeValidInstallation(types.ReleaseArtifactKindPlugin, plugin.ID, plugin.Version, plugin.EucliBoxCompatibility); ok {
+			result = append(result, item)
+		}
+	}
+	return result
+}
+
+func (s *system) installedProviderPluginArtifacts(ctx context.Context) []types.ArtifactInstallation {
+	if s.providerPlugins == nil {
+		return nil
+	}
+	providerPlugins, err := s.providerPlugins.ListPlugins(ctx)
+	if err != nil {
+		return []types.ArtifactInstallation{failedInstallation(types.ReleaseArtifactKindProviderPlugin, "读取当前供应商插件状态失败："+err.Error())}
+	}
+	result := make([]types.ArtifactInstallation, 0, len(providerPlugins))
+	for _, plugin := range providerPlugins {
+		if !plugin.Installed {
+			continue
+		}
+		if item, ok := makeValidInstallation(types.ReleaseArtifactKindProviderPlugin, plugin.ID, plugin.Version, plugin.EucliBoxCompatibility); ok {
+			result = append(result, item)
+		}
+	}
+	return result
 }
 
 // currentSourceName 返回该类别的当前来源名字；未装配时按官方源处理，空字符串表示来源配置不可用。

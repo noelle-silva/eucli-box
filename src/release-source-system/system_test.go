@@ -237,19 +237,22 @@ func TestListCandidatesRejectsBoxKind(t *testing.T) {
 }
 
 type testOptions struct {
-	boxVersion          string
-	currentSource       string
-	sourceProblem       string
-	pluginCurrentSource string
-	tools               []types.ToolSummary
-	plugins             []types.SystemPluginSummary
-	toolErr             error
-	candidates          map[string][]releasecheck.CandidateRecord
-	candidateErr        map[string]error
-	shelves             []installsource.Shelf
-	pluginShelves       []installsource.Shelf
-	sources             []installsource.Source
-	remoteClient        releasecheck.HTTPDoer
+	boxVersion                  string
+	currentSource               string
+	sourceProblem               string
+	pluginCurrentSource         string
+	providerPluginCurrentSource string
+	tools                       []types.ToolSummary
+	plugins                     []types.SystemPluginSummary
+	providerPlugins             []types.ProviderPluginSummary
+	toolErr                     error
+	candidates                  map[string][]releasecheck.CandidateRecord
+	candidateErr                map[string]error
+	shelves                     []installsource.Shelf
+	pluginShelves               []installsource.Shelf
+	providerPluginShelves       []installsource.Shelf
+	sources                     []installsource.Source
+	remoteClient                releasecheck.HTTPDoer
 }
 
 // fakeSourceState 是某类别来源状态的测试替身。
@@ -296,12 +299,20 @@ func newTestSystem(t *testing.T, options testOptions) System {
 		}
 		states[types.ReleaseArtifactKindPlugin] = fakeSourceState{source: pluginSource, shelves: options.pluginShelves}
 	}
+	if options.providerPluginCurrentSource != "" || len(options.providerPluginShelves) > 0 {
+		providerPluginSource := options.providerPluginCurrentSource
+		if providerPluginSource == "" {
+			providerPluginSource = installsource.OfficialSource
+		}
+		states[types.ReleaseArtifactKindProviderPlugin] = fakeSourceState{source: providerPluginSource, shelves: options.providerPluginShelves}
+	}
 	checker := &fakeCandidateLister{candidates: options.candidates, errors: options.candidateErr}
 	system, err := NewSystemWithChecker(
 		Config{
-			BoxVersion:   boxVersion,
-			RemoteClient: options.remoteClient,
-			States:       states,
+			BoxVersion:      boxVersion,
+			RemoteClient:    options.remoteClient,
+			States:          states,
+			ProviderPlugins: &fakeProviderPluginSystem{plugins: options.providerPlugins},
 		},
 		checker,
 		&fakeToolSystem{tools: options.tools, err: options.toolErr},
@@ -344,6 +355,51 @@ type fakePluginSystem struct {
 
 func (f *fakePluginSystem) ListPlugins(context.Context) ([]types.SystemPluginSummary, error) {
 	return f.plugins, nil
+}
+
+type fakeProviderPluginSystem struct {
+	plugins []types.ProviderPluginSummary
+}
+
+func (f *fakeProviderPluginSystem) ListPlugins(context.Context) ([]types.ProviderPluginSummary, error) {
+	return f.plugins, nil
+}
+
+func TestListInstallationsAndCandidatesSupportProviderPlugins(t *testing.T) {
+	shelfRoot := t.TempDir()
+	writeShelfEntry(t, shelfRoot, types.ReleaseArtifactKindProviderPlugin, "opencode-zen-free", "0.2.0")
+	system := newTestSystem(t, testOptions{
+		providerPluginCurrentSource: "供应商货架",
+		providerPluginShelves:       []installsource.Shelf{{Name: "供应商货架", Path: shelfRoot}},
+		providerPlugins: []types.ProviderPluginSummary{
+			{ID: "opencode-zen-free", Version: "0.1.0", Installed: true, EucliBoxCompatibility: compatibility("0.1.0", "0.2.0")},
+			{ID: "not-installed-pp", Version: "0.1.0", Installed: false, EucliBoxCompatibility: compatibility("0.1.0", "0.2.0")},
+		},
+	})
+	installations, err := system.ListInstallations(context.Background())
+	if err != nil {
+		t.Fatalf("ListInstallations() error = %v", err)
+	}
+	installed := findInstallation(t, installations, types.ReleaseArtifactKindProviderPlugin, "opencode-zen-free")
+	if installed.Version != "0.1.0" {
+		t.Fatalf("installed provider plugin = %#v", installed)
+	}
+	for _, item := range installations.Artifacts {
+		if item.Artifact.ID == "not-installed-pp" {
+			t.Fatalf("unexpected non-installed provider plugin: %#v", item)
+		}
+	}
+	list, err := system.ListCandidates(context.Background(), types.ReleaseArtifactKindProviderPlugin)
+	if err != nil {
+		t.Fatalf("ListCandidates(provider-plugin) error = %v", err)
+	}
+	if list.SourceKind != "供应商货架" {
+		t.Fatalf("source kind = %q", list.SourceKind)
+	}
+	cand := findCandidate(t, list, types.ReleaseArtifactKindProviderPlugin, "opencode-zen-free")
+	if !cand.Installed || cand.CurrentVersion != "0.1.0" || cand.LatestVersion != "0.2.0" || !cand.UpdateAvailable {
+		t.Fatalf("provider plugin candidate = %#v", cand)
+	}
 }
 
 func candidate(kind string, id string, version string) *releasecheck.ReleaseCandidate {

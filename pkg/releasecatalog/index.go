@@ -371,12 +371,12 @@ func validateIndexVersionFacts(kind string, version IndexVersion) error {
 				return fmt.Errorf("工具能力声明无效：%w", err)
 			}
 		}
-	case types.ReleaseArtifactKindPlugin:
+	case types.ReleaseArtifactKindPlugin, types.ReleaseArtifactKindProviderPlugin:
 		if err := validateToolPluginCommonFacts(version); err != nil {
 			return err
 		}
 		if version.Capabilities != nil {
-			return fmt.Errorf("系统插件不能在版本索引中声明 AI 工具能力")
+			return fmt.Errorf("插件不能在版本索引中声明 AI 工具能力")
 		}
 	default:
 		// 未来新增的发布物类别由对应消费方自行校验其专有事实，索引解析层放行。

@@ -110,6 +110,7 @@ func TestSessionCrashRecoveryEndToEndWithRealStorageAndProvider(t *testing.T) {
 			if err := storage.SaveProvider(ctx, types.Provider{
 				ID:               "mock-provider",
 				Name:             "Mock",
+				ConnectionMode:   types.ProviderConnectionModeAPI,
 				BaseURL:          upstream.URL,
 				Protocol:         tc.protocol,
 				APIKeys:          []types.ProviderAPIKey{{ID: "k1", Name: "Primary", Key: "sk-test", Enabled: true, Weight: 1}},

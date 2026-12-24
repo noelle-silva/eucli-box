@@ -11,13 +11,13 @@ func TestLoadSourcesReturnsFixedOfficialSources(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSources() error = %v", err)
 	}
-	if sources.Platform != types.ReleasePlatformWindowsX64 || len(sources.Sources) != 2 {
+	if sources.Platform != types.ReleasePlatformWindowsX64 || len(sources.Sources) != 3 {
 		t.Fatalf("sources = %#v", sources)
 	}
 	if sources.SourceRepository != "https://github.com/eucli-projects/eucli-box" {
 		t.Fatalf("sourceRepository = %q", sources.SourceRepository)
 	}
-	for _, kind := range []string{types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin} {
+	for _, kind := range []string{types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin, types.ReleaseArtifactKindProviderPlugin} {
 		source, err := sources.SourceFor(kind)
 		if err != nil {
 			t.Fatalf("SourceFor(%s) error = %v", kind, err)

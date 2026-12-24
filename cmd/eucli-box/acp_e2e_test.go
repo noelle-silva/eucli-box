@@ -900,10 +900,11 @@ func (s *acpE2EStack) seedFixtures(t *testing.T) {
 	ctx := context.Background()
 
 	if err := s.provider.SaveProvider(ctx, types.Provider{
-		ID:       "p-acp-openai",
-		Name:     "ACP OpenAI Provider",
-		Protocol: types.ProviderProtocolOpenAI,
-		BaseURL:  s.llm.server.URL,
+		ID:             "p-acp-openai",
+		Name:           "ACP OpenAI Provider",
+		ConnectionMode: types.ProviderConnectionModeAPI,
+		Protocol:       types.ProviderProtocolOpenAI,
+		BaseURL:        s.llm.server.URL,
 		APIKeys: []types.ProviderAPIKey{{
 			ID:      "acp-openai-key",
 			Name:    "Primary",

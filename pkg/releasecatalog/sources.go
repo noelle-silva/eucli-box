@@ -72,7 +72,7 @@ func ValidateSources(sources Sources) error {
 		seen[item.Kind] = struct{}{}
 	}
 	if len(seen) != len(releaseKinds) {
-		return fmt.Errorf("官方来源配置必须完整声明 AI 工具和系统插件两类官方来源")
+		return fmt.Errorf("官方来源配置必须完整声明 AI 工具、系统插件和供应商插件三类官方来源")
 	}
 	return nil
 }

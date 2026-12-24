@@ -154,11 +154,22 @@ func validateProvider(provider types.Provider) error {
 	if strings.TrimSpace(provider.Name) == "" {
 		return gatewayInvalid("provider name is required", nil)
 	}
-	if strings.TrimSpace(provider.BaseURL) == "" {
-		return gatewayInvalid("provider baseUrl is required", nil)
-	}
-	if provider.Protocol == "" {
-		return gatewayInvalid("provider protocol is required", nil)
+	switch strings.TrimSpace(string(provider.ConnectionMode)) {
+	case string(types.ProviderConnectionModeAPI):
+		if strings.TrimSpace(provider.BaseURL) == "" {
+			return gatewayInvalid("provider baseUrl is required", nil)
+		}
+		if provider.Protocol == "" {
+			return gatewayInvalid("provider protocol is required", nil)
+		}
+	case string(types.ProviderConnectionModePlugin):
+		if strings.TrimSpace(provider.PluginID) == "" {
+			return gatewayInvalid("provider pluginId is required", nil)
+		}
+	case "":
+		return gatewayInvalid("provider connectionMode is required", nil)
+	default:
+		return gatewayInvalid("provider connectionMode is invalid", nil)
 	}
 	return nil
 }

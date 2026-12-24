@@ -174,9 +174,10 @@ func (s *relayE2EStack) saveFixtures(t *testing.T) {
 	ctx := context.Background()
 	providers := []types.Provider{
 		{
-			ID:       "anthropic-upstream",
-			Name:     "anthropic-upstream",
-			BaseURL:  s.upstream.URL + "/anthropic",
+			ID:             "anthropic-upstream",
+			Name:           "anthropic-upstream",
+			ConnectionMode: types.ProviderConnectionModeAPI,
+			BaseURL:        s.upstream.URL + "/anthropic",
 			Protocol: types.ProviderProtocolAnthropicLatest,
 			APIKeys:  []types.ProviderAPIKey{{ID: "anthropic-key", Name: "主 Key", Key: relayE2EAnthropicUpstreamKey, Enabled: true, Weight: 1}},
 			RegisteredModels: []types.ProviderRegisteredModel{{
@@ -184,9 +185,10 @@ func (s *relayE2EStack) saveFixtures(t *testing.T) {
 			}},
 		},
 		{
-			ID:       "openai-upstream",
-			Name:     "openai-upstream",
-			BaseURL:  s.upstream.URL + "/openai",
+			ID:             "openai-upstream",
+			Name:           "openai-upstream",
+			ConnectionMode: types.ProviderConnectionModeAPI,
+			BaseURL:        s.upstream.URL + "/openai",
 			Protocol: types.ProviderProtocolOpenAI,
 			APIKeys:  []types.ProviderAPIKey{{ID: "openai-key", Name: "主 Key", Key: relayE2EOpenAIUpstreamKey, Enabled: true, Weight: 1}},
 			RegisteredModels: []types.ProviderRegisteredModel{{
@@ -196,6 +198,7 @@ func (s *relayE2EStack) saveFixtures(t *testing.T) {
 		{
 			ID:               "fallback-bad",
 			Name:             "fallback-bad",
+			ConnectionMode:   types.ProviderConnectionModeAPI,
 			BaseURL:          s.upstream.URL + "/bad",
 			Protocol:         types.ProviderProtocolOpenAI,
 			APIKeys:          []types.ProviderAPIKey{{ID: "bad-key", Name: "主 Key", Key: "test-fallback-bad-key", Enabled: true, Weight: 1}},
@@ -204,6 +207,7 @@ func (s *relayE2EStack) saveFixtures(t *testing.T) {
 		{
 			ID:               "fallback-good",
 			Name:             "fallback-good",
+			ConnectionMode:   types.ProviderConnectionModeAPI,
 			BaseURL:          s.upstream.URL + "/good",
 			Protocol:         types.ProviderProtocolOpenAI,
 			APIKeys:          []types.ProviderAPIKey{{ID: "good-key", Name: "主 Key", Key: "test-fallback-good-key", Enabled: true, Weight: 1}},
@@ -212,6 +216,7 @@ func (s *relayE2EStack) saveFixtures(t *testing.T) {
 		{
 			ID:               "slow-upstream",
 			Name:             "slow-upstream",
+			ConnectionMode:   types.ProviderConnectionModeAPI,
 			BaseURL:          s.upstream.URL + "/slow",
 			Protocol:         types.ProviderProtocolOpenAI,
 			APIKeys:          []types.ProviderAPIKey{{ID: "slow-key", Name: "主 Key", Key: "test-slow-upstream-key", Enabled: true, Weight: 1}},

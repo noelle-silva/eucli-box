@@ -62,7 +62,7 @@ func New(config Config) (*Checker, error) {
 		return nil, err
 	}
 	readers := make(map[string]*Reader, len(sources.Sources))
-	for _, kind := range []string{types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin} {
+	for _, kind := range []string{types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin, types.ReleaseArtifactKindProviderPlugin} {
 		official, err := sources.SourceFor(kind)
 		if err != nil {
 			return nil, err

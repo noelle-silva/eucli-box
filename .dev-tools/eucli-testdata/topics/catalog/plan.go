@@ -142,6 +142,7 @@ func newProvider(spec providerSpec, at time.Time) types.Provider {
 	return types.Provider{
 		ID:             spec.id,
 		Name:           spec.name,
+		ConnectionMode: types.ProviderConnectionModeAPI,
 		BaseURL:        spec.baseURL,
 		Protocol:       spec.protocol,
 		APIKeyStrategy: types.RotationStrategySequential,

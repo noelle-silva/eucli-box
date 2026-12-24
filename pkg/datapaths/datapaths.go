@@ -17,8 +17,9 @@ const (
 	RelVersionFile             = ".meta/version.json"
 	RelServiceProfileFile      = "service-profile.json"
 	RelPlaceholdersFile        = ".meta/placeholders.json"
-	RelInstallSourceToolFile   = ".meta/install-source-tool.json"
-	RelInstallSourcePluginFile = ".meta/install-source-plugin.json"
+	RelInstallSourceToolFile           = ".meta/install-source-tool.json"
+	RelInstallSourcePluginFile         = ".meta/install-source-plugin.json"
+	RelInstallSourceProviderPluginFile = ".meta/install-source-provider-plugin.json"
 	RelStickerNamingFile       = ".meta/sticker-naming.json"
 	RelMermaidFixFile          = ".meta/mermaid-fix.json"
 	RelChatTitleNamingFile     = ".meta/chat-title-naming.json"
@@ -42,7 +43,8 @@ const (
 	RelRequestRecordsDir       = "request-records"
 	RelToolDataDir             = "tool-data"
 	RelToolBodiesDir           = "tool-bodies"
-	RelSystemPluginsDataDir    = "system-plugins-data"
+	RelSystemPluginsDataDir   = "system-plugins-data"
+	RelProviderPluginsDataDir = "provider-plugins-data"
 )
 
 // 提示词仓库与收藏夹的文件名：一个作用域各一份，作用域目录由数据存储层解析。
@@ -84,6 +86,11 @@ func SystemPluginsDataDir(root string) string {
 	return Join(root, RelSystemPluginsDataDir)
 }
 
+// ProviderPluginsDataDir 返回供应商插件数据目录。
+func ProviderPluginsDataDir(root string) string {
+	return Join(root, RelProviderPluginsDataDir)
+}
+
 // SessionsDir 返回会话存储根目录。
 func SessionsDir(root string) string {
 	return Join(root, RelSessionsDir)
@@ -111,6 +118,8 @@ func InstallSourceFile(root string, kind string) string {
 		return Join(root, RelInstallSourceToolFile)
 	case types.ReleaseArtifactKindPlugin:
 		return Join(root, RelInstallSourcePluginFile)
+	case types.ReleaseArtifactKindProviderPlugin:
+		return Join(root, RelInstallSourceProviderPluginFile)
 	default:
 		return ""
 	}

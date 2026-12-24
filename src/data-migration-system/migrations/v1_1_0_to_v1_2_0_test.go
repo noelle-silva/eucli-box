@@ -83,7 +83,7 @@ func TestV110ToV120MigratesSingleDeskToMultiDesks(t *testing.T) {
 	if err := RegisterAll(); err != nil {
 		t.Fatalf("RegisterAll() error = %v", err)
 	}
-	session, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	session, err := datamigration.Prepare(context.Background(), dataDir, "1.2.0")
 	if err != nil {
 		t.Fatalf("Prepare() error = %v", err)
 	}
@@ -148,7 +148,7 @@ func TestV110ToV120MigratesSingleDeskToMultiDesks(t *testing.T) {
 	assertBytesEqual(t, favoritesPath, favoritesBytes)
 
 	// 二次启动已是目标版本，无变化。
-	second, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	second, err := datamigration.Prepare(context.Background(), dataDir, "1.2.0")
 	if err != nil {
 		t.Fatalf("second Prepare() error = %v", err)
 	}
@@ -191,7 +191,7 @@ func TestV110ToV120MigratesVeryOldLegacyFolders(t *testing.T) {
 	if err := RegisterAll(); err != nil {
 		t.Fatalf("RegisterAll() error = %v", err)
 	}
-	session, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	session, err := datamigration.Prepare(context.Background(), dataDir, "1.2.0")
 	if err != nil {
 		t.Fatalf("Prepare() error = %v", err)
 	}
@@ -236,7 +236,7 @@ func TestV110ToV120HandlesMissingDesksFile(t *testing.T) {
 	if err := RegisterAll(); err != nil {
 		t.Fatalf("RegisterAll() error = %v", err)
 	}
-	session, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	session, err := datamigration.Prepare(context.Background(), dataDir, "1.2.0")
 	if err != nil {
 		t.Fatalf("Prepare() error = %v", err)
 	}
@@ -277,7 +277,7 @@ func TestV110ToV120RollsBackOnCorruptDesksJSON(t *testing.T) {
 	if err := RegisterAll(); err != nil {
 		t.Fatalf("RegisterAll() error = %v", err)
 	}
-	session, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	session, err := datamigration.Prepare(context.Background(), dataDir, "1.2.0")
 	if err != nil {
 		t.Fatalf("Prepare() error = %v", err)
 	}
@@ -317,7 +317,7 @@ func TestFullChainV100ToV120(t *testing.T) {
 	if err := RegisterAll(); err != nil {
 		t.Fatalf("RegisterAll() error = %v", err)
 	}
-	session, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	session, err := datamigration.Prepare(context.Background(), dataDir, "1.2.0")
 	if err != nil {
 		t.Fatalf("Prepare() error = %v", err)
 	}

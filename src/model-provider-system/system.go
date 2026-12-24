@@ -54,14 +54,27 @@ type StorageSystem interface {
 	SaveModelGroups(ctx context.Context, groups []types.ModelGroup) ([]types.ModelGroup, error)
 }
 
+// ProviderPluginSystem 是模型供应子系统对独立供应商插件子系统的窄依赖接口：
+// 不导入 provider-plugin-system 包，保持子系统低耦合。
+type ProviderPluginSystem interface {
+	LoadPlugin(ctx context.Context, pluginID string) (types.ProviderPluginView, error)
+	ValidateInstanceConfig(ctx context.Context, pluginID string, instanceConfig map[string]any) error
+	CleanupInstanceData(ctx context.Context, pluginID string, instanceID string) error
+	ListModels(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, timeout time.Duration) ([]types.ModelInfo, error)
+	ExecuteHTTP(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginHTTPRequest) (types.HTTPResponse, error)
+	ExecuteHTTPStream(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginHTTPRequest, onChunk types.HTTPStreamHandler) (types.HTTPResponse, error)
+}
+
 type Config struct {
-	RequestTimeout time.Duration
+	RequestTimeout  time.Duration
+	ProviderPlugins ProviderPluginSystem
 }
 
 type system struct {
 	config       Config
 	network      NetworkSystem
 	storage      StorageSystem
+	plugins      ProviderPluginSystem
 	rotationMu   sync.Mutex
 	keyCursors   map[string]int
 	modelCursors map[string]int
@@ -85,6 +98,7 @@ func NewSystem(config Config, network NetworkSystem, storage StorageSystem) (Sys
 		config:       config,
 		network:      network,
 		storage:      storage,
+		plugins:      config.ProviderPlugins,
 		keyCursors:   map[string]int{},
 		modelCursors: map[string]int{},
 		breaker:      newMemberBreaker(),

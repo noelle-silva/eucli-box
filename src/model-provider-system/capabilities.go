@@ -62,10 +62,31 @@ func ProtocolOptions() []types.CapabilityOption {
 	return options
 }
 
+var connectionModeOptions = []types.CapabilityOption{
+	{
+		Value:       string(types.ProviderConnectionModeAPI),
+		Label:       "API 对接",
+		Description: "直接配置 Base URL、标准协议与 API Key 轮询",
+	},
+	{
+		Value:       string(types.ProviderConnectionModePlugin),
+		Label:       "供应商插件对接",
+		Description: "选用已安装的独立供应商插件负责认证、发现模型与转发请求",
+	},
+}
+
+// ConnectionModeOptions 返回供应商接入模式清单副本。
+func ConnectionModeOptions() []types.CapabilityOption {
+	options := make([]types.CapabilityOption, len(connectionModeOptions))
+	copy(options, connectionModeOptions)
+	return options
+}
+
 // Capabilities 汇总服务端对外声明的完整能力清单：
-// 客户端据此渲染协议下拉与思考档位下拉，不必复制任何枚举。
+// 客户端据此渲染接入模式、协议与思考档位下拉，不必复制任何枚举。
 func (s *system) Capabilities() types.Capabilities {
 	return types.Capabilities{
+		ConnectionModes:  ConnectionModeOptions(),
 		Protocols:        ProtocolOptions(),
 		ReasoningEfforts: ReasoningEffortOptions(),
 		PermissionModes:  types.SessionPermissionModeOptions(),

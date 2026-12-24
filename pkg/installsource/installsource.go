@@ -484,7 +484,7 @@ func NewCandidateSelector(state *State, official releasecheck.CandidateReader, r
 		return nil, fmt.Errorf("官方候选读取器不能为空")
 	}
 	kind = strings.TrimSpace(kind)
-	if kind != types.ReleaseArtifactKindTool && kind != types.ReleaseArtifactKindPlugin {
+	if kind != types.ReleaseArtifactKindTool && kind != types.ReleaseArtifactKindPlugin && kind != types.ReleaseArtifactKindProviderPlugin {
 		return nil, fmt.Errorf("候选选择器不支持发布物类别 %q", kind)
 	}
 	return &CandidateSelector{state: state, official: official, remote: remote, kind: kind}, nil

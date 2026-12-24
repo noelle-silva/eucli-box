@@ -525,6 +525,7 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 		{
 			ID:               "p-main",
 			Name:             "智纽-gpt",
+			ConnectionMode:   types.ProviderConnectionModeAPI,
 			Protocol:         "openai",
 			BaseURL:          mainLLM.URL,
 			Key:              "test-key",
@@ -533,6 +534,7 @@ func TestTimingAndModelFactsFullStackE2E(t *testing.T) {
 		{
 			ID:               "p-slow-fail",
 			Name:             "慢故障线路",
+			ConnectionMode:   types.ProviderConnectionModeAPI,
 			Protocol:         "openai",
 			BaseURL:          slowFailLLM.URL,
 			Key:              "test-key",

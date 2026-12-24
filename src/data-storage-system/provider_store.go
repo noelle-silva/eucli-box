@@ -82,7 +82,9 @@ func providerSummary(provider types.Provider) types.ProviderSummary {
 	return types.ProviderSummary{
 		ID:                   provider.ID,
 		Name:                 provider.Name,
+		ConnectionMode:       provider.ConnectionMode,
 		Protocol:             provider.Protocol,
+		PluginID:             provider.PluginID,
 		APIKeyCount:          apiKeyCount,
 		EnabledAPIKeyCount:   enabledAPIKeyCount,
 		RegisteredModelCount: len(provider.RegisteredModels),

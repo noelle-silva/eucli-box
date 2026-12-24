@@ -175,3 +175,67 @@ func TestProviderPluginGatewayRoutesAndAuthFlow(t *testing.T) {
 		t.Fatalf("artifact-operations status=%d body=%s", rec.Code, rec.Body.String())
 	}
 }
+
+func TestSaveProviderGatewayDualModeValidation(t *testing.T) {
+	fakes := newGatewayFakes()
+	gw := newTestGatewayWithConfig(t, fakes, Config{
+		Addr:           "127.0.0.1:0",
+		Key:            "test-key",
+		BoxVersion:     "0.1.39",
+		SessionChanges: fakes.sessionChanges,
+	})
+
+	postProvider := func(body any) *httptest.ResponseRecorder {
+		var buf bytes.Buffer
+		_ = json.NewEncoder(&buf).Encode(body)
+		req := httptest.NewRequest(http.MethodPost, "/api/providers", &buf)
+		req.Header.Set("Authorization", "Bearer test-key")
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		gw.Handler().ServeHTTP(rec, req)
+		return rec
+	}
+
+	// 插件模式不填 baseUrl 与 protocol 应允许保存
+	if rec := postProvider(map[string]any{
+		"id":             "zen-1",
+		"name":           "Zen Free",
+		"connectionMode": "provider_plugin",
+		"pluginId":       "opencode-zen-free",
+		"pluginConfig":   map[string]any{},
+	}); rec.Code != http.StatusNoContent {
+		t.Fatalf("plugin provider save status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 插件模式缺少 pluginId 必须拒绝
+	if rec := postProvider(map[string]any{
+		"id":             "zen-missing-plugin",
+		"name":           "Broken Plugin Provider",
+		"connectionMode": "provider_plugin",
+	}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when pluginId missing, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// API 模式缺少 baseUrl 必须拒绝
+	if rec := postProvider(map[string]any{
+		"id":             "api-missing-url",
+		"name":           "Broken API Provider",
+		"connectionMode": "api",
+		"protocol":       "openai",
+	}); rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when api baseUrl missing, got %d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// 缺少或非法 connectionMode 必须快速失败
+	for _, rawMode := range []string{"", "legacy"} {
+		if rec := postProvider(map[string]any{
+			"id":             "bad-mode",
+			"name":           "Bad Mode",
+			"connectionMode": rawMode,
+			"baseUrl":        "https://api.example.com/v1",
+			"protocol":       "openai",
+		}); rec.Code != http.StatusBadRequest {
+			t.Fatalf("expected 400 for connectionMode=%q, got %d body=%s", rawMode, rec.Code, rec.Body.String())
+		}
+	}
+}

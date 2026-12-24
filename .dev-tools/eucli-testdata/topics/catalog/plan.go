@@ -29,8 +29,13 @@ const (
 	suffixFavoriteCommon  = "favorite-common"
 	suffixFavoriteArchive = "favorite-archive"
 
-	suffixDeskCurrent = "desk-current"
-	suffixDeskArchive = "desk-archive"
+	suffixDeskCurrent       = "desk-current"
+	suffixDeskArchive       = "desk-archive"
+	suffixDeskResearchGroup = "desk-research"
+	suffixDeskTriageGroup   = "desk-triage"
+
+	suffixDeskSpaceResearch = "desk-space-research"
+	suffixDeskSpaceTriage   = "desk-space-triage"
 )
 
 // assetRef 指向某个实体与其图片 data URL。
@@ -337,6 +342,9 @@ func buildFavorites(prefix string, base time.Time) types.SessionFavorites {
 func buildDesks(prefix string, base time.Time) types.SessionDesks {
 	currentAt := stampAt(base, 35)
 	archiveAt := stampAt(base, 36)
+	researchAt := stampAt(base, 37)
+	triageAt := stampAt(base, 38)
+
 	current := types.SessionDeskGroup{
 		ID:        prefix + "-" + suffixDeskCurrent,
 		Name:      "当前迭代",
@@ -355,6 +363,24 @@ func buildDesks(prefix string, base time.Time) types.SessionDesks {
 		CreatedAt: archiveAt.Unix(),
 		UpdatedAt: archiveAt.Unix(),
 	}
+	researchGroup := types.SessionDeskGroup{
+		ID:        prefix + "-" + suffixDeskResearchGroup,
+		Name:      "竞品调研",
+		Color:     "hsl(162, 58%, 58%)",
+		Collapsed: false,
+		Chats:     []types.SessionDeskChatRef{},
+		CreatedAt: researchAt.Unix(),
+		UpdatedAt: researchAt.Unix(),
+	}
+	triageGroup := types.SessionDeskGroup{
+		ID:        prefix + "-" + suffixDeskTriageGroup,
+		Name:      "问题追踪",
+		Color:     "hsl(36, 58%, 58%)",
+		Collapsed: false,
+		Chats:     []types.SessionDeskChatRef{},
+		CreatedAt: triageAt.Unix(),
+		UpdatedAt: triageAt.Unix(),
+	}
 	return types.SessionDesks{
 		Desks: []types.SessionDesk{
 			{
@@ -366,6 +392,26 @@ func buildDesks(prefix string, base time.Time) types.SessionDesks {
 				},
 				CreatedAt: currentAt.Unix(),
 				UpdatedAt: archiveAt.Unix(),
+			},
+			{
+				ID:    prefix + "-" + suffixDeskSpaceResearch,
+				Name:  "调研桌面",
+				Color: "hsl(162, 58%, 58%)",
+				Items: []types.SessionDeskItem{
+					{Type: types.SessionDeskItemGroup, Group: &researchGroup},
+				},
+				CreatedAt: researchAt.Unix(),
+				UpdatedAt: researchAt.Unix(),
+			},
+			{
+				ID:    prefix + "-" + suffixDeskSpaceTriage,
+				Name:  "专项排查",
+				Color: "hsl(36, 58%, 58%)",
+				Items: []types.SessionDeskItem{
+					{Type: types.SessionDeskItemGroup, Group: &triageGroup},
+				},
+				CreatedAt: triageAt.Unix(),
+				UpdatedAt: triageAt.Unix(),
 			},
 		},
 	}

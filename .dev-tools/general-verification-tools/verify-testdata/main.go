@@ -406,6 +406,7 @@ func runHTTPChecks(client apiClient, outcome generationOutcome, dataDir string, 
 	runCheck(summary, "角色列表", func() (string, error) { return checkRoles(client) })
 	runCheck(summary, "模型组列表", func() (string, error) { return checkModelGroups(client) })
 	runCheck(summary, "工作区列表", func() (string, error) { return checkWorkspaces(client) })
+	runCheck(summary, "多工作桌面列表", func() (string, error) { return checkDesks(client) })
 	runCheck(summary, "长期访问 Key 列表", func() (string, error) {
 		return checkAccessKeys(client, outcome.accessKeyID)
 	})
@@ -487,6 +488,38 @@ func checkWorkspaces(client apiClient) (string, error) {
 		return "", fmt.Errorf("工作区数量 = %d，期望至少 2", len(workspaces))
 	}
 	return fmt.Sprintf("共 %d 个工作区", len(workspaces)), nil
+}
+
+func checkDesks(client apiClient) (string, error) {
+	var desks types.SessionDesks
+	if err := client.getInto("/api/sessions/desks", &desks); err != nil {
+		return "", err
+	}
+	if len(desks.Desks) < 3 {
+		return "", fmt.Errorf("工作桌面数量 = %d，期望至少 3", len(desks.Desks))
+	}
+	if desks.Desks[0].ID != types.DefaultSessionDeskID {
+		return "", fmt.Errorf("首张桌面 ID = %q，期望 %q", desks.Desks[0].ID, types.DefaultSessionDeskID)
+	}
+	groupCount := 0
+	coloredExtra := 0
+	for i, desk := range desks.Desks {
+		if strings.TrimSpace(desk.Name) == "" {
+			return "", fmt.Errorf("第 %d 张桌面缺少名称", i)
+		}
+		if i > 0 && strings.TrimSpace(desk.Color) != "" {
+			coloredExtra++
+		}
+		for _, item := range desk.Items {
+			if item.Type == types.SessionDeskItemGroup && item.Group != nil {
+				groupCount++
+			}
+		}
+	}
+	if coloredExtra < 2 || groupCount < 4 {
+		return "", fmt.Errorf("多工作桌面骨架不完整：带色扩展桌面=%d，分组=%d", coloredExtra, groupCount)
+	}
+	return fmt.Sprintf("共 %d 张桌面（含 %d 个分组）", len(desks.Desks), groupCount), nil
 }
 
 func checkAccessKeys(client apiClient, accessKeyID string) (string, error) {

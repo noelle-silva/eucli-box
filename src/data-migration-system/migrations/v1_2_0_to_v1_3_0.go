@@ -15,13 +15,14 @@ import (
 
 const (
 	stepIDV120ToV130  = "1.2.0-to-1.3.0"
-	providerFileName  = "provider.json"
+	stepIDV130ToV140  = "1.3.0-to-1.4.0"
+	providerFileName  = "data.json"
 	connectionModeKey = "connectionMode"
 )
 
 // stepV120ToV130 是 eucli-box 正式数据迁移步骤（1.2.0 -> 1.3.0）：
 //   - 变更原因：供应商引入双接入模式（api / provider_plugin），业务与存储层只认最新结构。
-//   - 迁移规则：将全部已有且未声明 connectionMode 的 providers/<id>/provider.json
+//   - 迁移规则：将全部已有且未声明 connectionMode 的 providers/<id>/data.json
 //     原子补齐为 connectionMode: "api"，原 BaseURL、Protocol、APIKeys 与模型配置原样保留。
 //   - 自治边界：仅处理 Box 自管的 providers/ 目录，绝不触碰工具或任何插件私有数据。
 func stepV120ToV130() datamigration.Step {
@@ -30,13 +31,28 @@ func stepV120ToV130() datamigration.Step {
 		FromVersion: "1.2.0",
 		ToVersion:   "1.3.0",
 		Scope:       []string{datapaths.RelProvidersDir},
-		Precheck:    precheckV120ToV130,
-		Apply:       applyV120ToV130,
-		Verify:      verifyV120ToV130,
+		Precheck:    precheckProviderConnectionMode,
+		Apply:       applyProviderConnectionMode,
+		Verify:      verifyProviderConnectionMode,
 	}
 }
 
-func precheckV120ToV130(ctx context.Context, dataDir string) error {
+// stepV130ToV140 是 eucli-box 正式数据迁移步骤（1.3.0 -> 1.4.0）：
+//   - 变更原因：修复 0.1.41 中 1.2.0 -> 1.3.0 误扫 provider.json 的遗漏，确保即使已升级至
+//     1.3.0 的实例也能原子补齐全部 providers/<id>/data.json 的 connectionMode 字段。
+func stepV130ToV140() datamigration.Step {
+	return datamigration.Step{
+		ID:          stepIDV130ToV140,
+		FromVersion: "1.3.0",
+		ToVersion:   "1.4.0",
+		Scope:       []string{datapaths.RelProvidersDir},
+		Precheck:    precheckProviderConnectionMode,
+		Apply:       applyProviderConnectionMode,
+		Verify:      verifyProviderConnectionMode,
+	}
+}
+
+func precheckProviderConnectionMode(ctx context.Context, dataDir string) error {
 	files, err := collectProviderFiles(ctx, dataDir)
 	if err != nil {
 		return err
@@ -52,7 +68,7 @@ func precheckV120ToV130(ctx context.Context, dataDir string) error {
 	return nil
 }
 
-func applyV120ToV130(ctx context.Context, dataDir string) error {
+func applyProviderConnectionMode(ctx context.Context, dataDir string) error {
 	files, err := collectProviderFiles(ctx, dataDir)
 	if err != nil {
 		return err
@@ -76,7 +92,7 @@ func applyV120ToV130(ctx context.Context, dataDir string) error {
 	return nil
 }
 
-func verifyV120ToV130(ctx context.Context, dataDir string) error {
+func verifyProviderConnectionMode(ctx context.Context, dataDir string) error {
 	files, err := collectProviderFiles(ctx, dataDir)
 	if err != nil {
 		return err

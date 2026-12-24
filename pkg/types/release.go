@@ -26,6 +26,7 @@ type EucliBoxReleaseInfo struct {
 	Version             string               `json:"version"`
 	DataVersion         string               `json:"dataVersion"`
 	ClientCompatibility *CompatibilityStatus `json:"clientCompatibility,omitempty"`
+	Startup             *BoxStartupStatus    `json:"startup,omitempty"`
 }
 
 const (

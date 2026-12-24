@@ -76,6 +76,8 @@ func statusForCode(code string) int {
 		return http.StatusForbidden
 	case hasSuffix(code, "unauthorized"):
 		return http.StatusUnauthorized
+	case hasSuffix(code, "box_migrating"):
+		return http.StatusServiceUnavailable
 	default:
 		return http.StatusInternalServerError
 	}

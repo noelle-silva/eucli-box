@@ -9,23 +9,30 @@ import (
 	datastorage "eucli-box/src/data-storage-system"
 
 	"eucli-box/pkg/release"
+	"eucli-box/pkg/types"
 )
 
 // Session 持有一次启动的迁移会话：版本事实、过程记录与恢复资料。
 type Session struct {
-	dataDir   string
-	w         workspace
-	target    string
-	outcome   Outcome
-	process   *processRecord
-	steps     []Step
-	stepIDs   []string
-	scope     []string
-	completed bool
+	dataDir    string
+	w          workspace
+	target     string
+	outcome    Outcome
+	process    *processRecord
+	steps      []Step
+	stepIDs    []string
+	scope      []string
+	completed  bool
+	onProgress ProgressObserver
 }
 
 // Prepare 检查数据现状并准备迁移；存在未完成过程记录时先执行恢复。
 func Prepare(ctx context.Context, dataDir string, targetVersion string) (*Session, error) {
+	return PrepareWithProgress(ctx, dataDir, targetVersion, nil)
+}
+
+// PrepareWithProgress 检查数据现状、按本次迁移链精准建立备份，并持续上报进度快照。
+func PrepareWithProgress(ctx context.Context, dataDir string, targetVersion string, onProgress ProgressObserver) (*Session, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -48,7 +55,16 @@ func Prepare(ctx context.Context, dataDir string, targetVersion string) (*Sessio
 		return nil, migrationRecoveryFailed("unfinished migration record is unreadable", err)
 	}
 	if exists {
-		return recoverUnfinishedMigration(ctx, absolute, w, process, targetVersion)
+		emitProgress(onProgress, types.BoxStartupStatus{
+			Phase:       types.StartupPhaseMigrating,
+			Stage:       types.StartupStageRecovering,
+			FromVersion: process.FromVersion,
+			ToVersion:   targetVersion,
+			StepTotal:   len(process.StepIDs),
+			Percent:     20,
+			Message:     "检测到上次未完成的迁移，正在自动恢复数据现场…",
+		})
+		return recoverUnfinishedMigration(ctx, absolute, w, process, targetVersion, onProgress)
 	}
 	version, versionExists, err := datastorage.ReadStorageVersion(ctx, absolute)
 	if err != nil {
@@ -93,9 +109,14 @@ func Prepare(ctx context.Context, dataDir string, targetVersion string) (*Sessio
 	if err != nil {
 		return nil, err
 	}
-	scope := backupScope()
+	scope := backupScopeForChain(chain)
 	runID := time.Now().UTC().Format("20060102T150405.000000000Z")
-	if _, err := establishBackup(ctx, absolute, w, runID, scope); err != nil {
+	if _, err := establishBackupWithProgress(ctx, absolute, w, runID, scope, backupProgressContext{
+		fromVersion: version.Version,
+		toVersion:   targetVersion,
+		stepTotal:   len(chain),
+		observer:    onProgress,
+	}); err != nil {
 		return nil, err
 	}
 	stepIDs := make([]string, 0, len(chain))
@@ -111,19 +132,20 @@ func Prepare(ctx context.Context, dataDir string, targetVersion string) (*Sessio
 		return nil, migrationPrepareFailed("failed to persist migration process record", err)
 	}
 	return &Session{
-		dataDir: absolute,
-		w:       w,
-		target:  targetVersion,
-		outcome: Outcome{State: StateMigrated, From: version.Version, To: targetVersion, Detail: "迁移等待执行"},
-		process: &record,
-		steps:   chain,
-		stepIDs: stepIDs,
-		scope:   scope,
+		dataDir:    absolute,
+		w:          w,
+		target:     targetVersion,
+		outcome:    Outcome{State: StateMigrated, From: version.Version, To: targetVersion, Detail: "迁移等待执行"},
+		process:    &record,
+		steps:      chain,
+		stepIDs:    stepIDs,
+		scope:      scope,
+		onProgress: onProgress,
 	}, nil
 }
 
 // recoverUnfinishedMigration 处理上次启动遗留的未完成迁移：先恢复，再以旧数据继续启动。
-func recoverUnfinishedMigration(ctx context.Context, dataDir string, w workspace, process processRecord, targetVersion string) (*Session, error) {
+func recoverUnfinishedMigration(ctx context.Context, dataDir string, w workspace, process processRecord, targetVersion string, onProgress ProgressObserver) (*Session, error) {
 	scope, err := backupScopeFor(process.StepIDs)
 	if err != nil {
 		return nil, migrationRecoveryFailed("cannot determine recovery scope from unfinished migration", err)
@@ -150,13 +172,23 @@ func recoverUnfinishedMigration(ctx context.Context, dataDir string, w workspace
 		return nil, migrationRecoveryFailed("data recovered but backup could not be cleaned", err)
 	}
 	session := &Session{
-		dataDir: dataDir,
-		w:       w,
-		target:  targetVersion,
-		outcome: Outcome{State: StateRecovered, From: process.FromVersion, To: targetVersion, Detail: "未完成迁移已恢复，数据回到迁移开始前"},
-		stepIDs: process.StepIDs,
-		scope:   scope,
+		dataDir:    dataDir,
+		w:          w,
+		target:     targetVersion,
+		outcome:    Outcome{State: StateRecovered, From: process.FromVersion, To: targetVersion, Detail: "未完成迁移已恢复，数据回到迁移开始前"},
+		stepIDs:    process.StepIDs,
+		scope:      scope,
+		onProgress: onProgress,
 	}
+	emitProgress(onProgress, types.BoxStartupStatus{
+		Phase:       types.StartupPhaseMigrating,
+		Stage:       types.StartupStageRecovering,
+		FromVersion: process.FromVersion,
+		ToVersion:   targetVersion,
+		StepTotal:   len(process.StepIDs),
+		Percent:     85,
+		Message:     "未完成迁移已恢复，正在启动服务…",
+	})
 	if err := session.writeStatus(ctx, process.FromVersion, false); err != nil {
 		return nil, err
 	}
@@ -211,14 +243,39 @@ func (s *Session) Run(ctx context.Context) error {
 	if s.process == nil || len(s.steps) == 0 {
 		return nil
 	}
-	for index := s.process.CurrentIndex; index < len(s.steps); index++ {
+	totalSteps := len(s.steps)
+	for index := s.process.CurrentIndex; index < totalSteps; index++ {
 		step := s.steps[index]
+		stepNum := index + 1
+		basePercent := 45 + (index*40)/maxInt(totalSteps, 1)
+		emitProgress(s.onProgress, types.BoxStartupStatus{
+			Phase:         types.StartupPhaseMigrating,
+			Stage:         types.StartupStageMigrating,
+			FromVersion:   s.process.FromVersion,
+			ToVersion:     s.target,
+			CurrentStepID: step.ID,
+			StepIndex:     stepNum,
+			StepTotal:     totalSteps,
+			Percent:       basePercent,
+			Message:       fmt.Sprintf("正在迁移数据 %s → %s（第 %d/%d 步）…", step.FromVersion, step.ToVersion, stepNum, totalSteps),
+		})
 		if err := step.Precheck(ctx, s.dataDir); err != nil {
 			return s.autoRecover(ctx, migrationStepFailed(fmt.Sprintf("step %s precheck failed", step.ID), err), step)
 		}
 		if err := step.Apply(ctx, s.dataDir); err != nil {
 			return s.autoRecover(ctx, migrationStepFailed(fmt.Sprintf("step %s apply failed", step.ID), err), step)
 		}
+		emitProgress(s.onProgress, types.BoxStartupStatus{
+			Phase:         types.StartupPhaseMigrating,
+			Stage:         types.StartupStageVerifying,
+			FromVersion:   s.process.FromVersion,
+			ToVersion:     s.target,
+			CurrentStepID: step.ID,
+			StepIndex:     stepNum,
+			StepTotal:     totalSteps,
+			Percent:       45 + ((index*2+1)*40)/maxInt(totalSteps*2, 1),
+			Message:       fmt.Sprintf("正在核对迁移结果 %s → %s（第 %d/%d 步）…", step.FromVersion, step.ToVersion, stepNum, totalSteps),
+		})
 		if err := step.Verify(ctx, s.dataDir); err != nil {
 			return s.autoRecover(ctx, migrationVerifyFailed(fmt.Sprintf("step %s verify failed", step.ID), err), step)
 		}

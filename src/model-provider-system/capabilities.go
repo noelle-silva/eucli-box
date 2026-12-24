@@ -68,5 +68,6 @@ func (s *system) Capabilities() types.Capabilities {
 	return types.Capabilities{
 		Protocols:        ProtocolOptions(),
 		ReasoningEfforts: ReasoningEffortOptions(),
+		PermissionModes:  types.SessionPermissionModeOptions(),
 	}
 }

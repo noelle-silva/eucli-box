@@ -30,10 +30,12 @@ func (s *system) Prepare(ctx context.Context, scope types.ToolRunScope, action t
 	if tool.Status == types.ToolAvailabilityUnavailable {
 		return unavailableToolPlan(scope, action, tool), nil
 	}
-	// 运行前先查会话放行清单：命中即直接放行，不再评估路径围栏、不看角色询问。
-	authorized := s.sessionToolAuthorized(ctx, scope, tool.ID)
+	// 运行前读取会话权限档位与单工具放行清单：
+	// 全自动档（或标准档命中单工具放行）跳过路径围栏与角色询问；
+	// 严格档始终走路径围栏，并将角色直通收紧为需确认；任何档位均不突破角色白名单。
+	permissionState := s.loadSessionPermissionState(ctx, scope, tool.ID)
 	var fence *types.ToolWorkspaceFence
-	if !authorized {
+	if !permissionState.skipWorkspaceFence() {
 		fence, err = s.evaluateWorkspaceFence(ctx, scope, tool, action)
 		if err != nil {
 			return types.ToolRunPlan{}, err
@@ -47,7 +49,7 @@ func (s *system) Prepare(ctx context.Context, scope types.ToolRunScope, action t
 	if err != nil {
 		return types.ToolRunPlan{}, toolPermissionFailed("failed to decide tool permission", err)
 	}
-	decision = resolveSessionAuthorization(decision, authorized)
+	decision = applySessionPermissionState(decision, permissionState)
 	return s.planFromDecision(scope, action, tool, decision, fence)
 }
 

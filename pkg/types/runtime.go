@@ -144,6 +144,7 @@ type SessionSettingsPatch struct {
 	StreamEnabled   *bool            `json:"streamEnabled,omitempty"`
 	ReasoningEffort *string          `json:"reasoningEffort,omitempty"`
 	ModelOverride   *ModelCoordinate `json:"modelOverride,omitempty"`
+	PermissionMode  *string          `json:"permissionMode,omitempty"`
 }
 
 type SessionMessageSave struct {
@@ -398,9 +399,10 @@ type RunRequest struct {
 	Origin             RunOrigin        `json:"origin,omitempty"`
 	ModelOverride      *ModelCoordinate `json:"modelOverride,omitempty"`
 	ReasoningEffort    ReasoningEffort  `json:"reasoningEffort,omitempty"`
-	HookPromptMode     string           `json:"hookPromptMode,omitempty"`
-	HookPromptPresetID string           `json:"hookPromptPresetId,omitempty"`
-	Stream             *bool            `json:"stream,omitempty"`
+	HookPromptMode     string                `json:"hookPromptMode,omitempty"`
+	HookPromptPresetID string                `json:"hookPromptPresetId,omitempty"`
+	Stream             *bool                 `json:"stream,omitempty"`
+	PermissionMode     SessionPermissionMode `json:"permissionMode,omitempty"`
 }
 
 type RunState struct {

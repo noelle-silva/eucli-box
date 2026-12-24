@@ -300,7 +300,11 @@ func (s *system) handleSaveModelGroups(w http.ResponseWriter, r *http.Request) {
 // handleListCapabilities 返回服务端对外声明的能力清单：
 // 客户端据此渲染协议下拉与思考档位下拉，词汇表只有模型供应商系统那一份事实。
 func (s *system) handleListCapabilities(w http.ResponseWriter, r *http.Request) {
-	writeData(w, http.StatusOK, s.providers.Capabilities())
+	capabilities := s.providers.Capabilities()
+	if len(capabilities.PermissionModes) == 0 {
+		capabilities.PermissionModes = types.SessionPermissionModeOptions()
+	}
+	writeData(w, http.StatusOK, capabilities)
 }
 
 // handleListModelGroupStrategies 返回模型组可选的策略清单：

@@ -73,6 +73,9 @@ func validateRunRequest(request types.RunRequest) error {
 	if effort := types.TrimReasoningEffort(request.ReasoningEffort); effort != "" && !types.IsReasoningEffort(effort) {
 		return gatewayInvalid("reasoningEffort is invalid", nil)
 	}
+	if mode := types.TrimSessionPermissionMode(request.PermissionMode); mode != "" && !types.IsSessionPermissionMode(mode) {
+		return gatewayInvalid("permissionMode is invalid", nil)
+	}
 	if override := modelOverrideFromRunRequest(request); hasModelOverrideInput(override) {
 		if _, ok := types.NormalizeModelOverrideCoordinate(override); !ok {
 			return gatewayInvalid("modelOverride is invalid", nil)

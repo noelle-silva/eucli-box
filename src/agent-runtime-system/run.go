@@ -456,6 +456,9 @@ func validateRunRequest(ctx context.Context, request types.RunRequest) error {
 	if effort := types.TrimReasoningEffort(request.ReasoningEffort); effort != "" && !types.IsReasoningEffort(effort) {
 		return runtimeInvalid("reasoningEffort is invalid", nil)
 	}
+	if mode := types.TrimSessionPermissionMode(request.PermissionMode); mode != "" && !types.IsSessionPermissionMode(mode) {
+		return runtimeInvalid("permissionMode is invalid", nil)
+	}
 	if override := modelOverrideFromRunRequest(request); hasModelOverrideInput(override) {
 		if _, ok := types.NormalizeModelOverrideCoordinate(override); !ok {
 			return runtimeInvalid("modelOverride is invalid", nil)

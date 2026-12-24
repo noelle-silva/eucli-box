@@ -279,6 +279,14 @@ func (s *system) updateSessionSettings(ctx context.Context, scope sessionScope, 
 				session.Metadata = types.PutModelOverrideSessionMetadata(session.Metadata, normalized)
 			}
 		}
+		if patch.PermissionMode != nil {
+			raw := strings.TrimSpace(*patch.PermissionMode)
+			mode := types.CanonicalSessionPermissionMode(types.SessionPermissionMode(raw))
+			if raw != "" && mode == "" {
+				return storageInvalid("session permission mode is invalid", nil)
+			}
+			session.Metadata = types.PutSessionPermissionMode(session.Metadata, mode)
+		}
 		return nil
 	})
 }

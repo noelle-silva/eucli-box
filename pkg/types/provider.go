@@ -79,6 +79,7 @@ type CapabilityOption struct {
 type Capabilities struct {
 	Protocols        []CapabilityOption `json:"protocols"`
 	ReasoningEfforts []CapabilityOption `json:"reasoningEfforts"`
+	PermissionModes  []CapabilityOption `json:"permissionModes"`
 }
 
 type ProviderAPIKey struct {

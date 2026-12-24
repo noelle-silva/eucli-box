@@ -23,6 +23,7 @@ type updateSessionSettingsRequest struct {
 	StreamEnabled   *bool                  `json:"streamEnabled,omitempty"`
 	ReasoningEffort *string                `json:"reasoningEffort,omitempty"`
 	ModelOverride   *types.ModelCoordinate `json:"modelOverride,omitempty"`
+	PermissionMode  *string                `json:"permissionMode,omitempty"`
 }
 
 func (s *system) handleListSessions(w http.ResponseWriter, r *http.Request) {
@@ -182,6 +183,7 @@ func (s *system) updateSessionSettings(w http.ResponseWriter, r *http.Request, u
 		StreamEnabled:   request.StreamEnabled,
 		ReasoningEffort: request.ReasoningEffort,
 		ModelOverride:   request.ModelOverride,
+		PermissionMode:  request.PermissionMode,
 	})
 	if err != nil {
 		writeError(w, err)

@@ -21,6 +21,9 @@ func (s *system) loadOrCreateSession(ctx context.Context, request types.RunReque
 	if request.Stream != nil {
 		metadata = types.PutStreamEnabledSessionMetadata(metadata, *request.Stream)
 	}
+	if mode := types.CanonicalSessionPermissionMode(request.PermissionMode); mode != "" {
+		metadata = types.PutSessionPermissionMode(metadata, mode)
+	}
 	// 新会话默认以用户发送的第一条消息为标题；无文本（如纯附件）时回落默认标题。
 	title := types.NormalizeSessionTitle(request.Message)
 	if workspaceID != "" {

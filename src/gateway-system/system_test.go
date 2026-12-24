@@ -1571,6 +1571,14 @@ func (f *fakeGatewaySessions) updateSessionSettingsByKey(key string, patch types
 			session.Metadata = types.PutModelOverrideSessionMetadata(session.Metadata, normalized)
 		}
 	}
+	if patch.PermissionMode != nil {
+		raw := strings.TrimSpace(*patch.PermissionMode)
+		mode := types.CanonicalSessionPermissionMode(types.SessionPermissionMode(raw))
+		if raw != "" && mode == "" {
+			return types.Session{}, gatewayInvalid("session permission mode is invalid", nil)
+		}
+		session.Metadata = types.PutSessionPermissionMode(session.Metadata, mode)
+	}
 	session.UpdatedAt = time.Now().UTC()
 	f.sessions[key] = session
 	return session, nil

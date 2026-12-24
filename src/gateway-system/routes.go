@@ -213,5 +213,7 @@ func (s *system) registerRoutes() {
 	s.mux.HandleFunc("POST /api/system-plugins/{pluginID}/update", s.authWrap(s.handleUpdatePlugin))
 	s.mux.HandleFunc("POST /api/system-plugins/{pluginID}/cancel", s.authWrap(s.handleCancelPlugin))
 
+	s.registerProviderPluginRoutes()
+
 	s.mux.HandleFunc("GET /ws/events", s.handleEventsWebSocket)
 }

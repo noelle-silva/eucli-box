@@ -123,7 +123,7 @@ type LocalSourceReader struct {
 // NewLocalSourceReader 构造单类别货架候选读取器。
 func NewLocalSourceReader(sourceName string, packageRoot string, kind string) (*LocalSourceReader, error) {
 	kind = strings.TrimSpace(kind)
-	if kind != types.ReleaseArtifactKindTool && kind != types.ReleaseArtifactKindPlugin {
+	if kind != types.ReleaseArtifactKindTool && kind != types.ReleaseArtifactKindPlugin && kind != types.ReleaseArtifactKindProviderPlugin {
 		return nil, fmt.Errorf("货架不支持发布物类别 %q", kind)
 	}
 	root, err := filepath.Abs(strings.TrimSpace(packageRoot))

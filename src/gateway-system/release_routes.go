@@ -46,5 +46,10 @@ func (s *system) handleArtifactOperations(w http.ResponseWriter, r *http.Request
 	if plugins, err := s.systemPlugins.ListPluginOperations(r.Context()); err == nil {
 		operations = append(operations, plugins...)
 	}
+	if s.providerPlugins != nil {
+		if providerPlugins, err := s.providerPlugins.ListPluginOperations(r.Context()); err == nil {
+			operations = append(operations, providerPlugins...)
+		}
+	}
 	writeData(w, http.StatusOK, types.ArtifactOperationList{Operations: operations})
 }

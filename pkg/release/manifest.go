@@ -163,7 +163,7 @@ func SortedFileRecords(records []types.ReleaseFileRecord) []types.ReleaseFileRec
 
 func validateReleaseSpecificFacts(identity types.ReleaseArtifactIdentity, compatibility *types.EucliBoxCompatibility, dataVersion string) error {
 	switch identity.Kind {
-	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin:
+	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin, types.ReleaseArtifactKindProviderPlugin:
 		if compatibility == nil {
 			return fmt.Errorf("工具和插件必须声明业务端适用范围")
 		}
@@ -186,7 +186,7 @@ func validateIdentity(identity types.ReleaseArtifactIdentity) error {
 		return fmt.Errorf("发布物 ID 不能为空")
 	}
 	switch identity.Kind {
-	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin:
+	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin, types.ReleaseArtifactKindProviderPlugin:
 	default:
 		return fmt.Errorf("发布物类别无效")
 	}

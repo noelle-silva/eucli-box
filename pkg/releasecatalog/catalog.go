@@ -14,8 +14,9 @@ import (
 
 // releaseKinds 是正式发布物与官方来源共同允许的类别集合，发布物身份规则的唯一事实源。
 var releaseKinds = map[string]struct{}{
-	types.ReleaseArtifactKindTool:   {},
-	types.ReleaseArtifactKindPlugin: {},
+	types.ReleaseArtifactKindTool:           {},
+	types.ReleaseArtifactKindPlugin:         {},
+	types.ReleaseArtifactKindProviderPlugin: {},
 }
 
 // ValidateArtifactIdentity 校验发布物身份：类别必须为 AI 工具或系统插件，ID 必须为合法单段标识。
@@ -39,7 +40,7 @@ func TagName(identity types.ReleaseArtifactIdentity, version string) (string, er
 		return "", err
 	}
 	switch identity.Kind {
-	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin:
+	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin, types.ReleaseArtifactKindProviderPlugin:
 		if !validID(identity.ID) {
 			return "", fmt.Errorf("发布物 ID 无效")
 		}

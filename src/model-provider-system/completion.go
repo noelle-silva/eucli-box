@@ -2,10 +2,13 @@ package modelprovider
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"eucli-box/pkg/types"
 )
+
+const pluginSyntheticBaseURL = "https://provider-plugin.local"
 
 // Complete 发起一次非流式模型请求；坐标指向 fallback 组时按成员顺序顺位兜底。
 func (s *system) Complete(ctx context.Context, request types.ModelRequest) (types.ModelResponse, error) {
@@ -69,12 +72,21 @@ func (s *system) completeOnce(ctx context.Context, request types.ModelRequest, c
 	if err != nil {
 		return types.ModelResponse{}, err
 	}
-	httpReq, adapter, requestModel, err := s.buildCompleteRequest(request, candidate, timeoutFromMs(requestConfig.CompletionTimeoutMs))
+	timeout := timeoutFromMs(requestConfig.CompletionTimeoutMs)
+	httpReq, adapter, requestModel, effectiveProtocol, err := s.buildCompleteRequest(request, candidate, timeout)
 	if err != nil {
 		return types.ModelResponse{}, err
 	}
 	startedAt := time.Now().UTC()
-	httpResp, err := s.network.Do(ctx, httpReq)
+	var httpResp types.HTTPResponse
+	if candidate.provider.ConnectionMode == types.ProviderConnectionModePlugin {
+		if s.plugins == nil {
+			return types.ModelResponse{}, providerInvalid("provider plugin system is not configured", nil)
+		}
+		httpResp, err = s.plugins.ExecuteHTTP(ctx, candidate.provider.PluginID, candidate.provider.ID, candidate.provider.PluginConfig, toPluginHTTPRequest(httpReq, candidate.model.ID, effectiveProtocol, false, timeout))
+	} else {
+		httpResp, err = s.network.Do(ctx, httpReq)
+	}
 	if err != nil {
 		return types.ModelResponse{}, providerNetworkFailed("failed to request provider completion", err)
 	}
@@ -94,7 +106,8 @@ func (s *system) completeStreamOnce(ctx context.Context, request types.ModelRequ
 	if err != nil {
 		return types.ModelResponse{}, false, err
 	}
-	httpReq, adapter, requestModel, err := s.buildCompleteRequest(request, candidate, timeoutFromMs(requestConfig.StreamIdleTimeoutMs))
+	timeout := timeoutFromMs(requestConfig.StreamIdleTimeoutMs)
+	httpReq, adapter, requestModel, effectiveProtocol, err := s.buildCompleteRequest(request, candidate, timeout)
 	if err != nil {
 		return types.ModelResponse{}, false, err
 	}
@@ -110,13 +123,22 @@ func (s *system) completeStreamOnce(ctx context.Context, request types.ModelRequ
 	parser := adapter.NewCompleteStreamParser(handler)
 	var streamParseErr error
 	startedAt := time.Now().UTC()
-	httpResp, err := s.network.DoStream(ctx, httpReq, func(chunk types.HTTPStreamChunk) error {
+	onChunk := func(chunk types.HTTPStreamChunk) error {
 		if acceptErr := parser.Accept(chunk.Data); acceptErr != nil {
 			streamParseErr = acceptErr
 			return acceptErr
 		}
 		return nil
-	})
+	}
+	var httpResp types.HTTPResponse
+	if candidate.provider.ConnectionMode == types.ProviderConnectionModePlugin {
+		if s.plugins == nil {
+			return types.ModelResponse{}, false, providerInvalid("provider plugin system is not configured", nil)
+		}
+		httpResp, err = s.plugins.ExecuteHTTPStream(ctx, candidate.provider.PluginID, candidate.provider.ID, candidate.provider.PluginConfig, toPluginHTTPRequest(httpReq, candidate.model.ID, effectiveProtocol, true, timeout), onChunk)
+	} else {
+		httpResp, err = s.network.DoStream(ctx, httpReq, onChunk)
+	}
 	if err != nil {
 		if streamParseErr != nil {
 			return types.ModelResponse{}, dispatched, streamParseErr
@@ -135,7 +157,7 @@ func (s *system) completeStreamOnce(ctx context.Context, request types.ModelRequ
 
 // buildCompleteRequest 按候选组装一次上游请求：坐标、推理配置、API Key 与协议适配器都在这里落定。
 // requestModel 记录实际发出去的是哪一家供应商的哪个模型，供响应回填。
-func (s *system) buildCompleteRequest(request types.ModelRequest, candidate planCandidate, timeout time.Duration) (types.HTTPRequest, protocolAdapter, *types.RequestModel, error) {
+func (s *system) buildCompleteRequest(request types.ModelRequest, candidate planCandidate, timeout time.Duration) (types.HTTPRequest, protocolAdapter, *types.RequestModel, types.ProviderProtocol, error) {
 	provider := candidate.provider
 	request.Coordinate.ProviderID = provider.ID
 	request.Coordinate.ProviderName = provider.Name
@@ -143,21 +165,59 @@ func (s *system) buildCompleteRequest(request types.ModelRequest, candidate plan
 	// 实际发出去的就是这一家：模型组已在上一步解析成具体供应商与模型。
 	requestModel := &types.RequestModel{ProviderID: provider.ID, ProviderName: provider.Name, ModelID: candidate.model.ID}
 	if err := applyResolvedReasoning(&request, candidate.model); err != nil {
-		return types.HTTPRequest{}, nil, nil, err
+		return types.HTTPRequest{}, nil, nil, "", err
 	}
-	provider, err := s.providerWithSelectedKey(provider)
-	if err != nil {
-		return types.HTTPRequest{}, nil, nil, err
+	effectiveProtocol := candidate.model.Protocol
+	if effectiveProtocol == "" {
+		effectiveProtocol = provider.Protocol
 	}
-	adapter, err := adapterFor(provider.Protocol)
+	switch provider.ConnectionMode {
+	case types.ProviderConnectionModeAPI:
+		var err error
+		provider, err = s.providerWithSelectedKey(provider)
+		if err != nil {
+			return types.HTTPRequest{}, nil, nil, "", err
+		}
+	case types.ProviderConnectionModePlugin:
+		provider.BaseURL = pluginSyntheticBaseURL
+		provider.Key = "provider-plugin"
+	default:
+		return types.HTTPRequest{}, nil, nil, "", providerInvalid("provider connectionMode must be api or provider_plugin", nil)
+	}
+	adapter, err := adapterFor(effectiveProtocol)
 	if err != nil {
-		return types.HTTPRequest{}, nil, nil, err
+		return types.HTTPRequest{}, nil, nil, "", err
 	}
 	httpReq, err := adapter.BuildCompleteRequest(provider, request, int64(timeout))
 	if err != nil {
-		return types.HTTPRequest{}, nil, nil, err
+		return types.HTTPRequest{}, nil, nil, "", err
 	}
-	return httpReq, adapter, requestModel, nil
+	return httpReq, adapter, requestModel, effectiveProtocol, nil
+}
+
+func toPluginHTTPRequest(httpReq types.HTTPRequest, modelID string, protocol types.ProviderProtocol, stream bool, timeout time.Duration) types.ProviderPluginHTTPRequest {
+	path := strings.TrimPrefix(httpReq.URL, pluginSyntheticBaseURL)
+	if path == "" {
+		path = "/"
+	}
+	headers := make(map[string]string, len(httpReq.Headers))
+	for k, v := range httpReq.Headers {
+		lower := strings.ToLower(strings.TrimSpace(k))
+		if lower == "authorization" || lower == "x-api-key" {
+			continue
+		}
+		headers[k] = v
+	}
+	return types.ProviderPluginHTTPRequest{
+		ModelID:  modelID,
+		Protocol: protocol,
+		Stream:   stream,
+		Method:   httpReq.Method,
+		Path:     path,
+		Headers:  headers,
+		Body:     httpReq.Body,
+		Timeout:  timeout,
+	}
 }
 
 func applyResolvedReasoning(request *types.ModelRequest, resolved types.ModelInfo) error {

@@ -10,6 +10,7 @@ func baseProvider(now time.Time) types.Provider {
 	return types.Provider{
 		ID:             providerID,
 		Name:           "测试基底供应商",
+		ConnectionMode: types.ProviderConnectionModeAPI,
 		BaseURL:        "http://127.0.0.1:18080/v1",
 		Protocol:       types.ProviderProtocolOpenAI,
 		APIKeyStrategy: types.RotationStrategySequential,

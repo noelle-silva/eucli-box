@@ -19,6 +19,7 @@ func (v *verifier) providerFixtures() []types.Provider {
 		{
 			ID:             "mock-openai",
 			Name:           "mock-openai",
+			ConnectionMode: types.ProviderConnectionModeAPI,
 			BaseURL:        v.mock.OpenAIBaseURL,
 			Protocol:       types.ProviderProtocolOpenAI,
 			APIKeyStrategy: types.RotationStrategySequential,
@@ -35,6 +36,7 @@ func (v *verifier) providerFixtures() []types.Provider {
 		{
 			ID:             "mock-anthropic",
 			Name:           "mock-anthropic",
+			ConnectionMode: types.ProviderConnectionModeAPI,
 			BaseURL:        v.mock.AnthropicBaseURL,
 			Protocol:       types.ProviderProtocolAnthropicLatest,
 			APIKeyStrategy: types.RotationStrategySequential,
@@ -51,6 +53,7 @@ func (v *verifier) providerFixtures() []types.Provider {
 		{
 			ID:             "mock-fail",
 			Name:           "mock-fail",
+			ConnectionMode: types.ProviderConnectionModeAPI,
 			BaseURL:        v.mock.OpenAIBaseURL,
 			Protocol:       types.ProviderProtocolOpenAI,
 			APIKeyStrategy: types.RotationStrategySequential,

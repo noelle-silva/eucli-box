@@ -87,13 +87,13 @@ func TestV100ToV110MigratesHostManagedSettingsWithoutTouchingToolOwnedData(t *te
 	}
 
 	outcome := session.Outcome()
-	if outcome.State != datamigration.StateMigrated || outcome.From != "1.0.0" || outcome.To != "1.1.0" {
+	if outcome.State != datamigration.StateMigrated || outcome.From != "1.0.0" || outcome.To != TargetDataVersion {
 		t.Fatalf("outcome = %#v", outcome)
 	}
 
-	// 验证数据版本已推进至 1.1.0。
+	// 验证数据版本已推进至当前目标版本。
 	version, exists, err := datastorage.ReadStorageVersion(context.Background(), dataDir)
-	if err != nil || !exists || version.Version != "1.1.0" {
+	if err != nil || !exists || version.Version != TargetDataVersion {
 		t.Fatalf("storage version = %#v, exists=%v, err=%v", version, exists, err)
 	}
 

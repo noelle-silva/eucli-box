@@ -12,6 +12,11 @@
       "kind": "plugin",
       "repository": "https://github.com/eucli-projects/eucli-box-series-release",
       "ref": "main"
+    },
+    {
+      "kind": "provider-plugin",
+      "repository": "https://github.com/eucli-projects/eucli-box-series-release",
+      "ref": "main"
     }
   ]
 }

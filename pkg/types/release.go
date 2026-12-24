@@ -29,9 +29,10 @@ type EucliBoxReleaseInfo struct {
 }
 
 const (
-	ReleaseArtifactKindBox    = "eucli-box"
-	ReleaseArtifactKindTool   = "tool"
-	ReleaseArtifactKindPlugin = "plugin"
+	ReleaseArtifactKindBox            = "eucli-box"
+	ReleaseArtifactKindTool           = "tool"
+	ReleaseArtifactKindPlugin         = "plugin"
+	ReleaseArtifactKindProviderPlugin = "provider-plugin"
 
 	ReleasePlatformWindowsX64 = "windows-x64"
 
@@ -263,8 +264,9 @@ const (
 	ArtifactErrorManifestInvalid     = "ARTIFACT_MANIFEST_INVALID"
 	ArtifactErrorPackageInvalid      = "ARTIFACT_PACKAGE_INVALID"
 	ArtifactErrorPathInvalid         = "ARTIFACT_PATH_INVALID"
-	ArtifactErrorToolActive          = "TOOL_ACTIVE"
-	ArtifactErrorPluginActive        = "PLUGIN_ACTIVE"
+	ArtifactErrorToolActive           = "TOOL_ACTIVE"
+	ArtifactErrorPluginActive         = "PLUGIN_ACTIVE"
+	ArtifactErrorProviderPluginActive = "PROVIDER_PLUGIN_ACTIVE"
 	ArtifactErrorUpdateInProgress    = "ARTIFACT_UPDATE_IN_PROGRESS"
 	ArtifactErrorPrepareFailed       = "ARTIFACT_PREPARE_FAILED"
 	ArtifactErrorDataMigrationFailed = "ARTIFACT_DATA_MIGRATION_FAILED"

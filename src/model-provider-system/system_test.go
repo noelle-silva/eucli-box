@@ -30,7 +30,7 @@ func TestNewSystemRejectsMissingDependencies(t *testing.T) {
 
 func TestSaveProviderValidatesProvider(t *testing.T) {
 	system := newTestProviderSystem(t, &fakeNetwork{}, newFakeProviderStorage())
-	err := system.SaveProvider(context.Background(), types.Provider{ID: "bad", Name: "Bad", BaseURL: "https://example.com", Key: "key", Protocol: "bad"})
+	err := system.SaveProvider(context.Background(), types.Provider{ID: "bad", Name: "Bad", ConnectionMode: types.ProviderConnectionModeAPI, BaseURL: "https://example.com", Key: "key", Protocol: "bad"})
 	assertAppErrorCode(t, err, "provider.unsupported_protocol")
 }
 
@@ -1231,12 +1231,13 @@ func newTestProviderSystem(t *testing.T, network NetworkSystem, storage StorageS
 
 func testOpenAIProvider() types.Provider {
 	return types.Provider{
-		ID:       "openai-main",
-		Name:     "OpenAI",
-		BaseURL:  "https://api.example.test/v1",
-		Key:      "secret",
-		Protocol: types.ProviderProtocolOpenAI,
-		Models:   []types.ModelInfo{{ID: "gpt-4.1", Name: "gpt-4.1"}},
+		ID:             "openai-main",
+		Name:           "OpenAI",
+		ConnectionMode: types.ProviderConnectionModeAPI,
+		BaseURL:        "https://api.example.test/v1",
+		Key:            "secret",
+		Protocol:       types.ProviderProtocolOpenAI,
+		Models:         []types.ModelInfo{{ID: "gpt-4.1", Name: "gpt-4.1"}},
 		RegisteredModels: []types.ProviderRegisteredModel{{
 			ID:            "gpt-4.1",
 			SourceModelID: "gpt-4.1",
@@ -1246,12 +1247,13 @@ func testOpenAIProvider() types.Provider {
 
 func testAnthropicProvider() types.Provider {
 	return types.Provider{
-		ID:       "anthropic-main",
-		Name:     "Anthropic",
-		BaseURL:  "https://api.anthropic.test/v1",
-		Key:      "secret",
-		Protocol: types.ProviderProtocolAnthropicLegacy,
-		Models:   []types.ModelInfo{{ID: "claude-3-5-sonnet", Name: "claude-3-5-sonnet"}},
+		ID:             "anthropic-main",
+		Name:           "Anthropic",
+		ConnectionMode: types.ProviderConnectionModeAPI,
+		BaseURL:        "https://api.anthropic.test/v1",
+		Key:            "secret",
+		Protocol:       types.ProviderProtocolAnthropicLegacy,
+		Models:         []types.ModelInfo{{ID: "claude-3-5-sonnet", Name: "claude-3-5-sonnet"}},
 		RegisteredModels: []types.ProviderRegisteredModel{{
 			ID:            "claude-3-5-sonnet",
 			SourceModelID: "claude-3-5-sonnet",

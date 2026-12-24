@@ -4,6 +4,16 @@ import "time"
 
 type ProviderProtocol string
 
+// ProviderConnectionMode 是供应商的接入模式：
+//   - api：直接填写 Base URL、标准协议与 API Key 轮询接入。
+//   - provider_plugin：由已安装的独立供应商插件实例提供鉴权、模型发现与代理转发。
+type ProviderConnectionMode string
+
+const (
+	ProviderConnectionModeAPI    ProviderConnectionMode = "api"
+	ProviderConnectionModePlugin ProviderConnectionMode = "provider_plugin"
+)
+
 // Anthropic 协议存在两代互不兼容的思考参数形态，因此拆成两条独立轨道：
 //
 //   - anthropic_latest：thinking.type=adaptive 搭配 output_config.effort。
@@ -22,11 +32,14 @@ const (
 type Provider struct {
 	ID               string                    `json:"id"`
 	Name             string                    `json:"name"`
-	BaseURL          string                    `json:"baseUrl"`
+	ConnectionMode   ProviderConnectionMode    `json:"connectionMode"`
+	BaseURL          string                    `json:"baseUrl,omitempty"`
 	Key              string                    `json:"key,omitempty"`
-	Protocol         ProviderProtocol          `json:"protocol"`
-	APIKeyStrategy   RotationStrategy          `json:"apiKeyStrategy"`
+	Protocol         ProviderProtocol          `json:"protocol,omitempty"`
+	APIKeyStrategy   RotationStrategy          `json:"apiKeyStrategy,omitempty"`
 	APIKeys          []ProviderAPIKey          `json:"apiKeys,omitempty"`
+	PluginID         string                    `json:"pluginId,omitempty"`
+	PluginConfig     map[string]any            `json:"pluginConfig,omitempty"`
 	Models           []ModelInfo               `json:"models,omitempty"`
 	RegisteredModels []ProviderRegisteredModel `json:"registeredModels,omitempty"`
 	CreatedAt        time.Time                 `json:"createdAt"`
@@ -34,13 +47,15 @@ type Provider struct {
 }
 
 type ProviderSummary struct {
-	ID                   string           `json:"id"`
-	Name                 string           `json:"name"`
-	Protocol             ProviderProtocol `json:"protocol"`
-	APIKeyCount          int              `json:"apiKeyCount"`
-	EnabledAPIKeyCount   int              `json:"enabledApiKeyCount"`
-	RegisteredModelCount int              `json:"registeredModelCount"`
-	UpdatedAt            time.Time        `json:"updatedAt"`
+	ID                   string                 `json:"id"`
+	Name                 string                 `json:"name"`
+	ConnectionMode       ProviderConnectionMode `json:"connectionMode"`
+	Protocol             ProviderProtocol       `json:"protocol,omitempty"`
+	PluginID             string                 `json:"pluginId,omitempty"`
+	APIKeyCount          int                    `json:"apiKeyCount"`
+	EnabledAPIKeyCount   int                    `json:"enabledApiKeyCount"`
+	RegisteredModelCount int                    `json:"registeredModelCount"`
+	UpdatedAt            time.Time              `json:"updatedAt"`
 }
 
 type RotationStrategy string
@@ -77,6 +92,7 @@ type CapabilityOption struct {
 // 它回答"这个服务端接受哪些取值"，让客户端不必硬编码任何枚举。
 // Protocols 与 ReasoningEfforts 的顺序即客户端下拉的展示顺序。
 type Capabilities struct {
+	ConnectionModes  []CapabilityOption `json:"connectionModes"`
 	Protocols        []CapabilityOption `json:"protocols"`
 	ReasoningEfforts []CapabilityOption `json:"reasoningEfforts"`
 	PermissionModes  []CapabilityOption `json:"permissionModes"`
@@ -95,19 +111,21 @@ type ProviderAPIKey struct {
 // ProviderRegisteredModel 是供应商登记的对外模型：ID 是对外引用身份，
 // SourceModelID 是实际发往上游的模型名。
 type ProviderRegisteredModel struct {
-	ID                     string          `json:"id"`
-	SourceModelID          string          `json:"sourceModelId"`
-	SupportsReasoning      bool            `json:"supportsReasoning,omitempty"`
-	DefaultReasoningEffort ReasoningEffort `json:"defaultReasoningEffort,omitempty"`
-	CreatedAt              time.Time       `json:"createdAt"`
-	UpdatedAt              time.Time       `json:"updatedAt"`
+	ID                     string           `json:"id"`
+	SourceModelID          string           `json:"sourceModelId"`
+	Protocol               ProviderProtocol `json:"protocol,omitempty"`
+	SupportsReasoning      bool             `json:"supportsReasoning,omitempty"`
+	DefaultReasoningEffort ReasoningEffort  `json:"defaultReasoningEffort,omitempty"`
+	CreatedAt              time.Time        `json:"createdAt"`
+	UpdatedAt              time.Time        `json:"updatedAt"`
 }
 
 type ModelInfo struct {
-	ID                     string          `json:"id"`
-	Name                   string          `json:"name"`
-	SupportsReasoning      bool            `json:"supportsReasoning,omitempty"`
-	DefaultReasoningEffort ReasoningEffort `json:"defaultReasoningEffort,omitempty"`
+	ID                     string           `json:"id"`
+	Name                   string           `json:"name"`
+	Protocol               ProviderProtocol `json:"protocol,omitempty"`
+	SupportsReasoning      bool             `json:"supportsReasoning,omitempty"`
+	DefaultReasoningEffort ReasoningEffort  `json:"defaultReasoningEffort,omitempty"`
 }
 
 type ModelCoordinate struct {

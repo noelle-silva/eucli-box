@@ -230,6 +230,25 @@ type SystemPluginSystem interface {
 	PluginActivity(ctx context.Context, pluginID string) (types.ArtifactActivityState, error)
 }
 
+type ProviderPluginSystem interface {
+	ListPlugins(ctx context.Context) ([]types.ProviderPluginSummary, error)
+	ReorderPlugins(ctx context.Context, pluginIDs []string) error
+	LoadPlugin(ctx context.Context, pluginID string) (types.ProviderPluginView, error)
+	EnablePlugin(ctx context.Context, pluginID string) (types.ProviderPluginView, error)
+	DisablePlugin(ctx context.Context, pluginID string) (types.ProviderPluginView, error)
+	StartAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthStartRequest) (types.ProviderPluginAuthResult, error)
+	PollAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any, req types.ProviderPluginAuthPollRequest) (types.ProviderPluginAuthResult, error)
+	AuthStatus(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any) (types.ProviderPluginAuthStatus, error)
+	LogoutAuth(ctx context.Context, pluginID string, instanceID string, instanceConfig map[string]any) error
+	InstallPlugin(ctx context.Context, pluginID string) (types.ArtifactInstallState, error)
+	ImportPluginPackage(ctx context.Context, archivePath string) (types.ArtifactInstallState, error)
+	UpdatePlugin(ctx context.Context, pluginID string) (types.ArtifactInstallState, error)
+	PluginInstallState(ctx context.Context, pluginID string) (types.ArtifactInstallState, error)
+	CancelPluginOperation(ctx context.Context, pluginID string) (types.ArtifactInstallState, error)
+	ListPluginOperations(ctx context.Context) ([]types.ArtifactInstallState, error)
+	PluginActivity(ctx context.Context, pluginID string) (types.ArtifactActivityState, error)
+}
+
 type AIAssistSystem interface {
 	GenerateStickerName(ctx context.Context, request types.StickerNameRequest) (types.StickerNameResult, error)
 	GenerateChatTitle(ctx context.Context, request types.ChatTitleRequest) (types.ChatTitleResult, error)
@@ -315,32 +334,34 @@ type AccessSystem interface {
 }
 
 type Config struct {
-	Addr           string
-	Key            string
-	BoxVersion     string
-	ReadTimeout    time.Duration
-	WriteTimeout   time.Duration
-	Access         AccessSystem
-	Relay          RelaySystem
-	ACP            ACPSystem
-	InstallSources map[string]InstallSourceSystem
-	SessionChanges SessionChangeSource
+	Addr            string
+	Key             string
+	BoxVersion      string
+	ReadTimeout     time.Duration
+	WriteTimeout    time.Duration
+	Access          AccessSystem
+	Relay           RelaySystem
+	ACP             ACPSystem
+	ProviderPlugins ProviderPluginSystem
+	InstallSources  map[string]InstallSourceSystem
+	SessionChanges  SessionChangeSource
 }
 
 type system struct {
-	config         Config
-	boxRelease     types.EucliBoxRelease
-	runtime        RuntimeSystem
-	roles          RoleSystem
-	workspaces     WorkspaceSystem
-	providers      ProviderSystem
-	tools          ToolSystem
-	sessions       SessionSystem
-	stickers       StickerSystem
-	hooks          HookPromptSystem
-	placeholders   PlaceholderSystem
-	systemPlugins  SystemPluginSystem
-	assist         AIAssistSystem
+	config          Config
+	boxRelease      types.EucliBoxRelease
+	runtime         RuntimeSystem
+	roles           RoleSystem
+	workspaces      WorkspaceSystem
+	providers       ProviderSystem
+	tools           ToolSystem
+	sessions        SessionSystem
+	stickers        StickerSystem
+	hooks           HookPromptSystem
+	placeholders    PlaceholderSystem
+	systemPlugins   SystemPluginSystem
+	providerPlugins ProviderPluginSystem
+	assist          AIAssistSystem
 	releaseSource  ReleaseSourceSystem
 	requestRecords RequestRecordSystem
 	sessionChanges SessionChangeSource
@@ -455,9 +476,10 @@ func NewSystem(config Config, runtime RuntimeSystem, roles RoleSystem, workspace
 		releaseSource:  releaseSource,
 		requestRecords: requestRecords,
 		sessionChanges: config.SessionChanges,
-		placeholders:   placeholders,
-		systemPlugins:  systemPlugins,
-		access:         config.Access,
+		placeholders:    placeholders,
+		systemPlugins:   systemPlugins,
+		providerPlugins: config.ProviderPlugins,
+		access:          config.Access,
 		relay:          config.Relay,
 		acp:            config.ACP,
 		mux:            http.NewServeMux(),

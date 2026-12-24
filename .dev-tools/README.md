@@ -14,6 +14,7 @@
 | 工具 / 专区 | 干嘛的 | 什么时候必读 |
 | --- | --- | --- |
 | [dev-box](dev-box/README.md) | 本地开发盒子：编译并启动当前源码业务端，输出连接信息 | 本地联调或手工测试业务端时 |
+| [dev-preview](dev-preview/README.md) | 独立隔离预览启动器：自动编译、按预设灌入测试数据并输出就绪 JSON，退出自动回收 | 需要一键拉起零污染预览实例或供视窗联调时 |
 | [eucli-testdata](eucli-testdata/README.md) | eucli-box 测试数据生成器：必备基底、主题原子与自由叠层封装 | 需要为真机验证或本地联调铺设受控测试数据时 |
 | [eucli-mock-llm](eucli-mock-llm/README.md) | 剧本化双协议（OpenAI 兼容 + Anthropic Messages）仿真模型上游 | 需要可控的模型回复、流式节奏、推理/工具调用与故障演练时 |
 | [eucli-version](eucli-version/README.md) | 检查与调整发布物三段式版本号及文档一致性 | 发版前核对或推进版本号时 |

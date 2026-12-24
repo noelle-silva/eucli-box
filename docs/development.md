@@ -28,6 +28,9 @@ go -C .dev-tools test ./...
 # 启动开发盒子（编译并按 launch/launch.local.json 启动普通模式服务）
 .dev-tools\dev-box\run-dev-box.cmd
 
+# 启动零污染独立预览实例（自动编译、按预设灌入测试数据并输出就绪 JSON，详见 .dev-tools/dev-preview/README.md）
+go -C .dev-tools run ./dev-preview -root ..
+
 # 构建命令安全分析器（shell_command 单测依赖此产物）
 tools\shell_command\analyzer\build.cmd
 

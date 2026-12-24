@@ -75,7 +75,7 @@ func TestV100ToV110MigratesHostManagedSettingsWithoutTouchingToolOwnedData(t *te
 	if err := RegisterAll(); err != nil {
 		t.Fatalf("RegisterAll() error = %v", err)
 	}
-	session, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	session, err := datamigration.Prepare(context.Background(), dataDir, "1.1.0")
 	if err != nil {
 		t.Fatalf("Prepare() error = %v", err)
 	}
@@ -87,13 +87,13 @@ func TestV100ToV110MigratesHostManagedSettingsWithoutTouchingToolOwnedData(t *te
 	}
 
 	outcome := session.Outcome()
-	if outcome.State != datamigration.StateMigrated || outcome.From != "1.0.0" || outcome.To != TargetDataVersion {
+	if outcome.State != datamigration.StateMigrated || outcome.From != "1.0.0" || outcome.To != "1.1.0" {
 		t.Fatalf("outcome = %#v", outcome)
 	}
 
-	// 验证数据版本已推进至当前目标版本。
+	// 验证数据版本已推进至 1.1.0。
 	version, exists, err := datastorage.ReadStorageVersion(context.Background(), dataDir)
-	if err != nil || !exists || version.Version != TargetDataVersion {
+	if err != nil || !exists || version.Version != "1.1.0" {
 		t.Fatalf("storage version = %#v, exists=%v, err=%v", version, exists, err)
 	}
 
@@ -123,7 +123,7 @@ func TestV100ToV110MigratesHostManagedSettingsWithoutTouchingToolOwnedData(t *te
 	assertBytesEqual(t, toolStatePath, toolStateBytes)
 
 	// 二次启动已是目标版本，无变化。
-	second, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	second, err := datamigration.Prepare(context.Background(), dataDir, "1.1.0")
 	if err != nil {
 		t.Fatalf("second Prepare() error = %v", err)
 	}
@@ -156,7 +156,7 @@ func TestV100ToV110RollsBackOnCorruptToolSettings(t *testing.T) {
 	if err := RegisterAll(); err != nil {
 		t.Fatalf("RegisterAll() error = %v", err)
 	}
-	session, err := datamigration.Prepare(context.Background(), dataDir, TargetDataVersion)
+	session, err := datamigration.Prepare(context.Background(), dataDir, "1.1.0")
 	if err != nil {
 		t.Fatalf("Prepare() error = %v", err)
 	}

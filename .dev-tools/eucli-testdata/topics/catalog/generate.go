@@ -41,11 +41,12 @@ func (*Topic) Generate(ctx context.Context, bc *engine.BatchContext) (engine.Top
 			"workspaces":      len(plan.workspaces),
 			"workspaceIcons":  len(plan.workspaceIcons),
 			"favoriteFolders": len(plan.favorites.Folders),
-			"deskGroups":      len(plan.desks.Items),
+			"desks":           len(plan.desks.Desks),
+			"deskGroups":      countDeskItems(plan.desks),
 		},
 		Notes: []string{
 			"实体 ID 均携带批次前缀 " + bc.BatchPrefix + "，--append 不覆盖前序批次",
-			"会话收藏夹与桌面分组为结构骨架，真实会话由会话主题写入",
+			"会话收藏夹与多工作桌面分组为结构骨架，真实会话由会话主题写入",
 		},
 	}, nil
 }

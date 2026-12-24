@@ -63,6 +63,9 @@ func ValidateReleaseManifest(manifest types.ReleaseManifest) error {
 	if err := validateExternalAssets(manifest.ExternalAssets); err != nil {
 		return err
 	}
+	if err := validateManifestCapabilities(manifest.Artifact.Kind, manifest.Capabilities); err != nil {
+		return err
+	}
 	if err := validateSourceRecord(manifest.Source); err != nil {
 		return err
 	}
@@ -227,6 +230,22 @@ func validateOfficialSource(source string) error {
 	}
 	if err := types.ValidateReleaseSourceAddress(source); err != nil {
 		return fmt.Errorf("发布来源无效：%w", err)
+	}
+	return nil
+}
+
+func validateManifestCapabilities(kind string, capabilities *[]types.ToolCapability) error {
+	if capabilities == nil {
+		return nil
+	}
+	if kind != types.ReleaseArtifactKindTool {
+		return fmt.Errorf("仅工具发行清单允许声明 AI 工具能力")
+	}
+	if types.HasDeclaredCapabilityGrantFlags(*capabilities) {
+		return fmt.Errorf("发行清单能力声明不能包含宿主派生字段")
+	}
+	if err := types.ValidateToolCapabilities(*capabilities); err != nil {
+		return fmt.Errorf("发行清单能力声明无效：%w", err)
 	}
 	return nil
 }

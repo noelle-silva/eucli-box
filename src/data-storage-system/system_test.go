@@ -1329,7 +1329,8 @@ func TestSaveToolUserSettingsPreservesToolDefinition(t *testing.T) {
 		t.Fatalf("SaveTool() error = %v", err)
 	}
 
-	updated, err := system.SaveToolUserSettings(context.Background(), tool.ID, types.ToolUserSettings{UserConfig: map[string]any{"timeoutMs": float64(2000)}, PromptDescriptionOverride: "Use shell carefully", CapabilityGrants: map[string]bool{types.ToolCapabilityGrantKey(types.ToolCapabilityWorkspace, types.ToolCapabilityAccessRead): true}})
+	wsKey := types.ToolCapabilityGrantKey(types.ToolCapabilityWorkspace, types.ToolCapabilityAccessRead)
+	updated, err := system.SaveToolUserSettings(context.Background(), tool.ID, types.ToolUserSettings{UserConfig: map[string]any{"timeoutMs": float64(2000)}, PromptDescriptionOverride: "Use shell carefully", CapabilityGrants: map[string]bool{wsKey: false}})
 	if err != nil {
 		t.Fatalf("SaveToolUserSettings() error = %v", err)
 	}
@@ -1339,8 +1340,16 @@ func TestSaveToolUserSettingsPreservesToolDefinition(t *testing.T) {
 	if updated.PromptDescriptionOverride != "Use shell carefully" {
 		t.Fatalf("promptDescriptionOverride = %q", updated.PromptDescriptionOverride)
 	}
-	if !updated.CapabilityGrants[types.ToolCapabilityGrantKey(types.ToolCapabilityWorkspace, types.ToolCapabilityAccessRead)] {
-		t.Fatalf("capabilityGrants = %#v", updated.CapabilityGrants)
+	if updated.CapabilityGrants[wsKey] {
+		t.Fatalf("explicitly disabled capability must persist as false: %#v", updated.CapabilityGrants)
+	}
+	// 重新开启后恢复为 true，且落盘不残留 disabledCapabilities。
+	reEnabled, err := system.SaveToolUserSettings(context.Background(), tool.ID, types.ToolUserSettings{UserConfig: map[string]any{"timeoutMs": float64(2000)}, PromptDescriptionOverride: "Use shell carefully", CapabilityGrants: map[string]bool{wsKey: true}})
+	if err != nil {
+		t.Fatalf("SaveToolUserSettings(re-enable) error = %v", err)
+	}
+	if !reEnabled.CapabilityGrants[wsKey] {
+		t.Fatalf("re-enabled capabilityGrants = %#v", reEnabled.CapabilityGrants)
 	}
 	if len(updated.Capabilities) != 1 || updated.Capabilities[0].ID != types.ToolCapabilityWorkspace || updated.Capabilities[0].Name != "工作区路径" {
 		t.Fatalf("capabilities = %#v", updated.Capabilities)

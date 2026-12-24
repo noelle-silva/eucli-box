@@ -45,17 +45,18 @@ func (c *capabilitySession) handle(ctx context.Context, request toolcontrol.Capa
 	}
 	capability := strings.TrimSpace(request.Capability)
 	access := strings.TrimSpace(request.Access)
-	if !types.ToolDeclaresCapability(c.plan.Tool, capability, access) {
-		return capabilityFailed("工具未声明此能力：" + capability + ":" + access)
-	}
-	// 授权只把关工具主动索取的宿主资源；注入类能力（如工作区路径）
-	// 是宿主随执行主动提供的工作环境事实，不设用户授权。
-	if types.ToolCapabilityGrantRequired(capability, access) && !types.ToolCapabilityGranted(c.plan.Tool, capability, access) {
-		return capabilityDenied()
+	decision := evaluateToolCapabilityPermission(c.plan.Tool, capability, access)
+	if !decision.Allowed {
+		if decision.Status == capabilityPermissionDenied {
+			return capabilityDenied()
+		}
+		return capabilityFailed(decision.Message)
 	}
 	switch {
 	case capability == types.ToolCapabilityWorkspace && access == types.ToolCapabilityAccessRead:
 		return c.readWorkspace(ctx)
+	case capability == types.ToolCapabilityWorkspaceDirectory && access == types.ToolCapabilityAccessRead:
+		return c.readWorkspaceDirectory(ctx)
 	case capability == types.ToolCapabilitySessionAttachments && access == types.ToolCapabilityAccessRead:
 		return c.readSessionAttachments(ctx, request.Payload)
 	case capability == types.ToolCapabilitySessionAttachments && access == types.ToolCapabilityAccessWrite:
@@ -64,10 +65,16 @@ func (c *capabilitySession) handle(ctx context.Context, request toolcontrol.Capa
 		return c.referenceSessionAttachment(ctx, request.Payload)
 	case capability == types.ToolCapabilitySessionState && access == types.ToolCapabilityAccessRead:
 		return c.readSessionState(ctx, request.Payload)
+	case capability == types.ToolCapabilitySessionDirectory && access == types.ToolCapabilityAccessRead:
+		return c.readSessionDirectory(ctx, request.Payload)
+	case capability == types.ToolCapabilitySessionMessages && access == types.ToolCapabilityAccessRead:
+		return c.readSessionMessages(ctx, request.Payload)
 	case capability == types.ToolCapabilitySessionMessage && access == types.ToolCapabilityAccessWrite:
 		return c.sendSessionMessage(ctx, request.Payload)
 	case capability == types.ToolCapabilityRoleDirectory && access == types.ToolCapabilityAccessRead:
 		return c.readRoleDirectory(ctx, request.Payload)
+	case capability == types.ToolCapabilityRoleProfile && access == types.ToolCapabilityAccessRead:
+		return c.readRoleProfile(ctx, request.Payload)
 	case capability == types.ToolCapabilityToolConfirmation && access == types.ToolCapabilityAccessWrite:
 		return c.relayToolConfirmation(ctx, request.Payload)
 	default:

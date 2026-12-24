@@ -97,19 +97,19 @@ func executionDurationMs(elapsed time.Duration, confirmationWait time.Duration) 
 	return net.Milliseconds()
 }
 
-// workspaceIdentityForTool 只对声明了工作区身份能力的工具注入工作区标识；
-// 不在工作区会话里就没有标识可注入，工具拿不到这个字段。
+// workspaceIdentityForTool 经统一能力权限中间层判定是否注入工作区标识；
+// 未声明、被用户关闭或不在工作区会话里均不注入。
 func (s *system) workspaceIdentityForTool(plan types.ToolRunPlan) string {
-	if !types.ToolDeclaresCapability(plan.Tool, types.ToolCapabilityWorkspaceIdentity, types.ToolCapabilityAccessRead) {
+	if !evaluateToolCapabilityPermission(plan.Tool, types.ToolCapabilityWorkspaceIdentity, types.ToolCapabilityAccessRead).Allowed {
 		return ""
 	}
 	return strings.TrimSpace(plan.Scope.WorkspaceID)
 }
 
-// workspaceContextForTool 只对声明了工作区能力的工具注入工作区路径值；
-// 未声明的工具拿不到这个值，也永远不会收到该字段。
+// workspaceContextForTool 经统一能力权限中间层判定是否注入工作区路径值；
+// 未声明或被用户关闭时一律不注入该字段。
 func (s *system) workspaceContextForTool(ctx context.Context, plan types.ToolRunPlan) (*types.ToolWorkspaceContext, error) {
-	if !types.ToolDeclaresCapability(plan.Tool, types.ToolCapabilityWorkspace, types.ToolCapabilityAccessRead) {
+	if !evaluateToolCapabilityPermission(plan.Tool, types.ToolCapabilityWorkspace, types.ToolCapabilityAccessRead).Allowed {
 		return nil, nil
 	}
 	workspaceID := strings.TrimSpace(plan.Scope.WorkspaceID)

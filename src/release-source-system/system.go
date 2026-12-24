@@ -245,14 +245,16 @@ func (s *system) candidateFor(record releasecheck.CandidateRecord, installedById
 
 func (s *system) candidateFromReleaseCandidate(artifact types.ReleaseArtifactIdentity, source *releasecheck.ReleaseCandidate, installedByIdentity map[string]types.ArtifactInstallation) types.ArtifactReleaseCandidate {
 	candidate := types.ArtifactReleaseCandidate{
-		Artifact:      artifact,
-		Source:        source.Source,
-		LatestVersion: source.Version,
-		Status:        types.ReleaseCandidateStatusCompleted,
-		PublishedAt:   source.PublishedAt,
-		ReleaseURL:    source.ReleaseURL,
-		ReleaseNotes:  source.ReleaseNotes,
-		DownloadSize:  source.SizeBytes,
+		Artifact:             artifact,
+		Source:               source.Source,
+		LatestVersion:        source.Version,
+		Status:               types.ReleaseCandidateStatusCompleted,
+		PublishedAt:          source.PublishedAt,
+		ReleaseURL:           source.ReleaseURL,
+		ReleaseNotes:         source.ReleaseNotes,
+		DownloadSize:         source.SizeBytes,
+		Capabilities:         types.DecorateToolCapabilities(source.Capabilities),
+		CapabilitiesDeclared: source.CapabilitiesDeclared,
 	}
 	if installed, ok := installedByIdentity[identityKey(artifact)]; ok {
 		candidate.Installed = true

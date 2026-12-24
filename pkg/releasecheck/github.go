@@ -19,8 +19,10 @@ type ReleaseCandidate struct {
 	SourceRevision   string
 	SourceRepository string
 	DataVersion      string
-	Compatibility    *types.EucliBoxCompatibility
-	ReleaseNotes     string
+	Compatibility        *types.EucliBoxCompatibility
+	Capabilities         []types.ToolCapability
+	CapabilitiesDeclared bool
+	ReleaseNotes         string
 	Source           types.ReleaseSourceRef
 	ReleaseURL       string
 	ArchiveURL       string

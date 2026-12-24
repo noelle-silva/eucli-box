@@ -121,6 +121,7 @@ type ReleaseManifest struct {
 	Source         ReleaseSourceRecord     `json:"source"`
 	DataVersion    string                  `json:"dataVersion,omitempty"`
 	ExternalAssets []ReleaseExternalAsset  `json:"externalAssets,omitempty"`
+	Capabilities   *[]ToolCapability       `json:"capabilities,omitempty"`
 	Archive        ReleaseFileRecord       `json:"archive"`
 	Files          []ReleaseFileRecord     `json:"files"`
 }
@@ -153,8 +154,10 @@ type ArtifactReleaseCandidate struct {
 	ReleaseURL        string                    `json:"releaseUrl,omitempty"`
 	ReleaseNotes      string                    `json:"releaseNotes,omitempty"`
 	DownloadSize      int64                     `json:"downloadSize,omitempty"`
-	Compatibility     *CompatibilityStatus      `json:"compatibility,omitempty"`
-	AffectedArtifacts []ReleaseArtifactIdentity `json:"affectedArtifacts,omitempty"`
+	Compatibility        *CompatibilityStatus      `json:"compatibility,omitempty"`
+	Capabilities         []ToolCapability          `json:"capabilities,omitempty"`
+	CapabilitiesDeclared bool                      `json:"capabilitiesDeclared,omitempty"`
+	AffectedArtifacts    []ReleaseArtifactIdentity `json:"affectedArtifacts,omitempty"`
 	FailureReason     string                    `json:"failureReason,omitempty"`
 }
 

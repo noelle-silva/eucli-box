@@ -74,11 +74,16 @@ func TestSessionAttachmentReferenceRequiresDeclarationAndGrant(t *testing.T) {
 		t.Fatalf("undeclared reference result = %#v", result)
 	}
 
-	declared := types.ToolDefinition{ID: "image-worker", Name: "image-worker", Capabilities: []types.ToolCapability{{ID: types.ToolCapabilitySessionAttachments, Access: types.ToolCapabilityAccessReference, Name: "引用会话图片"}}}
+	declared := types.ToolDefinition{
+		ID:               "image-worker",
+		Name:             "image-worker",
+		Capabilities:     []types.ToolCapability{{ID: types.ToolCapabilitySessionAttachments, Access: types.ToolCapabilityAccessReference, Name: "引用会话图片"}},
+		CapabilityGrants: map[string]bool{types.ToolCapabilityGrantKey(types.ToolCapabilitySessionAttachments, types.ToolCapabilityAccessReference): false},
+	}
 	session = newCapabilitySession(capabilityTestPlan(storage, declared), storage, nil, nil)
 	result = session.handle(context.Background(), toolcontrol.CapabilityRequest{Capability: types.ToolCapabilitySessionAttachments, Access: types.ToolCapabilityAccessReference, Payload: payload})
 	if result.Status != toolcontrol.CapabilityStatusDenied || result.Error != toolcontrol.CapabilityDeniedMessage {
-		t.Fatalf("ungranted reference result = %#v", result)
+		t.Fatalf("disabled reference result = %#v", result)
 	}
 }
 
@@ -94,11 +99,16 @@ func TestCapabilityRequestRequiresDeclaration(t *testing.T) {
 
 func TestCapabilityRequestRequiresUserGrant(t *testing.T) {
 	storage := newFakeToolStorage()
-	tool := types.ToolDefinition{ID: "image-worker", Name: "image-worker", Capabilities: capabilityTestTool().Capabilities}
+	tool := types.ToolDefinition{
+		ID:               "image-worker",
+		Name:             "image-worker",
+		Capabilities:     capabilityTestTool().Capabilities,
+		CapabilityGrants: map[string]bool{types.ToolCapabilityGrantKey(types.ToolCapabilitySessionAttachments, types.ToolCapabilityAccessRead): false},
+	}
 	session := newCapabilitySession(capabilityTestPlan(storage, tool), storage, nil, nil)
 	result := session.handle(context.Background(), toolcontrol.CapabilityRequest{Capability: types.ToolCapabilitySessionAttachments, Access: types.ToolCapabilityAccessRead, Payload: json.RawMessage(`{"operation":"list"}`)})
 	if result.Status != toolcontrol.CapabilityStatusDenied || result.Error != toolcontrol.CapabilityDeniedMessage {
-		t.Fatalf("ungranted capability result = %#v", result)
+		t.Fatalf("disabled capability result = %#v", result)
 	}
 }
 
@@ -332,18 +342,24 @@ func main() {}
 	assertAppErrorCode(t, err, "tool.invalid_request")
 }
 
-// TestSaveToolUserSettingsRejectsInjectedCapabilityGrant 验证注入类能力
-// 不接受用户授权：工作区路径随执行自动提供，不存在可授权的开关。
-func TestSaveToolUserSettingsRejectsInjectedCapabilityGrant(t *testing.T) {
+// TestSaveToolUserSettingsAcceptsInjectedCapabilityGrant 验证注入类能力与索取类能力
+// 彻底同构，均接受用户开关控制（默认开启，可显式关闭）。
+func TestSaveToolUserSettingsAcceptsInjectedCapabilityGrant(t *testing.T) {
 	storage := newFakeToolStorage()
 	tool := testTool(t, buildTool(t, `package main
 func main() {}
 `))
 	storage.tools[tool.ID] = tool
 	system := newTestToolSystem(t, &fakePermission{}, storage, Config{})
-	_, err := system.SaveToolUserSettings(context.Background(), tool.ID, types.ToolUserSettings{
+	wsKey := types.ToolCapabilityGrantKey(types.ToolCapabilityWorkspace, types.ToolCapabilityAccessRead)
+	updated, err := system.SaveToolUserSettings(context.Background(), tool.ID, types.ToolUserSettings{
 		UserConfig:       map[string]any{},
-		CapabilityGrants: map[string]bool{types.ToolCapabilityGrantKey(types.ToolCapabilityWorkspace, types.ToolCapabilityAccessRead): true},
+		CapabilityGrants: map[string]bool{wsKey: false},
 	})
-	assertAppErrorCode(t, err, "tool.invalid_request")
+	if err != nil {
+		t.Fatalf("SaveToolUserSettings() error = %v", err)
+	}
+	if updated.CapabilityGrants[wsKey] {
+		t.Fatalf("workspace:read should be disabled, got %#v", updated.CapabilityGrants)
+	}
 }

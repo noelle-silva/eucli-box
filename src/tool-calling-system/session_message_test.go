@@ -100,12 +100,14 @@ func TestSendSessionMessageFailsWithoutImplementation(t *testing.T) {
 	}
 }
 
-// TestSendSessionMessageRequiresGrant 验证用户未授权时宿主统一拦截：
-// 能力已声明但未获授权，请求不得到达实现方。
+// TestSendSessionMessageRequiresGrant 验证用户显式关闭该能力时宿主统一拦截：
+// 能力已声明但被禁用，请求不得到达实现方。
 func TestSendSessionMessageRequiresGrant(t *testing.T) {
 	storage := newFakeToolStorage()
 	tool := capabilityTestMessageTool()
-	tool.CapabilityGrants = nil
+	tool.CapabilityGrants = map[string]bool{
+		types.ToolCapabilityGrantKey(types.ToolCapabilitySessionMessage, types.ToolCapabilityAccessWrite): false,
+	}
 	messenger := &fakeMessageSystem{}
 	session := newCapabilitySession(capabilityTestPlan(storage, tool), storage, messenger, nil)
 

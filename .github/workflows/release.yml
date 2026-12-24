@@ -1,0 +1,117 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '仅构建与离线校验预演（不上传 Release、不写远端索引）'
+        type: boolean
+        required: false
+        default: false
+      force:
+        description: '覆写同版本 Release 资产与索引快照'
+        type: boolean
+        required: false
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-app-eucli-box-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build & Package Windows App
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Setup Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: '**/go.sum'
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: '22'
+
+      - name: Check version consistency
+        shell: bash
+        run: |
+          set -euo pipefail
+          go -C .dev-tools run ./eucli-version -root .. -target eucli-box
+
+      - name: Run deterministic unit tests (core, devtools)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go test -count=1 ./pkg/... ./src/... ./internal/...
+          go -C .dev-tools test -count=1 ./...
+
+      - name: Build and package Windows app
+        shell: bash
+        run: |
+          set -euo pipefail
+          go -C .dev-tools run ./pack-box -root .. -result-file ../package-result.json
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import path from "node:path";
+
+            const resultFile = "package-result.json";
+            try {
+              const raw = fs.readFileSync(resultFile, "utf8").trim();
+              if (!raw) {
+                throw new Error("pack-box produced empty result file");
+              }
+              const parsed = JSON.parse(raw);
+              const zipPath = typeof parsed.ArchivePath === "string" ? parsed.ArchivePath.trim() : "";
+              if (!zipPath) {
+                throw new Error(`pack-box output missing ArchivePath: ${raw}`);
+              }
+              if (!zipPath.toLowerCase().endsWith(".zip")) {
+                throw new Error(`Expected .zip artifact, got: ${zipPath}`);
+              }
+              if (!fs.existsSync(zipPath)) {
+                throw new Error(`Packaged ZIP does not exist: ${zipPath}`);
+              }
+              const stat = fs.statSync(zipPath);
+              if (!stat.isFile() || stat.size === 0) {
+                throw new Error(`Packaged ZIP is empty or not a file: ${zipPath}`);
+              }
+
+              const outDir = path.resolve("release-raw-artifact");
+              fs.rmSync(outDir, { recursive: true, force: true });
+              fs.mkdirSync(outDir, { recursive: true });
+              const dest = path.join(outDir, path.basename(zipPath));
+              fs.copyFileSync(zipPath, dest);
+              console.log(`Staged raw app artifact: ${dest} (${stat.size} bytes)`);
+            } finally {
+              fs.rmSync(resultFile, { force: true });
+            }
+          '
+
+      - name: Upload raw Windows app artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: fw-app-raw
+          path: release-raw-artifact
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish FastWindow App Release
+    needs: [build]
+    permissions:
+      contents: write
+    uses: noelle-silva/release-workflows/.github/workflows/release-fw-app.yml@main
+    with:
+      app_dir: '.'
+      dry_run: ${{ inputs.dry_run }}
+      force: ${{ inputs.force }}
+    secrets:
+      INDEX_REPO_TOKEN: ${{ secrets.INDEX_REPO_TOKEN }}

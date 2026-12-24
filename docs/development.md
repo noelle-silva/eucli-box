@@ -89,14 +89,14 @@ gh pr create --base main --head feat/your-feature
 
 ## 发布（Release）
 
-- **默认云端发布**：通过 GitHub Actions 工作流 [`.github/workflows/release.yml`](../.github/workflows/release.yml) 手动触发（底层调用 `eucli-projects/release-workflows/.github/workflows/release-fw-app.yml@main`），自动执行版本校验、单测、Windows 原始包构建与商店化封装校验，将成品发布至本仓 GitHub Releases 并自动更新 `eucli-projects/fast-window-plugins-download`：
+- **默认云端发布**：通过 GitHub Actions 工作流 [`.github/workflows/release.yml`](../.github/workflows/release.yml) 手动触发（底层调用 `eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main`），自动执行版本校验、单测、Windows 原始包构建与商店化封装校验，将成品发布至本仓 GitHub Releases 并自动更新 `eucli-projects/fast-window-plugins-download`：
 
   ```bash
   gh workflow run release.yml -f dry_run=true   # 预演构建、商店化封装与离线校验（不上传、不改索引）
   gh workflow run release.yml                   # 正式发布
   ```
 
-- **可选本地发布**：如需显式在本地执行发布，可先运行 `go -C .dev-tools run ./pack-box -root ..` 打出原始 ZIP，再复用 `eucli-projects/release-workflows`（`node <release-workflows>/bin/release.mjs fw-app ...`）。
+- **可选本地发布**：如需显式在本地执行发布，可先运行 `go -C .dev-tools run ./pack-box -root ..` 打出原始 ZIP，再复用 `eucli-projects/fast-window-release-workflows`（`node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> ...`）。
 
 <!-- edm-dep: go.work @ 428e853a9d84 -->
 <!-- edm-dep: fw-app.json @ 0a5554972203 -->

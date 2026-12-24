@@ -24,7 +24,7 @@ func (s *system) SaveProvider(ctx context.Context, provider types.Provider) erro
 	if err := s.syncOrderAfterSave(ctx, s.paths.providersRoot(), s.paths.providerOrderFile(), provider.ID, isNew); err != nil {
 		return err
 	}
-	return s.rebuildProviderIndex(ctx)
+	return s.rebuildProviderIndexLocked(ctx)
 }
 
 func (s *system) LoadProvider(ctx context.Context, providerID string) (types.Provider, error) {
@@ -64,7 +64,7 @@ func (s *system) ReorderProviders(ctx context.Context, providerIDs []string) err
 	if err := s.reorderObjects(ctx, s.paths.providersRoot(), s.paths.providerOrderFile(), providerIDs); err != nil {
 		return err
 	}
-	return s.rebuildProviderIndex(ctx)
+	return s.rebuildProviderIndexLocked(ctx)
 }
 
 func providerSummary(provider types.Provider) types.ProviderSummary {
@@ -104,5 +104,5 @@ func (s *system) DeleteProvider(ctx context.Context, providerID string) error {
 	if err := s.syncOrderAfterDelete(ctx, s.paths.providersRoot(), s.paths.providerOrderFile()); err != nil {
 		return err
 	}
-	return s.rebuildProviderIndex(ctx)
+	return s.rebuildProviderIndexLocked(ctx)
 }

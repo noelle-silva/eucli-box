@@ -3101,16 +3101,18 @@ func newTestRuntime(t *testing.T, fakes *runtimeFakes, config Config) System {
 	if err != nil {
 		t.Fatalf("NewSystem() error = %v", err)
 	}
+	system.RecoverPersistedSessions(context.Background())
 	return system
 }
 
 func TestNewSystemToleratesAsyncRecoveryFailure(t *testing.T) {
 	fakes := newRuntimeFakes()
-	fakes.storage.listRolesErr = errors.New("角色数据损坏")
+	fakes.storage.listScopesErr = errors.New("作用域数据损坏")
 	system, err := NewSystem(Config{}, fakes.storage, fakes.roles, fakes.provider, fakes.tool, fakes.placeholders)
 	if err != nil {
 		t.Fatalf("NewSystem() error = %v, want nil（恢复失败不阻断启动）", err)
 	}
+	system.RecoverPersistedSessions(context.Background())
 	if system == nil {
 		t.Fatal("NewSystem() = nil")
 	}
@@ -3395,10 +3397,11 @@ type fakeRuntimeStorage struct {
 	toolParallelLimit    types.ToolParallelLimitConfig
 	toolParallelLimitSet bool
 	toolParallelLimitErr error
-	listRolesErr      error
-	messageSaveCount  int
-	saveMessagesErr   error
-	onSaveMessages    func(types.SessionMessageSave)
+	listScopesErr        error
+	loadCount            int
+	messageSaveCount     int
+	saveMessagesErr      error
+	onSaveMessages       func(types.SessionMessageSave)
 }
 
 func newFakeRuntimeStorage() *fakeRuntimeStorage {
@@ -3513,6 +3516,11 @@ func (f *fakeRuntimeStorage) SaveSessionMessages(ctx context.Context, save types
 	session := save.Session
 	key := f.sessionKey(session)
 	merged, ok := f.sessions[key]
+	if save.ExpectedVersion > 0 {
+		if !ok || merged.Version != save.ExpectedVersion {
+			return apperrors.New("fake-storage", "storage.conflict", "session version changed concurrently")
+		}
+	}
 	if !ok {
 		merged = session
 		merged.Messages = nil
@@ -3554,6 +3562,7 @@ func (f *fakeRuntimeStorage) SaveSessionMessages(ctx context.Context, save types
 		validated = fakeUpsertSessionMessage(validated, write.Message)
 	}
 	merged = validated
+	merged.Version++
 	f.sessions[key] = merged
 	return nil
 }
@@ -3734,6 +3743,7 @@ func fakeUpsertSessionMessage(session types.Session, message types.Message) type
 func (f *fakeRuntimeStorage) LoadSession(ctx context.Context, roleID string, sessionID string) (types.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.loadCount++
 	session, ok := f.sessions[roleID+"/"+sessionID]
 	if !ok {
 		return types.Session{}, errors.New("session missing")
@@ -3744,6 +3754,7 @@ func (f *fakeRuntimeStorage) LoadSession(ctx context.Context, roleID string, ses
 func (f *fakeRuntimeStorage) LoadWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) (types.Session, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.loadCount++
 	session, ok := f.sessions["workspaces/"+workspaceID+"/"+roleID+"/"+sessionID]
 	if !ok {
 		return types.Session{}, errors.New("workspace session missing")
@@ -3761,42 +3772,25 @@ func cloneFakeRuntimeSession(session types.Session) types.Session {
 	return session
 }
 
-func (f *fakeRuntimeStorage) ListRoles(ctx context.Context) ([]types.RoleSummary, error) {
+func (f *fakeRuntimeStorage) ListSessionScopes(ctx context.Context) ([]types.SessionScope, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.listRolesErr != nil {
-		return nil, f.listRolesErr
+	if f.listScopesErr != nil {
+		return nil, f.listScopesErr
 	}
-	ids := map[string]struct{}{}
+	seen := map[string]types.SessionScope{}
 	for _, session := range f.sessions {
-		if strings.TrimSpace(session.RoleID) != "" {
-			ids[strings.TrimSpace(session.RoleID)] = struct{}{}
+		roleID := strings.TrimSpace(session.RoleID)
+		workspaceID := strings.TrimSpace(session.WorkspaceID)
+		if roleID == "" {
+			continue
 		}
+		key := workspaceID + "\x00" + roleID
+		seen[key] = types.SessionScope{RoleID: roleID, WorkspaceID: workspaceID}
 	}
-	out := make([]types.RoleSummary, 0, len(ids))
-	for id := range ids {
-		out = append(out, types.RoleSummary{ID: id})
-	}
-	return out, nil
-}
-
-func (f *fakeRuntimeStorage) ListWorkspaces(ctx context.Context) ([]types.WorkspaceSummary, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	ids := map[string]struct{}{}
-	for id := range f.workspaces {
-		if strings.TrimSpace(id) != "" {
-			ids[strings.TrimSpace(id)] = struct{}{}
-		}
-	}
-	for _, session := range f.sessions {
-		if strings.TrimSpace(session.WorkspaceID) != "" {
-			ids[strings.TrimSpace(session.WorkspaceID)] = struct{}{}
-		}
-	}
-	out := make([]types.WorkspaceSummary, 0, len(ids))
-	for id := range ids {
-		out = append(out, types.WorkspaceSummary{ID: id})
+	out := make([]types.SessionScope, 0, len(seen))
+	for _, scope := range seen {
+		out = append(out, scope)
 	}
 	return out, nil
 }
@@ -3821,7 +3815,17 @@ func (f *fakeRuntimeStorage) listSessionSummaries(match func(types.Session) bool
 		if !match(session) {
 			continue
 		}
-		out = append(out, types.SessionSummary{ID: session.ID, RoleID: session.RoleID, WorkspaceID: session.WorkspaceID, Title: session.Title, Status: session.Status, UpdatedAt: session.UpdatedAt, LastActive: session.LastActive})
+		out = append(out, types.SessionSummary{
+			ID:            session.ID,
+			RoleID:        session.RoleID,
+			WorkspaceID:   session.WorkspaceID,
+			Title:         session.Title,
+			Status:        session.Status,
+			Version:       session.Version,
+			UpdatedAt:     session.UpdatedAt,
+			LastActive:    session.LastActive,
+			NeedsRecovery: types.SessionNeedsStartupRecovery(session),
+		})
 	}
 	return out
 }

@@ -181,6 +181,11 @@ func TestSessionCrashRecoveryEndToEndWithRealStorageAndProvider(t *testing.T) {
 			if err != nil {
 				t.Fatalf("agentruntime.NewSystem() error = %v", err)
 			}
+			// 触发就绪后的启动维护链路：增量校验索引 + 按索引精准崩溃自愈。
+			if err := restartedStorage.SyncIndexes(ctx); err != nil {
+				t.Fatalf("restartedStorage.SyncIndexes() error = %v", err)
+			}
+			runtime.RecoverPersistedSessions(ctx)
 
 			// 1. 重启后未发消息前，磁盘事实已经收口。
 			recovered, err := restartedStorage.LoadSession(ctx, "developer", "session-crashed")
@@ -224,20 +229,24 @@ func TestSessionCrashRecoveryEndToEndWithRealStorageAndProvider(t *testing.T) {
 
 			deadline := time.After(5 * time.Second)
 			for {
-				current, getErr := runtime.GetRun(ctx, state.ID)
-				if getErr == nil && (current.Status == types.RunStatusCompleted || current.Status == types.RunStatusFailed || current.Status == types.RunStatusCancelled) {
-					if current.Status != types.RunStatusCompleted {
-						raw, _ := json.Marshal(current)
-						t.Fatalf("run did not complete: %s", string(raw))
-					}
-					break
-				}
 				select {
-				case <-events:
+				case event := <-events:
+					if event.RunID != state.ID {
+						continue
+					}
+					switch event.Type {
+					case "run_completed":
+						goto runFinished
+					case "run_failed", "run_cancelled":
+						current, _ := runtime.GetRun(ctx, state.ID)
+						raw, _ := json.Marshal(current)
+						t.Fatalf("run did not complete (%s): %s", event.Type, string(raw))
+					}
 				case <-deadline:
 					t.Fatal("timed out waiting for post-recovery run to complete")
 				}
 			}
+		runFinished:
 
 			bodyMu.Lock()
 			body := capturedBody

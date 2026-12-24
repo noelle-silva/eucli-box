@@ -1,6 +1,7 @@
 package datastorage
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,7 +33,23 @@ func prepareJSONDerived(ctx context.Context, target string, value any) (string, 
 	return prepareJSONDocument(ctx, target, value, false)
 }
 
+func marshalJSONDocument(value any) ([]byte, error) {
+	payload, err := json.Marshal(value)
+	if err != nil {
+		return nil, storageWriteFailed("failed to marshal json", err)
+	}
+	return append(payload, '\n'), nil
+}
+
 func prepareJSONDocument(ctx context.Context, target string, value any, sync bool) (string, error) {
+	payload, err := marshalJSONDocument(value)
+	if err != nil {
+		return "", err
+	}
+	return prepareJSONBytes(ctx, target, payload, sync)
+}
+
+func prepareJSONBytes(ctx context.Context, target string, payload []byte, sync bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -40,11 +57,6 @@ func prepareJSONDocument(ctx context.Context, target string, value any, sync boo
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", storageWriteFailed("failed to create parent directory", err)
 	}
-	payload, err := json.Marshal(value)
-	if err != nil {
-		return "", storageWriteFailed("failed to marshal json", err)
-	}
-	payload = append(payload, '\n')
 	tmp, err := os.CreateTemp(dir, ".tmp-*.json")
 	if err != nil {
 		return "", storageWriteFailed("failed to create temporary file", err)
@@ -80,6 +92,39 @@ func writeJSON(ctx context.Context, target string, value any) error {
 	}
 	defer func() { _ = os.Remove(temp) }()
 	return commitJSON(temp, target)
+}
+
+// writeJSONDerived 以无 fsync 的原子替换写入派生缓存（索引），避免为可重建缓存支付落盘同步成本。
+func writeJSONDerived(ctx context.Context, target string, value any) error {
+	temp, err := prepareJSONDerived(ctx, target, value)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(temp) }()
+	return commitJSON(temp, target)
+}
+
+// writeJSONDerivedIfChanged 在目标派生索引内容与待写字节完全一致时直接跳过写入。
+func writeJSONDerivedIfChanged(ctx context.Context, target string, value any) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	payload, err := marshalJSONDocument(value)
+	if err != nil {
+		return false, err
+	}
+	if existing, err := os.ReadFile(target); err == nil && bytes.Equal(existing, payload) {
+		return false, nil
+	}
+	temp, err := prepareJSONBytes(ctx, target, payload, false)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = os.Remove(temp) }()
+	if err := commitJSON(temp, target); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 func readFileBytes(ctx context.Context, target string) ([]byte, error) {

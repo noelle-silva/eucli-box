@@ -216,8 +216,10 @@ func run(opts cliOptions) (runErr error) {
 	migrationCompleted = true
 	binding.access.Start(ctx)
 	log.Printf("eucli-box v%s is ready — listening on %s", boxRelease.Version, binding.gateway.Endpoint())
+	stopMaintenance, maintenanceDone := startStartupMaintenance(ctx, storageSystem, systems.runtime)
 
 	<-ctx.Done()
+	stopMaintenance()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	binding.access.Shutdown(shutdownCtx)
@@ -230,7 +232,32 @@ func run(opts cliOptions) (runErr error) {
 	if err := systems.systemPlugins.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown system plugin system: %w", err)
 	}
+	select {
+	case <-maintenanceDone:
+	case <-shutdownCtx.Done():
+		log.Printf("eucli-box: 后台启动维护未在停机预算内收尾：%v", shutdownCtx.Err())
+	}
 	return nil
+}
+
+// startStartupMaintenance 在服务就绪并开放网关后异步执行非关键维护：
+// 先增量校验全领域索引，再按索引精准收口遗留崩溃会话；
+// 返回的 cancel 与 done 供停机路径收口，确保在释放数据目录锁前停止全部后台写入。
+func startStartupMaintenance(parent context.Context, storage datastorage.System, runtime agentruntime.System) (context.CancelFunc, <-chan struct{}) {
+	maintenanceCtx, cancel := context.WithCancel(parent)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if storage != nil {
+			if err := storage.SyncIndexes(maintenanceCtx); err != nil && !errors.Is(err, context.Canceled) {
+				log.Printf("data-storage-system: 后台索引维护未完成（不阻断服务，相关读取会如实报错）：%v", err)
+			}
+		}
+		if maintenanceCtx.Err() == nil && runtime != nil {
+			runtime.RecoverPersistedSessions(maintenanceCtx)
+		}
+	}()
+	return cancel, done
 }
 
 // instanceLayout 汇总本体程序区与数据目录的定位结果。

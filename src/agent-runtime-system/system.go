@@ -24,6 +24,7 @@ type System interface {
 	SaveToolAutoAsyncConfig(ctx context.Context, config types.ToolAutoAsyncConfig) (types.ToolAutoAsyncConfig, error)
 	LoadToolParallelLimitConfig(ctx context.Context) (types.ToolParallelLimitConfig, error)
 	SaveToolParallelLimitConfig(ctx context.Context, config types.ToolParallelLimitConfig) (types.ToolParallelLimitConfig, error)
+	RecoverPersistedSessions(ctx context.Context)
 }
 
 type StorageSystem interface {
@@ -33,8 +34,7 @@ type StorageSystem interface {
 	ReleaseAsyncToolResultClaim(ctx context.Context, session types.Session, taskID string, runID string) error
 	LoadSession(ctx context.Context, roleID string, sessionID string) (types.Session, error)
 	LoadWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) (types.Session, error)
-	ListRoles(ctx context.Context) ([]types.RoleSummary, error)
-	ListWorkspaces(ctx context.Context) ([]types.WorkspaceSummary, error)
+	ListSessionScopes(ctx context.Context) ([]types.SessionScope, error)
 	ListSessions(ctx context.Context, roleID string) ([]types.SessionSummary, error)
 	ListWorkspaceSessions(ctx context.Context, workspaceID string, roleID string) ([]types.SessionSummary, error)
 	SaveSessionMessageAttachment(ctx context.Context, roleID string, sessionID string, attachment types.RunAttachment) (types.MessageAttachment, error)
@@ -169,8 +169,8 @@ func NewSystem(_ Config, storage StorageSystem, roles RoleSystem, providers Prov
 		return nil, runtimeInvalid("placeholder system dependency is required", nil)
 	}
 	runtime := &system{storage: storage, roles: roles, providers: providers, tools: tools, placeholders: placeholders, runs: map[string]*runRecord{}, subscribers: map[*eventSubscriber]struct{}{}, asyncTasks: map[string]types.AsyncToolTask{}, asyncContinuations: map[asyncContinuationKey]struct{}{}, confirmationOutcomes: map[string]types.ToolConfirmationOutcome{}}
-	// 会话崩溃恢复是启动维护动作，不是启动关键：坏数据只记录日志并跳过，不阻断启动。
-	runtime.recoverPersistedSessions(context.Background())
+	// 启动崩溃自愈是非关键维护动作，不再阻塞构造与服务就绪；
+	// 宿主在就绪后经 RecoverPersistedSessions 按索引精准收口，起跑前也会按需即时自愈。
 	return runtime, nil
 }
 

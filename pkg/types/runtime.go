@@ -154,6 +154,8 @@ type SessionMessageSave struct {
 	Deletes       []SessionMessageDelete    `json:"deletes,omitempty"`
 	Conditions    []SessionMessageCondition `json:"conditions,omitempty"`
 	Status        RunStatus                 `json:"status"`
+	// ExpectedVersion 非零时在写锁内执行整会话版本 CAS 校验，防止并发写入覆盖。
+	ExpectedVersion uint64 `json:"expectedVersion,omitempty"`
 }
 
 type SessionMessageWrite struct {
@@ -347,6 +349,9 @@ type SessionSummary struct {
 	// ContextTokens 是该会话已使用的上下文规模：取最后一条带真值的消息，与消息上的
 	// contextTokens 同一口径。0 表示上游从未给过用量，不推算、不估算。
 	ContextTokens int `json:"contextTokens"`
+	// NeedsRecovery 表示落盘会话仍带有依赖宿主进程存活的未决运行态（活动状态、未落定工具部件或未收口异步任务）。
+	// 与其他摘要字段一样是 data.json 的纯投影，供重启自愈按索引精准定位。
+	NeedsRecovery bool `json:"needsRecovery,omitempty"`
 	// Source 是会话所属 scope 的指纹（role:/workspace:）。
 	// 索引条目必须自证来源，错放的索引在读取时会被判为无效并重建。
 	Source string `json:"source,omitempty"`

@@ -16,7 +16,8 @@ const (
 	// sessionIndexSchemaVersion 是会话索引文档的结构版本。
 	// 旧索引（缺字段）一律判为无效并按数据目录重建，开发阶段不做迁移。
 	// v4：摘要新增 contextTokens（会话已使用的上下文规模）。
-	sessionIndexSchemaVersion = 4
+	// v5：摘要新增 needsRecovery（会话是否带有待启动自愈的未决运行态）。
+	sessionIndexSchemaVersion = 5
 	// sessionIndexSort 是索引与列表共用的排序契约：
 	// lastActive 降序，同刻按 id 升序，保证结果与目录枚举顺序无关。
 	sessionIndexSort = "lastActiveDescIdAsc"
@@ -73,6 +74,7 @@ func sessionSummaryFromStored(session types.Session, scope sessionScope) types.S
 		LastActive:         session.LastActive,
 		MessageCount:       len(session.Messages),
 		ContextTokens:      sessionContextTokens(session.Messages),
+		NeedsRecovery:      types.SessionNeedsStartupRecovery(session),
 		Source:             scope.fingerprint(),
 	}
 }
@@ -256,13 +258,103 @@ func scopeSessionIDs(scopeDir string) (map[string]struct{}, error) {
 	return ids, nil
 }
 
-func hasDanglingSummary(summaries []types.SessionSummary, ids map[string]struct{}) bool {
+// scopeIndexMatchesDirectory 校验索引条目与磁盘会话目录是否一致：
+// 既检测悬空条目（索引有、目录无），也检测漏记目录（目录存在 data.json 但索引缺条目）。
+// 正常情况下只需比较内存集合，零额外 stat。
+func scopeIndexMatchesDirectory(scopeDir string, summaries []types.SessionSummary, dirIDs map[string]struct{}) bool {
+	seen := make(map[string]struct{}, len(summaries))
 	for _, summary := range summaries {
-		if _, ok := ids[summary.ID]; !ok {
-			return true
+		if _, exists := dirIDs[summary.ID]; !exists {
+			return false
+		}
+		if _, dup := seen[summary.ID]; dup {
+			return false
+		}
+		seen[summary.ID] = struct{}{}
+	}
+	if len(dirIDs) == len(seen) {
+		return true
+	}
+	for dirID := range dirIDs {
+		if _, ok := seen[dirID]; ok {
+			continue
+		}
+		if dataFileExists(filepath.Join(scopeDir, dirID, "data.json")) {
+			return false
 		}
 	}
-	return false
+	return true
+}
+
+// syncScopeIndex 增量校验单个会话作用域索引：
+// 索引合法且与磁盘会话目录一致时直接跳过（零 data.json 读取、零写入）；
+// 仅在缺失、损坏、脏位、版本不符或目录漂移时加写锁二次确认后再重建。
+func (s *system) syncScopeIndex(ctx context.Context, scope sessionScope, lock *scopeLock) (bool, error) {
+	scopeDir, err := s.sessionScopeDir(scope)
+	if err != nil {
+		return false, err
+	}
+	if s.scopeIndexUpToDate(ctx, scope, scopeDir, lock) {
+		return false, nil
+	}
+	lock.writers.Lock()
+	defer lock.writers.Unlock()
+	if s.scopeIndexUpToDate(ctx, scope, scopeDir, lock) {
+		return false, nil
+	}
+	if _, err := s.rebuildScopeIndexLocked(ctx, scope, lock, true); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *system) scopeIndexUpToDate(ctx context.Context, scope sessionScope, scopeDir string, lock *scopeLock) bool {
+	document, ok := s.readScopeIndex(ctx, scope, lock)
+	if !ok {
+		return false
+	}
+	ids, err := scopeSessionIDs(scopeDir)
+	if err != nil {
+		return false
+	}
+	return scopeIndexMatchesDirectory(scopeDir, document.Sessions, ids)
+}
+
+// ListSessionScopes 返回磁盘上实际存在的全部会话作用域（普通角色与工作区角色），
+// 供启动崩溃自愈按真实存在的作用域精准遍历，避免对空的工作区×角色组合做笛卡尔探测。
+func (s *system) ListSessionScopes(ctx context.Context) ([]types.SessionScope, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, storageReadFailed("scan cancelled", err)
+	}
+	roleIDs, err := scanDirectoryIDs(s.paths.sessionRolesRoot())
+	if err != nil {
+		return nil, err
+	}
+	scopes := make([]types.SessionScope, 0, len(roleIDs))
+	for _, roleID := range roleIDs {
+		scopes = append(scopes, types.SessionScope{RoleID: roleID})
+	}
+	workspaceIDs, err := scanDirectoryIDs(s.paths.sessionWorkspacesRoot())
+	if err != nil {
+		return nil, err
+	}
+	for _, workspaceID := range workspaceIDs {
+		if err := ctx.Err(); err != nil {
+			return nil, storageReadFailed("scan cancelled", err)
+		}
+		workspaceDir, err := s.workspaceDir(workspaceID)
+		if err != nil {
+			return nil, err
+		}
+		wsRoleIDs, err := scanDirectoryIDs(workspaceDir)
+		if err != nil {
+			return nil, err
+		}
+		for _, roleID := range wsRoleIDs {
+			scopes = append(scopes, types.SessionScope{WorkspaceID: workspaceID, RoleID: roleID})
+		}
+	}
+	return scopes, nil
 }
 
 // ensureScopeCatalog 保证 scope 目录存在，并在新 scope 出现时增量登记目录树。
@@ -388,11 +480,9 @@ func upsertFolderID(ids []string, folderID string) []string {
 	return ids
 }
 
-// rebuildSessionIndexes 是全量重建入口（启动维护与显式修复）：
-// 逐 scope 重建索引，再重写目录树根索引。
+// rebuildSessionIndexes 是显式全量重建入口：
+// 逐 scope 重建索引，再仅在目录树根索引写入期间短持 catalogMu。
 func (s *system) rebuildSessionIndexes(ctx context.Context) error {
-	s.catalogMu.Lock()
-	defer s.catalogMu.Unlock()
 	if err := s.rebuildRoleSessionIndexes(ctx); err != nil {
 		return err
 	}
@@ -417,7 +507,7 @@ func (s *system) rebuildRoleSessionIndexes(ctx context.Context) error {
 			return err
 		}
 	}
-	return writeIndex(ctx, filepath.Join(s.paths.sessionRolesRoot(), "index.json"), sessionRoleIndex{Folders: folderIDs(ids)})
+	return s.writeSessionCatalogIndex(ctx, s.paths.sessionRolesRoot(), false)
 }
 
 func (s *system) rebuildWorkspaceSessionIndexes(ctx context.Context) error {
@@ -447,9 +537,153 @@ func (s *system) rebuildWorkspaceSessionIndexes(ctx context.Context) error {
 				return err
 			}
 		}
-		if err := writeIndex(ctx, filepath.Join(workspaceDir, "index.json"), workspaceRoleSessionIndex{Roles: folderIDs(roleIDs)}); err != nil {
+		if err := s.writeWorkspaceRoleCatalogIndex(ctx, workspaceDir, false); err != nil {
 			return err
 		}
 	}
-	return writeIndex(ctx, filepath.Join(s.paths.sessionWorkspacesRoot(), "index.json"), sessionRoleIndex{Folders: folderIDs(workspaceIDs)})
+	return s.writeSessionCatalogIndex(ctx, s.paths.sessionWorkspacesRoot(), false)
+}
+
+// syncSessionIndexes 是启动维护的增量会话索引校验入口：
+// 不跨作用域持 catalogMu，单作用域损坏不阻断其余健康作用域，未变化的作用域零重扫、零写入。
+func (s *system) syncSessionIndexes(ctx context.Context) (int, int, error) {
+	var errs []error
+	checked := 0
+	rebuilt := 0
+
+	roleChecked, roleRebuilt, roleErr := s.syncRoleSessionIndexes(ctx)
+	checked += roleChecked
+	rebuilt += roleRebuilt
+	if roleErr != nil {
+		errs = append(errs, roleErr)
+		if ctx.Err() != nil {
+			return checked, rebuilt, errors.Join(errs...)
+		}
+	}
+
+	wsChecked, wsRebuilt, wsErr := s.syncWorkspaceSessionIndexes(ctx)
+	checked += wsChecked
+	rebuilt += wsRebuilt
+	if wsErr != nil {
+		errs = append(errs, wsErr)
+	}
+	return checked, rebuilt, errors.Join(errs...)
+}
+
+func (s *system) syncRoleSessionIndexes(ctx context.Context) (int, int, error) {
+	ids, err := scanDirectoryIDs(s.paths.sessionRolesRoot())
+	if err != nil {
+		return 0, 0, err
+	}
+	var errs []error
+	checked := 0
+	rebuilt := 0
+	for _, roleID := range ids {
+		if err := ctx.Err(); err != nil {
+			return checked, rebuilt, errors.Join(append(errs, err)...)
+		}
+		didRebuild, scopeErr := s.syncSingleScope(ctx, roleSessionScope(roleID))
+		checked++
+		if scopeErr != nil {
+			errs = append(errs, scopeErr)
+			continue
+		}
+		if didRebuild {
+			rebuilt++
+		}
+	}
+	if err := s.writeSessionCatalogIndex(ctx, s.paths.sessionRolesRoot(), true); err != nil {
+		errs = append(errs, err)
+	}
+	return checked, rebuilt, errors.Join(errs...)
+}
+
+func (s *system) syncWorkspaceSessionIndexes(ctx context.Context) (int, int, error) {
+	workspaceIDs, err := scanDirectoryIDs(s.paths.sessionWorkspacesRoot())
+	if err != nil {
+		return 0, 0, err
+	}
+	var errs []error
+	checked := 0
+	rebuilt := 0
+	for _, workspaceID := range workspaceIDs {
+		if err := ctx.Err(); err != nil {
+			return checked, rebuilt, errors.Join(append(errs, err)...)
+		}
+		workspaceDir, err := s.workspaceDir(workspaceID)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		roleIDs, err := scanDirectoryIDs(workspaceDir)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, roleID := range roleIDs {
+			if err := ctx.Err(); err != nil {
+				return checked, rebuilt, errors.Join(append(errs, err)...)
+			}
+			didRebuild, scopeErr := s.syncSingleScope(ctx, workspaceSessionScope(workspaceID, roleID))
+			checked++
+			if scopeErr != nil {
+				errs = append(errs, scopeErr)
+				continue
+			}
+			if didRebuild {
+				rebuilt++
+			}
+		}
+		if err := s.writeWorkspaceRoleCatalogIndex(ctx, workspaceDir, true); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if err := s.writeSessionCatalogIndex(ctx, s.paths.sessionWorkspacesRoot(), true); err != nil {
+		errs = append(errs, err)
+	}
+	return checked, rebuilt, errors.Join(errs...)
+}
+
+func (s *system) syncSingleScope(ctx context.Context, rawScope sessionScope) (bool, error) {
+	scope, err := cleanSessionScope(rawScope)
+	if err != nil {
+		return false, err
+	}
+	lock, err := s.scopeLock(scope)
+	if err != nil {
+		return false, err
+	}
+	return s.syncScopeIndex(ctx, scope, lock)
+}
+
+func (s *system) writeSessionCatalogIndex(ctx context.Context, root string, onlyIfChanged bool) error {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	ids, err := scanDirectoryIDs(root)
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(root, "index.json")
+	value := sessionRoleIndex{Folders: folderIDs(ids)}
+	if onlyIfChanged {
+		_, err = writeIndexIfChanged(ctx, target, value)
+		return err
+	}
+	return writeIndex(ctx, target, value)
+}
+
+func (s *system) writeWorkspaceRoleCatalogIndex(ctx context.Context, workspaceDir string, onlyIfChanged bool) error {
+	s.catalogMu.Lock()
+	defer s.catalogMu.Unlock()
+	roleIDs, err := scanDirectoryIDs(workspaceDir)
+	if err != nil {
+		return err
+	}
+	target := filepath.Join(workspaceDir, "index.json")
+	value := workspaceRoleSessionIndex{Roles: folderIDs(roleIDs)}
+	if onlyIfChanged {
+		_, err = writeIndexIfChanged(ctx, target, value)
+		return err
+	}
+	return writeIndex(ctx, target, value)
 }

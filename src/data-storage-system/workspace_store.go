@@ -145,7 +145,7 @@ func (s *system) ReorderWorkspaces(ctx context.Context, workspaceIDs []string) e
 	if err := s.reorderObjects(ctx, s.paths.workspacesRoot(), s.paths.workspaceOrderFile(), workspaceIDs); err != nil {
 		return err
 	}
-	return s.rebuildWorkspaceIndex(ctx)
+	return s.rebuildWorkspaceIndexLocked(ctx)
 }
 
 func (s *system) DeleteWorkspace(ctx context.Context, workspaceID string) error {
@@ -162,10 +162,16 @@ func (s *system) DeleteWorkspace(ctx context.Context, workspaceID string) error 
 	if err := s.syncOrderAfterDelete(ctx, s.paths.workspacesRoot(), s.paths.workspaceOrderFile()); err != nil {
 		return err
 	}
-	return s.rebuildWorkspaceIndex(ctx)
+	return s.rebuildWorkspaceIndexLocked(ctx)
 }
 
 func (s *system) rebuildWorkspaceIndex(ctx context.Context) error {
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
+	return s.rebuildWorkspaceIndexLocked(ctx)
+}
+
+func (s *system) rebuildWorkspaceIndexLocked(ctx context.Context) error {
 	workspaces, err := s.ListWorkspaces(ctx)
 	if err != nil {
 		return err

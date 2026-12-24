@@ -229,20 +229,24 @@ func TestSessionCrashRecoveryEndToEndWithRealStorageAndProvider(t *testing.T) {
 
 			deadline := time.After(5 * time.Second)
 			for {
-				current, getErr := runtime.GetRun(ctx, state.ID)
-				if getErr == nil && (current.Status == types.RunStatusCompleted || current.Status == types.RunStatusFailed || current.Status == types.RunStatusCancelled) {
-					if current.Status != types.RunStatusCompleted {
-						raw, _ := json.Marshal(current)
-						t.Fatalf("run did not complete: %s", string(raw))
-					}
-					break
-				}
 				select {
-				case <-events:
+				case event := <-events:
+					if event.RunID != state.ID {
+						continue
+					}
+					switch event.Type {
+					case "run_completed":
+						goto runFinished
+					case "run_failed", "run_cancelled":
+						current, _ := runtime.GetRun(ctx, state.ID)
+						raw, _ := json.Marshal(current)
+						t.Fatalf("run did not complete (%s): %s", event.Type, string(raw))
+					}
 				case <-deadline:
 					t.Fatal("timed out waiting for post-recovery run to complete")
 				}
 			}
+		runFinished:
 
 			bodyMu.Lock()
 			body := capturedBody

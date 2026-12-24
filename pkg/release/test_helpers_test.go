@@ -19,7 +19,7 @@ func testPlatformToolBinaryPath(id string) string {
 	return filepath.ToSlash(filepath.Join("binary", runtime.GOOS+"-"+runtime.GOARCH, binaryName))
 }
 
-const testOfficialSource = "https://github.com/noelle-silva/eucli-box-ai-tools"
+const testOfficialSource = "https://github.com/eucli-projects/eucli-box-ai-tools"
 
 var testCompatibility = types.EucliBoxCompatibility{MinimumVersion: "0.1.0", MaximumVersionExclusive: "0.2.0"}
 
@@ -141,7 +141,7 @@ func productForTestTool(id string, version string) types.ReleaseProductRecord {
 		Platform:       types.ReleasePlatformWindowsX64,
 		OfficialSource: testOfficialSource,
 		Compatibility:  &testCompatibility,
-		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/noelle-silva/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
+		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/eucli-projects/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
 	}
 }
 
@@ -207,7 +207,7 @@ func manifestForArchive(t *testing.T, id string, version string, archivePath str
 		TagName:        id + "/v" + version,
 		OfficialSource: testOfficialSource,
 		Compatibility:  &testCompatibility,
-		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/noelle-silva/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
+		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/eucli-projects/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
 		Archive:        types.ReleaseFileRecord{Name: filepath.Base(archivePath), Size: info.Size(), SHA256: SHA256(payload)},
 		Files:          files,
 	}

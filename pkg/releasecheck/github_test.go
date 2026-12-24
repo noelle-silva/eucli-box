@@ -71,10 +71,10 @@ func TestPackageSourceRejectsInvalidCandidate(t *testing.T) {
 		Artifact:         types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "demo"},
 		Version:          "0.1.0",
 		SourceRevision:   "0123456789abcdef0123456789abcdef01234567",
-		SourceRepository: "https://github.com/noelle-silva/eucli-box",
+		SourceRepository: "https://github.com/eucli-projects/eucli-box",
 		Compatibility:    &compatibility,
-		Source:           types.ReleaseSourceRef{Name: types.ReleaseSourceOfficialName, Kind: types.ReleaseSourceKindGithub, Repository: "https://github.com/noelle-silva/eucli-box-series-release", Ref: "main"},
-		ArchiveURL:       "https://github.com/noelle-silva/eucli-tool-demo/releases/download/v0.1.0/tool-demo_0.1.0_windows-x64.zip",
+		Source:           types.ReleaseSourceRef{Name: types.ReleaseSourceOfficialName, Kind: types.ReleaseSourceKindGithub, Repository: "https://github.com/eucli-projects/eucli-box-series-release", Ref: "main"},
+		ArchiveURL:       "https://github.com/eucli-projects/eucli-tool-demo/releases/download/v0.1.0/tool-demo_0.1.0_windows-x64.zip",
 		SizeBytes:        123,
 		SHA256:           release.SHA256([]byte("archive")),
 	}

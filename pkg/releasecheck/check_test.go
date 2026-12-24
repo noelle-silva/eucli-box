@@ -52,18 +52,18 @@ func TestUnifiedIndexFiltersKindAndPropagatesCrossRepoMetadata(t *testing.T) {
 	fixture.addIndexVersionWithMeta(
 		types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "context7"},
 		"0.2.0",
-		"https://github.com/noelle-silva/eucli-tool-context7",
-		"https://github.com/noelle-silva/eucli-tool-context7/releases/tag/v0.2.0",
+		"https://github.com/eucli-projects/eucli-tool-context7",
+		"https://github.com/eucli-projects/eucli-tool-context7/releases/tag/v0.2.0",
 		"v0.2.0",
-		"https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip",
+		"https://github.com/eucli-projects/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip",
 	)
 	fixture.addIndexVersionWithMeta(
 		types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindPlugin, ID: "time-plugin"},
 		"0.1.0",
-		"https://github.com/noelle-silva/eucli-plugin-time",
+		"https://github.com/eucli-projects/eucli-plugin-time",
 		"",
 		"v0.1.0",
-		"https://github.com/noelle-silva/eucli-plugin-time/releases/download/v0.1.0/plugin-time-plugin_0.1.0_windows-x64.zip",
+		"https://github.com/eucli-projects/eucli-plugin-time/releases/download/v0.1.0/plugin-time-plugin_0.1.0_windows-x64.zip",
 	)
 	fixture.addFutureArtifact("agent", "coder-agent", "1.0.0")
 
@@ -76,13 +76,13 @@ func TestUnifiedIndexFiltersKindAndPropagatesCrossRepoMetadata(t *testing.T) {
 		t.Fatalf("tools = %#v", tools)
 	}
 	gotTool := tools[0].Candidate
-	if gotTool.SourceRepository != "https://github.com/noelle-silva/eucli-tool-context7" {
+	if gotTool.SourceRepository != "https://github.com/eucli-projects/eucli-tool-context7" {
 		t.Fatalf("tool SourceRepository = %q", gotTool.SourceRepository)
 	}
-	if gotTool.ReleaseURL != "https://github.com/noelle-silva/eucli-tool-context7/releases/tag/v0.2.0" {
+	if gotTool.ReleaseURL != "https://github.com/eucli-projects/eucli-tool-context7/releases/tag/v0.2.0" {
 		t.Fatalf("tool ReleaseURL = %q", gotTool.ReleaseURL)
 	}
-	if gotTool.ArchiveURL != "https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip" {
+	if gotTool.ArchiveURL != "https://github.com/eucli-projects/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip" {
 		t.Fatalf("tool ArchiveURL = %q", gotTool.ArchiveURL)
 	}
 
@@ -90,10 +90,10 @@ func TestUnifiedIndexFiltersKindAndPropagatesCrossRepoMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LatestCandidate(plugin) error = %v", err)
 	}
-	if plugin.SourceRepository != "https://github.com/noelle-silva/eucli-plugin-time" {
+	if plugin.SourceRepository != "https://github.com/eucli-projects/eucli-plugin-time" {
 		t.Fatalf("plugin SourceRepository = %q", plugin.SourceRepository)
 	}
-	wantDerivedReleaseURL := "https://github.com/noelle-silva/eucli-plugin-time/releases/tag/v0.1.0"
+	wantDerivedReleaseURL := "https://github.com/eucli-projects/eucli-plugin-time/releases/tag/v0.1.0"
 	if plugin.ReleaseURL != wantDerivedReleaseURL {
 		t.Fatalf("plugin ReleaseURL = %q, want %q", plugin.ReleaseURL, wantDerivedReleaseURL)
 	}
@@ -104,10 +104,10 @@ func TestDownloadBaseRewritesGitHubPackageURLForLocalMock(t *testing.T) {
 	fixture.addIndexVersionWithMeta(
 		types.ReleaseArtifactIdentity{Kind: types.ReleaseArtifactKindTool, ID: "context7"},
 		"0.2.0",
-		"https://github.com/noelle-silva/eucli-tool-context7",
+		"https://github.com/eucli-projects/eucli-tool-context7",
 		"",
 		"v0.2.0",
-		"https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip",
+		"https://github.com/eucli-projects/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip",
 	)
 	checker, err := New(Config{
 		Client:       fixture.server.Client(),
@@ -121,7 +121,7 @@ func TestDownloadBaseRewritesGitHubPackageURLForLocalMock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LatestCandidate() error = %v", err)
 	}
-	wantURL := fixture.server.URL + "/noelle-silva/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip"
+	wantURL := fixture.server.URL + "/eucli-projects/eucli-tool-context7/releases/download/v0.2.0/tool-context7_0.2.0_windows-x64.zip"
 	if candidate.ArchiveURL != wantURL {
 		t.Fatalf("ArchiveURL = %q, want %q", candidate.ArchiveURL, wantURL)
 	}
@@ -224,7 +224,7 @@ func (f *githubFixture) addIndexVersion(identity types.ReleaseArtifactIdentity, 
 	if err != nil {
 		f.t.Fatalf("ArchiveName error = %v", err)
 	}
-	packageURL := "https://github.com/noelle-silva/eucli-box-series-release/releases/download/" + url.PathEscape(tag) + "/" + fileName
+	packageURL := "https://github.com/eucli-projects/eucli-box-series-release/releases/download/" + url.PathEscape(tag) + "/" + fileName
 	f.addIndexVersionWithMeta(identity, version, "", "", tag, packageURL)
 }
 
@@ -283,7 +283,7 @@ func (f *githubFixture) addFutureArtifact(kind string, id string, version string
 	f.index.Artifacts = append(f.index.Artifacts, releasecatalog.IndexArtifact{
 		Kind:             kind,
 		ID:               id,
-		SourceRepository: "https://github.com/noelle-silva/eucli-" + kind + "-" + id,
+		SourceRepository: "https://github.com/eucli-projects/eucli-" + kind + "-" + id,
 		Versions: []releasecatalog.IndexVersion{{
 			Version:        version,
 			PublishedAt:    f.now,
@@ -294,7 +294,7 @@ func (f *githubFixture) addFutureArtifact(kind string, id string, version string
 				FileName:   id + "_" + version + ".tar.gz",
 				SizeBytes:  64,
 				SHA256:     release.SHA256([]byte("future-archive")),
-				URL:        "https://github.com/noelle-silva/eucli-" + kind + "-" + id + "/releases/download/v" + version + "/" + id + "_" + version + ".tar.gz",
+				URL:        "https://github.com/eucli-projects/eucli-" + kind + "-" + id + "/releases/download/v" + version + "/" + id + "_" + version + ".tar.gz",
 			}},
 		}},
 	})
@@ -320,8 +320,8 @@ func (f *githubFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 func repositoryForIndexPath(path string) string {
-	if strings.Contains(path, "/noelle-silva/eucli-box-series-release/") {
-		return "noelle-silva/eucli-box-series-release"
+	if strings.Contains(path, "/eucli-projects/eucli-box-series-release/") {
+		return "eucli-projects/eucli-box-series-release"
 	}
 	return ""
 }

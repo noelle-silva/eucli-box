@@ -55,9 +55,9 @@ func testReleaseManifest() types.ReleaseManifest {
 		Version:        "0.1.0",
 		Platform:       types.ReleasePlatformWindowsX64,
 		TagName:        "demo/v0.1.0",
-		OfficialSource: "https://github.com/noelle-silva/eucli-box-ai-tools",
+		OfficialSource: "https://github.com/eucli-projects/eucli-box-ai-tools",
 		Compatibility:  &compatibility,
-		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/noelle-silva/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
+		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/eucli-projects/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
 		Archive:        types.ReleaseFileRecord{Name: "tool.zip", Size: 7, SHA256: SHA256([]byte("archive"))},
 		Files:          []types.ReleaseFileRecord{{Name: "release-product.json", Size: 2, SHA256: SHA256([]byte("{}"))}},
 	}

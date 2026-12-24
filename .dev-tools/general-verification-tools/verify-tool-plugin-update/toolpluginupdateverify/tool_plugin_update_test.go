@@ -80,7 +80,7 @@ func (f *toolPluginUpdateServer) client() *http.Client { return f.server.Client(
 func indexSource(kind string) (owner string, name string, err error) {
 	switch kind {
 	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin:
-		return "noelle-silva", "eucli-box-series-release", nil
+		return "eucli-projects", "eucli-box-series-release", nil
 	default:
 		return "", "", fmt.Errorf("未知发布物类别 %q", kind)
 	}
@@ -468,7 +468,7 @@ func addProductRecord(t *testing.T, payload map[string][]byte, kind string, id s
 		Platform:       types.ReleasePlatformWindowsX64,
 		OfficialSource: officialSourceForKind(kind),
 		Compatibility:  compatibility,
-		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/noelle-silva/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
+		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/eucli-projects/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
 	}
 	productJSON, err := json.MarshalIndent(product, "", "  ")
 	if err != nil {
@@ -481,9 +481,9 @@ func addProductRecord(t *testing.T, payload map[string][]byte, kind string, id s
 func officialSourceForKind(kind string) string {
 	switch kind {
 	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin:
-		return "https://github.com/noelle-silva/eucli-box-series-release"
+		return "https://github.com/eucli-projects/eucli-box-series-release"
 	default:
-		return "https://github.com/noelle-silva/eucli-box"
+		return "https://github.com/eucli-projects/eucli-box"
 	}
 }
 
@@ -501,7 +501,7 @@ func toolManifestWithFiles(id string, version string, archiveBytes []byte, compa
 		TagName:        id + "/v" + version,
 		OfficialSource: officialSourceForKind(types.ReleaseArtifactKindTool),
 		Compatibility:  compatibility,
-		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/noelle-silva/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
+		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/eucli-projects/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
 		Archive:        types.ReleaseFileRecord{Name: archiveName, Size: int64(len(archiveBytes)), SHA256: release.SHA256(archiveBytes)},
 		Files:          files,
 	}
@@ -517,7 +517,7 @@ func pluginManifest(id string, version string, archiveBytes []byte, compatibilit
 		TagName:        id + "/v" + version,
 		OfficialSource: officialSourceForKind(types.ReleaseArtifactKindPlugin),
 		Compatibility:  compatibility,
-		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/noelle-silva/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
+		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/eucli-projects/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
 		Archive:        types.ReleaseFileRecord{Name: archiveName, Size: int64(len(archiveBytes)), SHA256: release.SHA256(archiveBytes)},
 		Files:          filesFromZip(archiveBytes),
 	}

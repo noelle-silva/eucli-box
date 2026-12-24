@@ -99,11 +99,13 @@ func TestRelayToolConfirmationWithoutBridgeFails(t *testing.T) {
 	}
 }
 
-// TestRelayToolConfirmationRequiresGrant 验证转呈确认是索取类能力：未授权一律拦截。
+// TestRelayToolConfirmationRequiresGrant 验证用户显式关闭该能力时一律拦截。
 func TestRelayToolConfirmationRequiresGrant(t *testing.T) {
 	storage := newFakeToolStorage()
 	tool := capabilityTestConfirmationTool()
-	tool.CapabilityGrants = nil
+	tool.CapabilityGrants = map[string]bool{
+		types.ToolCapabilityGrantKey(types.ToolCapabilityToolConfirmation, types.ToolCapabilityAccessWrite): false,
+	}
 	bridge := &fakeConfirmationBridge{}
 	session := newCapabilitySession(capabilityTestPlan(storage, tool), storage, nil, bridge)
 

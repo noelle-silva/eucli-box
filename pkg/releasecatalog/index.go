@@ -52,7 +52,10 @@ type IndexVersion struct {
 	SourceRevision string                       `json:"sourceRevision"`
 	DataVersion    string                       `json:"dataVersion,omitempty"`
 	Compatibility  *types.EucliBoxCompatibility `json:"compatibility,omitempty"`
-	ReleaseNotes   string                       `json:"releaseNotes,omitempty"`
+	// Capabilities 是工具在统一版本索引中声明的宿主能力清单（可选，兼容旧版索引）：
+	// nil 表示旧版索引未提供能力声明；非 nil（含空切片）表示索引明确声明了该版本的完整能力集合。
+	Capabilities *[]types.ToolCapability `json:"capabilities,omitempty"`
+	ReleaseNotes string                  `json:"releaseNotes,omitempty"`
 	ReleaseURL     string                       `json:"releaseUrl,omitempty"`
 	Packages       []IndexPackage               `json:"packages"`
 }
@@ -356,19 +359,41 @@ func ValidateSourceAddress(value string) error {
 
 func validateIndexVersionFacts(kind string, version IndexVersion) error {
 	switch kind {
-	case types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin:
-		if version.Compatibility == nil {
-			return fmt.Errorf("工具和插件必须声明业务端适用范围")
+	case types.ReleaseArtifactKindTool:
+		if err := validateToolPluginCommonFacts(version); err != nil {
+			return err
 		}
-		if err := release.ValidateEucliBoxCompatibility(*version.Compatibility); err != nil {
-			return fmt.Errorf("业务端适用范围无效：%w", err)
+		if version.Capabilities != nil {
+			if types.HasDeclaredCapabilityGrantFlags(*version.Capabilities) {
+				return fmt.Errorf("工具能力声明不能包含宿主派生字段")
+			}
+			if err := types.ValidateToolCapabilities(*version.Capabilities); err != nil {
+				return fmt.Errorf("工具能力声明无效：%w", err)
+			}
 		}
-		if strings.TrimSpace(version.DataVersion) != "" {
-			return fmt.Errorf("工具和插件不能声明业务端目标数据版本")
+	case types.ReleaseArtifactKindPlugin:
+		if err := validateToolPluginCommonFacts(version); err != nil {
+			return err
+		}
+		if version.Capabilities != nil {
+			return fmt.Errorf("系统插件不能在版本索引中声明 AI 工具能力")
 		}
 	default:
 		// 未来新增的发布物类别由对应消费方自行校验其专有事实，索引解析层放行。
 		return nil
+	}
+	return nil
+}
+
+func validateToolPluginCommonFacts(version IndexVersion) error {
+	if version.Compatibility == nil {
+		return fmt.Errorf("工具和插件必须声明业务端适用范围")
+	}
+	if err := release.ValidateEucliBoxCompatibility(*version.Compatibility); err != nil {
+		return fmt.Errorf("业务端适用范围无效：%w", err)
+	}
+	if strings.TrimSpace(version.DataVersion) != "" {
+		return fmt.Errorf("工具和插件不能声明业务端目标数据版本")
 	}
 	return nil
 }

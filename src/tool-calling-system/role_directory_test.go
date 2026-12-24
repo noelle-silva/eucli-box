@@ -105,26 +105,28 @@ func TestRoleDirectorySkipsVanishedRole(t *testing.T) {
 	}
 }
 
-// TestRoleDirectoryRequiresGrant 验证名册是索取类能力：未授权一律拦截。
+// TestRoleDirectoryRequiresGrant 验证用户显式关闭名册能力后一律拦截。
 func TestRoleDirectoryRequiresGrant(t *testing.T) {
 	storage := directoryStorage(t)
 	tool := capabilityTestDirectoryTool()
-	tool.CapabilityGrants = nil
+	tool.CapabilityGrants = map[string]bool{
+		types.ToolCapabilityGrantKey(types.ToolCapabilityRoleDirectory, types.ToolCapabilityAccessRead): false,
+	}
 	session := newCapabilitySession(capabilityTestPlan(storage, tool), storage, nil, nil)
 
 	result := session.handle(context.Background(), roleDirectoryRequest(t, types.ToolRoleDirectoryRequest{}))
 	if result.Status != toolcontrol.CapabilityStatusDenied {
-		t.Fatalf("role directory must require a grant, got %#v", result)
+		t.Fatalf("disabled role directory must be denied, got %#v", result)
 	}
 }
 
-// TestWorkspaceIdentityNeedsNoGrant 验证工作区标识是注入类能力：
-// 它随执行主动提供，不存在可授权的开关。
-func TestWorkspaceIdentityNeedsNoGrant(t *testing.T) {
-	if types.ToolCapabilityGrantRequired(types.ToolCapabilityWorkspaceIdentity, types.ToolCapabilityAccessRead) {
-		t.Fatal("workspace identity must not require a user grant")
+// TestWorkspaceIdentityAndRoleDirectoryShareUniformPermissionLayer 验证注入类能力与索取类能力
+// 均纳入同一权限层开关管理，不再做特殊豁免。
+func TestWorkspaceIdentityAndRoleDirectoryShareUniformPermissionLayer(t *testing.T) {
+	if !types.ToolCapabilityGrantRequired(types.ToolCapabilityWorkspaceIdentity, types.ToolCapabilityAccessRead) {
+		t.Fatal("workspace identity must be governed by the uniform permission layer")
 	}
 	if !types.ToolCapabilityGrantRequired(types.ToolCapabilityRoleDirectory, types.ToolCapabilityAccessRead) {
-		t.Fatal("role directory must require a user grant")
+		t.Fatal("role directory must be governed by the uniform permission layer")
 	}
 }

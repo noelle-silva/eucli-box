@@ -34,6 +34,7 @@ import (
 	aiassist "eucli-box/src/ai-assist-system"
 	apirelay "eucli-box/src/api-relay-system"
 	datamigration "eucli-box/src/data-migration-system"
+	boxmigrations "eucli-box/src/data-migration-system/migrations"
 	datastorage "eucli-box/src/data-storage-system"
 	gateway "eucli-box/src/gateway-system"
 	modelprovider "eucli-box/src/model-provider-system"
@@ -155,6 +156,9 @@ func run(opts cliOptions) (runErr error) {
 		}
 	}()
 
+	if err := boxmigrations.RegisterAll(); err != nil {
+		return fmt.Errorf("登记正式数据迁移步骤失败：%w", err)
+	}
 	migrationSession, err := datamigration.Prepare(ctx, layout.dataDir, boxRelease.DataVersion)
 	if err != nil {
 		return fmt.Errorf("数据迁移准备失败：%w", err)

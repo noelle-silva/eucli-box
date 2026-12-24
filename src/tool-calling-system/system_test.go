@@ -749,6 +749,7 @@ func (f *fakeToolStorage) SaveToolUserSettings(ctx context.Context, toolID strin
 	}
 	tool.UserConfig = settings.UserConfig
 	tool.PromptDescriptionOverride = settings.PromptDescriptionOverride
+	tool.CapabilityGrants = types.ResolveToolCapabilityGrants(tool.Capabilities, types.ToolCapabilityGrantsFromDisabled(types.ExtractDisabledToolCapabilities(settings.CapabilityGrants)))
 	f.tools[toolID] = tool
 	return tool, nil
 }
@@ -767,6 +768,20 @@ func (f *fakeToolStorage) LoadWorkspace(ctx context.Context, workspaceID string)
 		return types.Workspace{}, errors.New("workspace missing")
 	}
 	return workspace, nil
+}
+
+func (f *fakeToolStorage) ListWorkspaces(ctx context.Context) ([]types.WorkspaceSummary, error) {
+	ids := make([]string, 0, len(f.workspaces))
+	for id := range f.workspaces {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]types.WorkspaceSummary, 0, len(ids))
+	for _, id := range ids {
+		workspace := f.workspaces[id]
+		out = append(out, types.WorkspaceSummary{ID: workspace.ID, Name: workspace.Name, UpdatedAt: workspace.UpdatedAt})
+	}
+	return out, nil
 }
 
 func (f *fakeToolStorage) LoadToolWorkDirectoryConfig(ctx context.Context) (types.ToolWorkDirectoryConfig, error) {
@@ -822,6 +837,38 @@ func (f *fakeToolStorage) LoadWorkspaceSession(ctx context.Context, workspaceID 
 		return types.Session{}, errors.New("session missing")
 	}
 	return session, nil
+}
+
+func (f *fakeToolStorage) ListSessions(ctx context.Context, roleID string) ([]types.SessionSummary, error) {
+	return f.listSessionsFiltered("", roleID), nil
+}
+
+func (f *fakeToolStorage) ListWorkspaceSessions(ctx context.Context, workspaceID string, roleID string) ([]types.SessionSummary, error) {
+	return f.listSessionsFiltered(workspaceID, roleID), nil
+}
+
+func (f *fakeToolStorage) listSessionsFiltered(workspaceID string, roleID string) []types.SessionSummary {
+	ids := make([]string, 0, len(f.sessions))
+	for id := range f.sessions {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	out := make([]types.SessionSummary, 0)
+	for _, id := range ids {
+		session := f.sessions[id]
+		if session.WorkspaceID != workspaceID || session.RoleID != roleID {
+			continue
+		}
+		out = append(out, types.SessionSummary{
+			ID:           session.ID,
+			RoleID:       session.RoleID,
+			WorkspaceID:  session.WorkspaceID,
+			Title:        session.Title,
+			MessageCount: len(session.Messages),
+			UpdatedAt:    session.UpdatedAt,
+		})
+	}
+	return out
 }
 
 func (f *fakeToolStorage) UpdateSessionToolAuthorization(ctx context.Context, roleID string, sessionID string, toolID string, authorized bool) (types.Session, error) {

@@ -30,10 +30,8 @@ func (s *system) SaveTool(ctx context.Context, tool types.ToolDefinition) error 
 	tool.StatusMessage = ""
 	// 配置区文件是运行时读取视图，不得随工具定义落盘。
 	tool.ConfigFiles = nil
-	// 能力列表的授权要求是宿主派生的运行时视图，不得随定义落盘。
-	for index := range tool.Capabilities {
-		tool.Capabilities[index].GrantRequired = false
-	}
+	// 能力列表的宿主派生视图字段不得随定义落盘。
+	tool.Capabilities = types.StripToolCapabilityViewFields(tool.Capabilities)
 	target, err := s.paths.toolBodyDefinitionFile(tool.ID)
 	if err != nil {
 		return err
@@ -71,7 +69,7 @@ func (s *system) LoadTool(ctx context.Context, toolID string) (types.ToolDefinit
 	tool.DataDirectory = dataDirectory
 	tool.UserConfig = copyToolMap(settings.UserConfig)
 	tool.PromptDescriptionOverride = settings.PromptDescriptionOverride
-	tool.CapabilityGrants = copyToolCapabilityGrants(settings.CapabilityGrants)
+	tool.CapabilityGrants = types.ResolveToolCapabilityGrants(tool.Capabilities, settings.CapabilityGrants)
 	if settings.UpdatedAt.After(tool.UpdatedAt) {
 		tool.UpdatedAt = settings.UpdatedAt
 	}
@@ -221,19 +219,17 @@ func (s *system) SaveToolUserSettings(ctx context.Context, toolID string, settin
 	if err := s.applyToolConfigFileWrites(ctx, id, settings.ConfigFiles); err != nil {
 		return types.ToolDefinition{}, err
 	}
-	settings.ConfigFiles = nil
-	if settings.UserConfig == nil {
-		settings.UserConfig = map[string]any{}
+	record := toolUserSettingsRecord{
+		UserConfig:                copyToolMap(settings.UserConfig),
+		PromptDescriptionOverride: strings.TrimSpace(settings.PromptDescriptionOverride),
+		DisabledCapabilities:      types.ExtractDisabledToolCapabilities(settings.CapabilityGrants),
+		UpdatedAt:                 time.Now().UTC(),
 	}
-	settings.UserConfig = copyToolMap(settings.UserConfig)
-	settings.PromptDescriptionOverride = strings.TrimSpace(settings.PromptDescriptionOverride)
-	settings.CapabilityGrants = copyToolCapabilityGrants(settings.CapabilityGrants)
-	settings.UpdatedAt = time.Now().UTC()
 	target, err := s.paths.toolUserSettingsFile(id)
 	if err != nil {
 		return types.ToolDefinition{}, err
 	}
-	if err := writeJSON(ctx, target, settings); err != nil {
+	if err := writeJSON(ctx, target, record); err != nil {
 		return types.ToolDefinition{}, err
 	}
 	if err := s.rebuildToolIndex(ctx); err != nil {
@@ -319,42 +315,33 @@ func (s *system) loadManagedToolDefinition(ctx context.Context, toolID string) (
 	return tool, nil
 }
 
+// toolUserSettingsRecord 是 v1.1.0 落盘格式（tool-data/<id>/settings.json）：
+// 仅记录用户显式关闭的能力清单，未列出的已声明能力一律默认开启；不掺杂旧版正向授权字段。
+type toolUserSettingsRecord struct {
+	UserConfig                map[string]any `json:"userConfig"`
+	PromptDescriptionOverride string         `json:"promptDescriptionOverride,omitempty"`
+	DisabledCapabilities      []string       `json:"disabledCapabilities,omitempty"`
+	UpdatedAt                 time.Time      `json:"updatedAt,omitempty"`
+}
+
 func (s *system) loadToolUserSettings(ctx context.Context, toolID string) (types.ToolUserSettings, error) {
 	target, err := s.paths.toolUserSettingsFile(toolID)
 	if err != nil {
 		return types.ToolUserSettings{}, err
 	}
-	settings, err := readJSON[types.ToolUserSettings](ctx, target)
+	record, err := readJSON[toolUserSettingsRecord](ctx, target)
 	if errors.Is(err, os.ErrNotExist) {
 		return types.ToolUserSettings{UserConfig: map[string]any{}}, nil
 	}
 	if err != nil {
 		return types.ToolUserSettings{}, err
 	}
-	settings.UserConfig = copyToolMap(settings.UserConfig)
-	settings.PromptDescriptionOverride = strings.TrimSpace(settings.PromptDescriptionOverride)
-	settings.CapabilityGrants = copyToolCapabilityGrants(settings.CapabilityGrants)
-	return settings, nil
-}
-
-// copyToolCapabilityGrants 归一化能力授权表：只保留明确为 true 的授权项；
-// 空表归一为 nil，保证落盘内容只表达已授权的能力。
-func copyToolCapabilityGrants(grants map[string]bool) map[string]bool {
-	if len(grants) == 0 {
-		return nil
-	}
-	out := map[string]bool{}
-	for key, granted := range grants {
-		key = strings.TrimSpace(key)
-		if key == "" || !granted {
-			continue
-		}
-		out[key] = true
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return types.ToolUserSettings{
+		UserConfig:                copyToolMap(record.UserConfig),
+		PromptDescriptionOverride: strings.TrimSpace(record.PromptDescriptionOverride),
+		CapabilityGrants:          types.ToolCapabilityGrantsFromDisabled(record.DisabledCapabilities),
+		UpdatedAt:                 record.UpdatedAt,
+	}, nil
 }
 
 func (s *system) resolveToolBodyDirectory(toolID string, directory string) (string, error) {

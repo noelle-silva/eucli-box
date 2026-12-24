@@ -264,19 +264,29 @@ func (r *Reader) buildCandidate(index releasecatalog.Index, artifact releasecata
 	if sourceRepository == "" {
 		sourceRevision = ""
 	}
+	var capabilities []types.ToolCapability
+	capabilitiesDeclared := version.Capabilities != nil
+	if capabilitiesDeclared {
+		capabilities = types.DecorateToolCapabilities(*version.Capabilities)
+		if capabilities == nil {
+			capabilities = []types.ToolCapability{}
+		}
+	}
 	return &ReleaseCandidate{
-		Artifact:         identity,
-		Version:          version.Version,
-		PublishedAt:      version.PublishedAt,
-		SourceRevision:   sourceRevision,
-		SourceRepository: sourceRepository,
-		DataVersion:      version.DataVersion,
-		Compatibility:    version.Compatibility,
-		ReleaseNotes:     strings.TrimSpace(version.ReleaseNotes),
-		Source:           r.source.reference(),
-		ReleaseURL:       releaseURL,
-		ArchiveURL:       archiveURL,
-		SizeBytes:        pkg.SizeBytes,
-		SHA256:           pkg.SHA256,
+		Artifact:             identity,
+		Version:              version.Version,
+		PublishedAt:          version.PublishedAt,
+		SourceRevision:       sourceRevision,
+		SourceRepository:     sourceRepository,
+		DataVersion:          version.DataVersion,
+		Compatibility:        version.Compatibility,
+		Capabilities:         capabilities,
+		CapabilitiesDeclared: capabilitiesDeclared,
+		ReleaseNotes:         strings.TrimSpace(version.ReleaseNotes),
+		Source:               r.source.reference(),
+		ReleaseURL:           releaseURL,
+		ArchiveURL:           archiveURL,
+		SizeBytes:            pkg.SizeBytes,
+		SHA256:               pkg.SHA256,
 	}, nil
 }

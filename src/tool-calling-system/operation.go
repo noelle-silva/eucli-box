@@ -277,7 +277,12 @@ func (s *system) startToolOperation(ctx context.Context, toolID string, action s
 		return s.operationState(identity, currentVersion, targetVersion, types.ArtifactStatusBlocked, types.ArtifactPhaseActivity, types.ArtifactErrorToolActive, "工具仍有真实执行，无法开始更新")
 	}
 	activity.setRunningBase(currentVersion, installed)
-	go s.runToolOperationAsync(taskCtx, toolID, action, operationID, currentVersion, targetVersion, source)
+	var expectedCaps *[]types.ToolCapability
+	if candidate.CapabilitiesDeclared {
+		copied := append([]types.ToolCapability(nil), candidate.Capabilities...)
+		expectedCaps = &copied
+	}
+	go s.runToolOperationAsync(taskCtx, toolID, action, operationID, currentVersion, targetVersion, source, expectedCaps)
 	snapshot := activity.runningSnapshot()
 	if snapshot == nil {
 		snapshot = &release.RunningOperationSnapshot{OperationID: operationID, Phase: types.ArtifactPhaseCandidate, CurrentVersion: currentVersion, Installed: installed}
@@ -288,7 +293,7 @@ func (s *system) startToolOperation(ctx context.Context, toolID string, action s
 // runToolOperationAsync 推进一次工具安装/更新的执行阶段（下载 → 准备 → 探测 → 切换）。
 // 候选、兼容与租约占用已在受理线程完成；本函数负责在终态释放租约。
 // 每次返回都表示本轮操作已进入终态；崩溃不返回时由 recoverPendingOperation 回收。
-func (s *system) runToolOperationAsync(ctx context.Context, toolID string, action string, operationID string, currentVersion string, targetVersion string, source release.ArtifactPackageSource) {
+func (s *system) runToolOperationAsync(ctx context.Context, toolID string, action string, operationID string, currentVersion string, targetVersion string, source release.ArtifactPackageSource, expectedCapabilities *[]types.ToolCapability) {
 	activity := s.activityFor(toolID)
 	defer activity.finishUpdate()
 	defer activity.endUpdate()
@@ -330,6 +335,18 @@ func (s *system) runToolOperationAsync(ctx context.Context, toolID string, actio
 	if ctx.Err() != nil {
 		s.finishOperationCancelled(toolID, record, types.ArtifactPhaseDownload)
 		return
+	}
+	if expectedCapabilities != nil {
+		setPhase(types.ArtifactPhasePackage)
+		definition, defErr := release.ReadToolPackageDefinition(validated.Directory)
+		if defErr != nil {
+			s.finishOperation(toolID, record, types.ArtifactPhasePackage, types.ArtifactErrorPackageInvalid, "包内工具定义不可读取："+defErr.Error())
+			return
+		}
+		if !types.ToolCapabilitiesMatchSet(definition.Capabilities, *expectedCapabilities) {
+			s.finishOperation(toolID, record, types.ArtifactPhasePackage, types.ArtifactErrorPackageInvalid, "工具包实际声明的能力与商店索引不一致，拒绝安装")
+			return
+		}
 	}
 
 	s.advanceToolOperation(ctx, toolID, identity, record, setPhase, currentVersion, validated)

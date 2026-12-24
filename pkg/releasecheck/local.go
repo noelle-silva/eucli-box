@@ -56,20 +56,30 @@ func (s *LocalCandidate) LatestCandidate(ctx context.Context, identity types.Rel
 	if size != manifest.Archive.Size || !strings.EqualFold(sha256, manifest.Archive.SHA256) {
 		return nil, errors.New("本地货品压缩包大小或摘要与发行清单不一致")
 	}
+	var capabilities []types.ToolCapability
+	capabilitiesDeclared := manifest.Capabilities != nil
+	if capabilitiesDeclared {
+		capabilities = types.DecorateToolCapabilities(*manifest.Capabilities)
+		if capabilities == nil {
+			capabilities = []types.ToolCapability{}
+		}
+	}
 	return &ReleaseCandidate{
-		Artifact:         identity,
-		Version:          manifest.Version,
-		PublishedAt:      time.Time{},
-		SourceRevision:   manifest.Source.Commit,
-		SourceRepository: manifest.Source.Repository,
-		DataVersion:      manifest.DataVersion,
-		Compatibility:    manifest.Compatibility,
-		Source:           types.ReleaseSourceRef{Name: s.SourceName, Kind: types.ReleaseSourceKindShelf, Repository: manifest.OfficialSource},
-		ReleaseURL:       "",
-		ArchiveURL:       s.ArchivePath,
-		SizeBytes:        size,
-		SHA256:           sha256,
-		Local:            true,
+		Artifact:             identity,
+		Version:              manifest.Version,
+		PublishedAt:          time.Time{},
+		SourceRevision:       manifest.Source.Commit,
+		SourceRepository:     manifest.Source.Repository,
+		DataVersion:          manifest.DataVersion,
+		Compatibility:        manifest.Compatibility,
+		Capabilities:         capabilities,
+		CapabilitiesDeclared: capabilitiesDeclared,
+		Source:               types.ReleaseSourceRef{Name: s.SourceName, Kind: types.ReleaseSourceKindShelf, Repository: manifest.OfficialSource},
+		ReleaseURL:           "",
+		ArchiveURL:           s.ArchivePath,
+		SizeBytes:            size,
+		SHA256:               sha256,
+		Local:                true,
 	}, nil
 }
 

@@ -4,7 +4,7 @@
 
 本仓库通过 `go.work` 组合主仓（`.`）与开发工具模块（`./.dev-tools`）。应用自述清单以 `fw-app.json` 为准，登记动作以 `eucli-run.json` 为准。
 
-多实例启动配置见 [launch/README.md](../launch/README.md)，AI 工具本地构建铺货见 [tools/README.md](../tools/README.md)，仓内工具全览见 [.dev-tools/README.md](../.dev-tools/README.md)。
+多实例启动配置见 [launch/README.md](../launch/README.md)，仓内工具全览见 [.dev-tools/README.md](../.dev-tools/README.md)。
 
 ## 双模块编译与测试
 
@@ -34,8 +34,8 @@ tools\shell_command\analyzer\build.cmd
 # 校验版本号一致性
 go -C .dev-tools run ./eucli-version -root .. -target eucli-box
 
-# 制作 eucli-box 本体发布成品
-go -C .dev-tools run ./eucli-release build -root .. -target eucli-box
+# 制作 eucli-box 本体原始发布包（ZIP）
+go -C .dev-tools run ./pack-box -root ..
 ```
 
 ### Linux（Bash）
@@ -87,6 +87,17 @@ eucli-run run eucli-box ci-watch -- <run-id>     # 等价于 gh run watch --inte
 gh pr create --base main --head feat/your-feature
 ```
 
+## 发布（Release）
+
+- **默认云端发布**：通过 GitHub Actions 工作流 [`.github/workflows/release.yml`](../.github/workflows/release.yml) 手动触发（底层调用 `eucli-projects/release-workflows/.github/workflows/release-fw-app.yml@main`），自动执行版本校验、单测、Windows 原始包构建与商店化封装校验，将成品发布至本仓 GitHub Releases 并自动更新 `eucli-projects/fast-window-plugins-download`：
+
+  ```bash
+  gh workflow run release.yml -f dry_run=true   # 预演构建、商店化封装与离线校验（不上传、不改索引）
+  gh workflow run release.yml                   # 正式发布
+  ```
+
+- **可选本地发布**：如需显式在本地执行发布，可先运行 `go -C .dev-tools run ./pack-box -root ..` 打出原始 ZIP，再复用 `eucli-projects/release-workflows`（`node <release-workflows>/bin/release.mjs fw-app ...`）。
+
 <!-- edm-dep: go.work @ 428e853a9d84 -->
 <!-- edm-dep: fw-app.json @ 0a5554972203 -->
-<!-- edm-dep: eucli-run.json @ 0c88138fc42c -->
+<!-- edm-dep: eucli-run.json @ 0d8f3543e7fe -->

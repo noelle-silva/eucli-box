@@ -59,13 +59,6 @@ func VerificationCacheRoot(repositoryRoot string) string {
 	return filepath.Join(VerificationRoot(repositoryRoot), "cache")
 }
 
-// AssetRoot 返回发布与构建的已验证资产根。
-// 资产是资产准备工具（eucli-release-assets）的产物与共享素材，随工具落位于其自身运行区；
-// 内含 prepared（准备产物）、cache（输入文件）与 temp（解压临时）三兄弟目录。
-func AssetRoot(repositoryRoot string) string {
-	return filepath.Join(ToolRuntimeRoot(repositoryRoot, "eucli-release-assets"))
-}
-
 // VerificationAssetRoot 返回验证的已验证资产根。
 // 与验证公共缓存同族，内含 prepared、cache 与 temp 三兄弟目录。
 func VerificationAssetRoot(repositoryRoot string) string {

@@ -11,7 +11,16 @@
 | 文档 | 干嘛的 | 什么时候必读 |
 | --- | --- | --- |
 | [文档总索引](docs/README.md) | 本地构建、双模块测试与发版打包入口 | 准备编译内核、修改共享包或执行验证时 |
-| [AI 工具区 (`tools/`)](tools/README.md) | 全部 11 个独立 AI 工具及模板的索引与本地铺货构建方式 | 新增、修改或独立构建某个 AI 工具时 |
-| [系统插件区 (`system-plugins/`)](system-plugins/README.md) | 全部 3 个系统插件的索引与独立自治约定 | 新增、修改或查看系统插件时 |
-| [开发工具区 (`.dev-tools/`)](.dev-tools/README.md) | 仓内构建、打包、铺货、版本、发版、开发盒子与验证工具总索引 | 使用或维护仓内长期开发/验证工具时 |
+| [开发工具区 (`.dev-tools/`)](.dev-tools/README.md) | 仓内构建、打包、版本、开发盒子与验证工具总索引 | 使用或维护仓内长期开发/验证工具时 |
 | [启动配置 (`launch/`)](launch/README.md) | 同机多实例隔离标识、数据目录与网关端口配置 | 本机多分支并行调试服务端时 |
+
+## 发布（Release）
+
+- **默认云端发布**：手动触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)（调用 `eucli-projects/release-workflows/.github/workflows/release-fw-app.yml@main`），自动完成构建、商店化封装校验、发布至本仓 GitHub Releases 并更新 `eucli-projects/fast-window-plugins-download`：
+
+  ```bash
+  gh workflow run release.yml -f dry_run=true   # 预演（不上传、不写远端索引）
+  gh workflow run release.yml                   # 正式发布
+  ```
+
+- **可选本地发布**：显式要求本地执行时复用 `eucli-projects/release-workflows`（`node <release-workflows>/bin/release.mjs fw-app ...`）。

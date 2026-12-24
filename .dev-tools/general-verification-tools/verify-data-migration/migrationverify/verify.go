@@ -202,6 +202,9 @@ func runScenarios(ctx context.Context, root string, workDir string, summary *che
 	}{
 		{"首装", func() error { return scenarioInitialInstall(ctx, root, boxExe, targetVersion) }},
 		{"无迁移", func() error { return scenarioNoMigration(ctx, root, boxExe, targetVersion) }},
+		{"重负载范围备份排除", func() error { return scenarioHeavyScopedBackupExclusion(ctx, root, workDir, harnessPath, targetVersion) }},
+		{"重负载无关文件迁移红线", func() error { return scenarioHeavyUnrelatedLatencyRedline(ctx, root, boxExe, targetVersion) }},
+		{"迁移期早期进度闸门与写拒绝", func() error { return scenarioEarlyProgressGateAndWriteRejection(ctx, root, boxExe, targetVersion) }},
 		{"连续迁移", func() error { return scenarioContinuousMigration(ctx, workDir, harnessPath) }},
 		{"缺少步骤", func() error { return scenarioMissingStep(ctx, workDir, harnessPath) }},
 		{"步骤执行失败", func() error { return scenarioStepFailure(ctx, workDir, harnessPath) }},
@@ -381,6 +384,10 @@ func caseDataDir(workDir string, caseName string) string {
 
 func runHarness(ctx context.Context, workDir string, harnessPath string, dataDir string, extraArgs ...string) (harnessResult, error) {
 	args := append([]string{"-data-dir", dataDir, "-target", harnessTarget}, extraArgs...)
+	return runHarnessRaw(ctx, workDir, harnessPath, args...)
+}
+
+func runHarnessRaw(ctx context.Context, workDir string, harnessPath string, args ...string) (harnessResult, error) {
 	command := exec.CommandContext(ctx, harnessPath, args...)
 	command.Dir = workDir
 	command.Env = os.Environ()

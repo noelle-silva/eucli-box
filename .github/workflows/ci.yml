@@ -147,6 +147,7 @@ jobs:
           go -C .dev-tools run ./general-verification-tools/verify-dev-box -root ..
           go -C .dev-tools run ./general-verification-tools/verify-background-access -root ..
           go -C .dev-tools run ./general-verification-tools/verify-data-migration -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-provider-plugins -root ..
           go -C .dev-tools run ./general-verification-tools/verify-api-relay -root ..
           go -C .dev-tools run ./general-verification-tools/verify-testdata -root ..
 

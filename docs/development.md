@@ -66,7 +66,7 @@ go -C .dev-tools run ./pack-box -root ..
 
 ## 双平台云端 CI 与分支协作流
 
-仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions 同时运行 `ubuntu-latest` 与 `windows-latest` 双机验证（覆盖静态检查、密钥扫描、文档一跳门禁、版本校验、全量 Go 单测、`dev-box` 装配，以及 `verify-isolation`、`verify-dev-box`、`verify-background-access`、`verify-data-migration`、`verify-api-relay`、`verify-testdata` 全部真实实例验收；Windows 端额外运行 `verify-tool-plugin-update`，并启用 Go / `golangci-lint` 缓存与同分支并发去重），同时由独立轻量工作流 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 调用 `eucli-doc-manager` 共享可复用工作流在十余秒内完成全仓严格文档门禁（纯 `**/*.md` 文档变更自动跳过重型 `ci.yml`）。
+仓库通过 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) 在 GitHub Actions 同时运行 `ubuntu-latest` 与 `windows-latest` 双机验证（覆盖静态检查、密钥扫描、文档一跳门禁、版本校验、全量 Go 单测、`dev-box` 装配，以及 `verify-isolation`、`verify-dev-box`、`verify-background-access`、`verify-data-migration`、`verify-provider-plugins`、`verify-api-relay`、`verify-testdata` 全部真实实例验收；Windows 端额外运行 `verify-tool-plugin-update`，并启用 Go / `golangci-lint` 缓存与同分支并发去重），同时由独立轻量工作流 [`.github/workflows/doc-check.yml`](../.github/workflows/doc-check.yml) 调用 `eucli-doc-manager` 共享可复用工作流在十余秒内完成全仓严格文档门禁（纯 `**/*.md` 文档变更自动跳过重型 `ci.yml`）。
 
 推荐日常开发流程：
 
@@ -103,4 +103,4 @@ gh pr create --base main --head feat/your-feature
 
 <!-- edm-dep: go.work @ 428e853a9d84 -->
 <!-- edm-dep: fw-app.json @ 0a5554972203 -->
-<!-- edm-dep: eucli-run.json @ 8294c9ef782e -->
+<!-- edm-dep: eucli-run.json @ 2fdc572ade19 -->

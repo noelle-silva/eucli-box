@@ -6,10 +6,12 @@ import "devtools/eucli-testdata/engine"
 
 // 标准预设名称，同时是 CLI --preset 的稳定契约。
 const (
-	Minimal        = "minimal"
-	DevRich        = "dev-rich"
-	Stress         = "stress"
-	StudioShowcase = "studio-showcase"
+	Minimal              = "minimal"
+	DevRich              = "dev-rich"
+	Stress               = "stress"
+	StudioShowcase       = "studio-showcase"
+	ProviderPluginsReady = "provider-plugins-ready"
+	MigrationHeavyV130   = "migration-heavy-v130"
 )
 
 // init 在包初始化阶段注册自由叠层封装。
@@ -29,5 +31,15 @@ func init() {
 		Name:        StudioShowcase,
 		Description: "演示橱窗：实体骨架、高质量渲染、批量会话与提示词生态",
 		Topics:      []string{"catalog", "rich-render", "bulk-sessions", "prompts-and-knowledge"},
+	})
+	engine.RegisterPreset(engine.Preset{
+		Name:        ProviderPluginsReady,
+		Description: "双模供应商与插件就绪态：实体骨架、API 与插件双模供应商及插件状态登记项",
+		Topics:      []string{"catalog", "provider-plugins"},
+	})
+	engine.RegisterPreset(engine.Preset{
+		Name:        MigrationHeavyV130,
+		Description: "重负载 v1.3.0 迁移压测现场：待升级 v1.3.0 数据区叠加海量无关文件与多 MB 大文件",
+		Topics:      []string{"legacy-v130-heavy"},
 	})
 }

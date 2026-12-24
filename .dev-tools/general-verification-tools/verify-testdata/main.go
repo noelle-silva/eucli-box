@@ -173,6 +173,7 @@ func verify(ctx context.Context, opts options, out io.Writer) error {
 	sessionRoot := runLeasedScenario(ctx, opts, boxExe, testdataExe, leaseName, summary)
 	checkSessionReleased(sessionRoot, summary)
 	runLegacyScenario(ctx, testdataExe, opts.root, workDir, summary)
+	runNewPresetsScenario(ctx, testdataExe, opts.root, workDir, summary)
 	checkGitStable(opts.root, gitBefore, gitErr, summary)
 	return summary.finish()
 }
@@ -857,6 +858,59 @@ func runLegacyScenario(ctx context.Context, testdataExe, repoRoot, workDir strin
 		return
 	}
 	summary.pass("安全回收生成器目录", "clean 已彻底删除目标目录")
+}
+
+// runNewPresetsScenario 验证 provider-plugins-ready 与 migration-heavy-v130 预设可生成、落盘结构合法并能安全回收。
+func runNewPresetsScenario(ctx context.Context, testdataExe, repoRoot, workDir string, summary *checkSummary) {
+	pluginDir := filepath.Join(workDir, "provider-plugins-ready")
+	if _, err := runGenerate(ctx, testdataExe, repoRoot, pluginDir, "--preset", "provider-plugins-ready"); err != nil {
+		summary.fail("provider-plugins-ready 预设生成", err)
+	} else {
+		stateFile := filepath.Join(datapaths.ProviderPluginsDataDir(pluginDir), "td-plugin-dual", "state.json")
+		if _, err := os.Stat(stateFile); err != nil {
+			summary.fail("provider-plugins-ready 预设生成", fmt.Errorf("缺少插件状态登记文件：%w", err))
+		} else if _, err := runTool(ctx, testdataExe, "clean", "--out", pluginDir, "--root", repoRoot, "--json"); err != nil {
+			summary.fail("provider-plugins-ready 预设生成", fmt.Errorf("clean 失败：%w", err))
+		} else {
+			summary.pass("provider-plugins-ready 预设生成", "双模供应商与插件登记项生成并安全回收")
+		}
+	}
+
+	heavyDir := filepath.Join(workDir, "migration-heavy-v130")
+	payload, err := runTool(
+		ctx, testdataExe,
+		"generate", "--out", heavyDir, "--root", repoRoot, "--preset", "migration-heavy-v130", "--json",
+	)
+	if err != nil {
+		summary.fail("migration-heavy-v130 预设生成", err)
+		return
+	}
+	var generated generationResult
+	if err := json.Unmarshal(payload, &generated); err != nil {
+		summary.fail("migration-heavy-v130 预设生成", fmt.Errorf("解析生成结果失败：%w", err))
+		return
+	}
+	if !generated.OK {
+		summary.fail("migration-heavy-v130 预设生成", errors.New("生成结果 ok 不为 true"))
+		return
+	}
+	for _, required := range []string{
+		datapaths.VersionFile(heavyDir),
+		filepath.Join(heavyDir, "providers", "td-legacy-openai", "data.json"),
+		filepath.Join(heavyDir, "uploads"),
+		filepath.Join(heavyDir, "workspaces", "unrelated-blobs"),
+		filepath.Join(heavyDir, "cache"),
+	} {
+		if _, err := os.Stat(required); err != nil {
+			summary.fail("migration-heavy-v130 预设生成", fmt.Errorf("缺少预期产物 %s：%w", required, err))
+			return
+		}
+	}
+	if _, err := runTool(ctx, testdataExe, "clean", "--out", heavyDir, "--root", repoRoot, "--json"); err != nil {
+		summary.fail("migration-heavy-v130 预设生成", fmt.Errorf("clean 失败：%w", err))
+		return
+	}
+	summary.pass("migration-heavy-v130 预设生成", "v1.3.0 待升级数据区与重负载无关目录生成并安全回收")
 }
 
 // checkSessionReleased 断言隔离会话临时目录在释放后已彻底删除。

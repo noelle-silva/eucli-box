@@ -46,7 +46,8 @@
 | [verify-isolation](.dev-tools/general-verification-tools/verify-isolation/README.md) | 完整隔离自检器（真机） | 同机双实例并发隔离、目录锁、端口冲突与零污染 |
 | [verify-dev-box](.dev-tools/general-verification-tools/verify-dev-box/README.md) | 开发态基础链路验证（真机） | 冷启动健康版本、分类安装来源与鉴权边界 |
 | [verify-background-access](.dev-tools/general-verification-tools/verify-background-access/README.md) | 后台与长期访问验证（真机） | 长期端口、长期 Key 生命周期与权限隔离 |
-| [verify-data-migration](.dev-tools/general-verification-tools/verify-data-migration/README.md) | 版本化数据迁移全场景验证（真机） | 首装、连续升级、失败回滚、中断恢复与版本过高拦截（16 项） |
+| [verify-data-migration](.dev-tools/general-verification-tools/verify-data-migration/README.md) | 版本化数据迁移全场景验证（真机） | 首装、重负载范围迁移红线、早闸门写拒绝、连续升级、失败回滚、中断恢复与版本过高拦截（19 项） |
+| [verify-provider-plugins](.dev-tools/general-verification-tools/verify-provider-plugins/README.md) | 供应商插件全生命周期验证（真机） | 单文件模拟插件导入、双实例隔离认证、双协议模型发现与流式/非流式调度、启停与实例回收 |
 | [verify-api-relay](.dev-tools/general-verification-tools/verify-api-relay/README.md) | API 中转真机验收（真机） | 双协议双向转换、密钥加密恢复、模型组兜底与在途断流 |
 | [verify-testdata](.dev-tools/general-verification-tools/verify-testdata/README.md) | 造数器真机端到端验收（真机） | 隔离灌入、真实 HTTP 逐项核验与零污染回收 |
 | [verify-tool-plugin-update](.dev-tools/general-verification-tools/verify-tool-plugin-update/README.md) | 工具与系统插件安装更新验证（真机） | Windows 首次安装、程序/数据隔离、升级切换与回滚保护 |
@@ -62,4 +63,4 @@
 
 - **可选本地发布**：显式要求本地执行时复用 `eucli-projects/fast-window-release-workflows`（`node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> ...`）。
 
-<!-- edm-dep: eucli-run.json @ 8294c9ef782e -->
+<!-- edm-dep: eucli-run.json @ 2fdc572ade19 -->

@@ -165,31 +165,33 @@ func allocatePorts(extra []string) (map[string]int, error) {
 	return ports, nil
 }
 
-// Up 在当前隔离会话中启动 eucli-box 并等待其输出 is ready 且端口可连通。
-func (s *Session) Up(ctx context.Context, opts UpOptions) error {
+// StartAsync 在当前隔离会话中启动 eucli-box 子进程后立即返回（不等待 is ready 日志），
+// 供需要在启动早期（例如数据迁移进度闸门阶段）立即探活 HTTP 端口的场景使用；
+// 返回的 done 通道在子进程退出时关闭，停止与零污染校验仍统一交由 Down / Release 完成。
+func (s *Session) StartAsync(opts UpOptions) (<-chan struct{}, error) {
 	s.mu.Lock()
 	if s.released {
 		s.mu.Unlock()
-		return errors.New("隔离会话已释放，无法再次启动")
+		return nil, errors.New("隔离会话已释放，无法再次启动")
 	}
 	if s.running {
 		s.mu.Unlock()
-		return errors.New("隔离实例已在运行中")
+		return nil, errors.New("隔离实例已在运行中")
 	}
 	s.mu.Unlock()
 
 	if strings.TrimSpace(opts.BoxExe) == "" {
-		return errors.New("eucli-box 可执行文件路径不能为空")
+		return nil, errors.New("eucli-box 可执行文件路径不能为空")
 	}
 	if opts.Key != "" {
 		if err := WriteServiceProfile(s.Dirs.Data, s.Ports["api"], opts.Key); err != nil {
-			return err
+			return nil, err
 		}
 	}
 
 	logFile, err := os.OpenFile(s.logPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 	if err != nil {
-		return fmt.Errorf("打开实例日志 %s 失败：%w", s.logPath, err)
+		return nil, fmt.Errorf("打开实例日志 %s 失败：%w", s.logPath, err)
 	}
 
 	args := []string{
@@ -205,7 +207,7 @@ func (s *Session) Up(ctx context.Context, opts UpOptions) error {
 	cmd.Env = mergeEnv(os.Environ(), envAdditions)
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
-		return fmt.Errorf("启动 eucli-box 失败：%w", err)
+		return nil, fmt.Errorf("启动 eucli-box 失败：%w", err)
 	}
 
 	done := make(chan struct{})
@@ -225,6 +227,15 @@ func (s *Session) Up(ctx context.Context, opts UpOptions) error {
 		close(done)
 	}()
 
+	return done, nil
+}
+
+// Up 在当前隔离会话中启动 eucli-box 并等待其输出 is ready 且端口可连通。
+func (s *Session) Up(ctx context.Context, opts UpOptions) error {
+	done, err := s.StartAsync(opts)
+	if err != nil {
+		return err
+	}
 	timeout := opts.ReadyTimeout
 	if timeout <= 0 {
 		timeout = defaultReadyTimeout

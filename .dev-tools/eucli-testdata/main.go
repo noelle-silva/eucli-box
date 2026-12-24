@@ -19,7 +19,9 @@ import (
 	_ "devtools/eucli-testdata/topics/custominject"
 	_ "devtools/eucli-testdata/topics/legacymigration"
 	_ "devtools/eucli-testdata/topics/prompts"
+	_ "devtools/eucli-testdata/topics/providerplugins"
 	_ "devtools/eucli-testdata/topics/richrender"
+	_ "devtools/eucli-testdata/topics/unrelatedblobs"
 )
 
 const defaultSeed = 20261211

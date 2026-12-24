@@ -73,6 +73,19 @@ func (s *system) AppendRequestRecord(ctx context.Context, record types.RequestRe
 }
 
 func (s *system) ListRequestRecords(ctx context.Context) ([]types.RequestRecordSummary, error) {
+	stored, err := readJSON[requestRecordIndex](ctx, s.requestRecordIndexFile())
+	if err == nil {
+		if stored.Records == nil {
+			return []types.RequestRecordSummary{}, nil
+		}
+		return stored.Records, nil
+	}
+	if errors.Is(err, os.ErrNotExist) && !directoryHasSubdirs(s.paths.requestRecordsRoot()) {
+		return []types.RequestRecordSummary{}, nil
+	}
+	if _, syncErr := s.syncRequestRecordIndex(ctx); syncErr != nil {
+		return nil, syncErr
+	}
 	index, err := s.readRequestRecordIndex(ctx)
 	if err != nil {
 		return nil, err
@@ -123,30 +136,27 @@ func (s *system) updateRequestRecordIndex(ctx context.Context, summary types.Req
 
 // rebuildRequestRecordIndex 依据磁盘事实重建索引：只读取每条记录的摘要，摘要缺失或损坏时从完整记录自愈补写。
 func (s *system) rebuildRequestRecordIndex(ctx context.Context) error {
+	s.requestRecordMu.Lock()
+	defer s.requestRecordMu.Unlock()
+	return s.rebuildRequestRecordIndexLocked(ctx)
+}
+
+func (s *system) rebuildRequestRecordIndexLocked(ctx context.Context) error {
 	config, err := s.LoadRequestRecordConfig(ctx)
 	if err != nil {
 		return err
 	}
-	entries, err := os.ReadDir(s.paths.requestRecordsRoot())
+	diskIDs, err := scanRequestRecordDirIDs(s.paths.requestRecordsRoot())
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return storageReadFailed("failed to scan request records root", err)
+		return err
 	}
-	records := make([]types.RequestRecordSummary, 0, len(entries))
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		summary, err := s.loadOrHealRequestRecordSummary(ctx, entry.Name())
-		if err != nil {
-			if errors.Is(err, os.ErrNotExist) {
-				continue
-			}
-			return err
-		}
-		records = append(records, summary)
+	if diskIDs == nil {
+		return nil
+	}
+	ids := sortedMapKeys(diskIDs)
+	records, err := s.loadRequestRecordSummariesByIDs(ctx, ids)
+	if err != nil {
+		return err
 	}
 	sortRequestRecordSummaries(records)
 	records, err = s.trimRequestRecordIndex(ctx, records, config.Limit)
@@ -154,6 +164,148 @@ func (s *system) rebuildRequestRecordIndex(ctx context.Context) error {
 		return err
 	}
 	return writeIndex(ctx, s.requestRecordIndexFile(), requestRecordIndex{Records: records})
+}
+
+// syncRequestRecordIndex 增量校验请求记录索引：
+// 当现有 index.json 与磁盘记录目录及上限一致时零 summary.json 读取、零写入；
+// 局部漂移时复用既有摘要，仅补读新增记录的 summary.json。
+func (s *system) syncRequestRecordIndex(ctx context.Context) (bool, error) {
+	s.requestRecordMu.Lock()
+	defer s.requestRecordMu.Unlock()
+
+	config, err := s.LoadRequestRecordConfig(ctx)
+	if err != nil {
+		return false, err
+	}
+	limit := normalizeRequestRecordLimit(config.Limit)
+	diskIDs, err := scanRequestRecordDirIDs(s.paths.requestRecordsRoot())
+	if err != nil {
+		return false, err
+	}
+	if diskIDs == nil {
+		return false, nil
+	}
+
+	existing, readErr := readJSON[requestRecordIndex](ctx, s.requestRecordIndexFile())
+	if readErr != nil {
+		if len(diskIDs) == 0 && errors.Is(readErr, os.ErrNotExist) {
+			return false, nil
+		}
+		if err := s.rebuildRequestRecordIndexLocked(ctx); err != nil {
+			return false, err
+		}
+		return true, nil
+	}
+
+	kept, seen, hadDanglingOrDup := filterValidRequestRecordSummaries(existing.Records, diskIDs)
+	missingIDs := missingMapIDs(diskIDs, seen)
+	if !hadDanglingOrDup && len(missingIDs) == 0 && len(kept) <= limit {
+		return false, nil
+	}
+
+	added, err := s.loadRequestRecordSummariesByIDs(ctx, missingIDs)
+	if err != nil {
+		return false, err
+	}
+	if !hadDanglingOrDup && len(added) == 0 && len(kept) <= limit {
+		return false, nil
+	}
+	merged := append(kept, added...)
+	sortRequestRecordSummaries(merged)
+	merged, err = s.trimRequestRecordIndex(ctx, merged, limit)
+	if err != nil {
+		return false, err
+	}
+	if err := writeIndex(ctx, s.requestRecordIndexFile(), requestRecordIndex{Records: merged}); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+func (s *system) loadRequestRecordSummariesByIDs(ctx context.Context, ids []string) ([]types.RequestRecordSummary, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	return mapConcurrent(ctx, ids, func(ctx context.Context, id string) (types.RequestRecordSummary, bool, error) {
+		summary, err := s.loadOrHealRequestRecordSummary(ctx, id)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return types.RequestRecordSummary{}, false, nil
+			}
+			return types.RequestRecordSummary{}, false, err
+		}
+		return summary, true, nil
+	})
+}
+
+func scanRequestRecordDirIDs(root string) (map[string]struct{}, error) {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, storageReadFailed("failed to scan request records root", err)
+	}
+	ids := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			ids[entry.Name()] = struct{}{}
+		}
+	}
+	return ids, nil
+}
+
+func filterValidRequestRecordSummaries(records []types.RequestRecordSummary, diskIDs map[string]struct{}) ([]types.RequestRecordSummary, map[string]struct{}, bool) {
+	kept := make([]types.RequestRecordSummary, 0, len(records))
+	seen := make(map[string]struct{}, len(records))
+	hadDanglingOrDup := false
+	for _, record := range records {
+		id := strings.TrimSpace(record.ID)
+		if id == "" {
+			hadDanglingOrDup = true
+			continue
+		}
+		if _, exists := diskIDs[id]; !exists {
+			hadDanglingOrDup = true
+			continue
+		}
+		if _, dup := seen[id]; dup {
+			hadDanglingOrDup = true
+			continue
+		}
+		seen[id] = struct{}{}
+		kept = append(kept, record)
+	}
+	return kept, seen, hadDanglingOrDup
+}
+
+func sortedMapKeys(items map[string]struct{}) []string {
+	keys := make([]string, 0, len(items))
+	for key := range items {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	return keys
+}
+
+func normalizeRequestRecordLimit(limit int) int {
+	if limit < types.RequestRecordLimitMin {
+		return types.RequestRecordLimitDefault
+	}
+	return limit
+}
+
+func directoryHasSubdirs(root string) bool {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return false
+	}
+	for _, entry := range entries {
+		if entry.IsDir() {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *system) readRequestRecordIndex(ctx context.Context) (requestRecordIndex, error) {

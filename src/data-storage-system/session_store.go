@@ -215,6 +215,11 @@ func (s *system) SaveSessionMessages(ctx context.Context, save types.SessionMess
 	if err != nil {
 		return err
 	}
+	if save.ExpectedVersion > 0 {
+		if !exists || stored.Version != save.ExpectedVersion {
+			return storageConflict("session version changed concurrently", nil)
+		}
+	}
 	merged, err := s.mergeSessionMessageSave(save, stored, exists, now)
 	if err != nil {
 		return err
@@ -736,13 +741,13 @@ func (s *system) listSessions(ctx context.Context, scope sessionScope) ([]types.
 	if err != nil {
 		return nil, err
 	}
-	if !hasDanglingSummary(document.Sessions, ids) {
+	if scopeIndexMatchesDirectory(scopeDir, document.Sessions, ids) {
 		return sortSessionSummaries(document.Sessions), nil
 	}
-	// 悬空条目意味着索引与目录事实已经分叉：走一次权威重建，
+	// 悬空或漏记条目意味着索引与目录事实已经分叉：走一次权威重建，
 	// 而不是在无写者锁的情况下改写索引（那会覆盖并发写者的新条目）。
 	s.sessionMetrics.indexRepairs.Add(1)
-	log.Printf("data-storage-system: 会话索引存在悬空条目，按数据目录重建：scope=%s", scope.key())
+	log.Printf("data-storage-system: 会话索引与目录存在漂移，按数据目录重建：scope=%s", scope.key())
 	return s.rebuildScopeIndex(ctx, scope, lock, false)
 }
 

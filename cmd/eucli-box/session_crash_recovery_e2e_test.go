@@ -181,6 +181,11 @@ func TestSessionCrashRecoveryEndToEndWithRealStorageAndProvider(t *testing.T) {
 			if err != nil {
 				t.Fatalf("agentruntime.NewSystem() error = %v", err)
 			}
+			// 触发就绪后的启动维护链路：增量校验索引 + 按索引精准崩溃自愈。
+			if err := restartedStorage.SyncIndexes(ctx); err != nil {
+				t.Fatalf("restartedStorage.SyncIndexes() error = %v", err)
+			}
+			runtime.RecoverPersistedSessions(ctx)
 
 			// 1. 重启后未发消息前，磁盘事实已经收口。
 			recovered, err := restartedStorage.LoadSession(ctx, "developer", "session-crashed")

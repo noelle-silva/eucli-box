@@ -242,6 +242,9 @@ func TestManagedToolBrokenCurrentRecordIsUnavailable(t *testing.T) {
 func TestManagedToolIndexStaysInDataArea(t *testing.T) {
 	system, programRoot := newManagedTestSystem(t)
 	installManagedTool(t, programRoot, "demo", "0.1.0")
+	if err := system.SyncIndexes(context.Background()); err != nil {
+		t.Fatalf("SyncIndexes() error = %v", err)
+	}
 	if _, err := os.Stat(filepath.Join(programRoot, "index.json")); err == nil {
 		t.Fatal("index.json written into program root")
 	}

@@ -31,6 +31,8 @@ func (s *system) CreateStickerCategory(ctx context.Context, categoryName string)
 	if err != nil {
 		return types.StickerCategory{}, err
 	}
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
 	if _, err := os.Stat(dir); err == nil {
 		return types.StickerCategory{}, storageInvalid("sticker category already exists", nil)
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -55,7 +57,7 @@ func (s *system) CreateStickerCategory(ctx context.Context, categoryName string)
 	if err := prependOrderID(ctx, s.paths.stickerCategoriesOrderFile(), name, names); err != nil {
 		return types.StickerCategory{}, err
 	}
-	if err := s.rebuildStickerIndexes(ctx); err != nil {
+	if err := s.rebuildStickerIndexesLocked(ctx); err != nil {
 		return types.StickerCategory{}, err
 	}
 	return category, nil
@@ -121,7 +123,7 @@ func (s *system) ReorderStickerCategories(ctx context.Context, names []string) e
 	if err := reorderExistingIDs(ctx, s.paths.stickerCategoriesOrderFile(), names, existing); err != nil {
 		return err
 	}
-	return s.rebuildStickerIndexes(ctx)
+	return s.rebuildStickerIndexesLocked(ctx)
 }
 
 func (s *system) ReorderStickers(ctx context.Context, categoryName string, names []string) error {
@@ -143,14 +145,7 @@ func (s *system) ReorderStickers(ctx context.Context, categoryName string, names
 	if err := reorderExistingIDs(ctx, orderTarget, names, existing); err != nil {
 		return err
 	}
-	dir, err := s.paths.stickerCategoryDir(categoryName)
-	if err != nil {
-		return err
-	}
-	if err := s.rebuildStickerCategoryIndex(ctx, categoryName, dir); err != nil {
-		return err
-	}
-	return s.rebuildStickerIndexes(ctx)
+	return s.rebuildStickerIndexesLocked(ctx)
 }
 
 func (s *system) LoadStickerCategory(ctx context.Context, categoryName string) (types.StickerCategory, error) {
@@ -223,11 +218,17 @@ func (s *system) LoadStickerLibrary(ctx context.Context) (types.StickerLibrary, 
 }
 
 func (s *system) AddSticker(ctx context.Context, categoryName string, stickerName string, dataURL string) (types.StickerItem, error) {
-	name, dir, err := s.requireStickerCategory(categoryName)
+	stickerName, err := cleanStickerName(stickerName)
 	if err != nil {
 		return types.StickerItem{}, err
 	}
-	stickerName, err = cleanStickerName(stickerName)
+	image, err := decodeImageDataURL(dataURL, stickerAllowedImageMIMEs)
+	if err != nil {
+		return types.StickerItem{}, storageInvalid("sticker image must be a png, jpg, webp, or gif data url", err)
+	}
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
+	name, _, err := s.requireStickerCategory(categoryName)
 	if err != nil {
 		return types.StickerItem{}, err
 	}
@@ -235,10 +236,6 @@ func (s *system) AddSticker(ctx context.Context, categoryName string, stickerNam
 		return types.StickerItem{}, storageInvalid("sticker name already exists", nil)
 	} else if !isStorageNotFound(err) {
 		return types.StickerItem{}, err
-	}
-	image, err := decodeImageDataURL(dataURL, stickerAllowedImageMIMEs)
-	if err != nil {
-		return types.StickerItem{}, storageInvalid("sticker image must be a png, jpg, webp, or gif data url", err)
 	}
 	stickerID := utils.NewID("sticker")
 	itemDir, err := s.paths.stickerItemDir(name, stickerID)
@@ -275,21 +272,14 @@ func (s *system) AddSticker(ctx context.Context, categoryName string, stickerNam
 	if err := prependOrderID(ctx, orderTarget, stickerName, itemNames); err != nil {
 		return types.StickerItem{}, err
 	}
-	if err := s.rebuildStickerCategoryIndex(ctx, name, dir); err != nil {
-		return types.StickerItem{}, err
-	}
-	if err := s.rebuildStickerIndexes(ctx); err != nil {
+	if err := s.rebuildStickerIndexesLocked(ctx); err != nil {
 		return types.StickerItem{}, err
 	}
 	return item, nil
 }
 
 func (s *system) RenameSticker(ctx context.Context, categoryName string, oldStickerName string, newStickerName string) (types.StickerItem, error) {
-	name, dir, err := s.requireStickerCategory(categoryName)
-	if err != nil {
-		return types.StickerItem{}, err
-	}
-	oldStickerName, err = cleanStickerName(oldStickerName)
+	oldStickerName, err := cleanStickerName(oldStickerName)
 	if err != nil {
 		return types.StickerItem{}, err
 	}
@@ -299,6 +289,12 @@ func (s *system) RenameSticker(ctx context.Context, categoryName string, oldStic
 	}
 	if oldStickerName == newStickerName {
 		return types.StickerItem{}, storageInvalid("sticker name is unchanged", nil)
+	}
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
+	name, _, err := s.requireStickerCategory(categoryName)
+	if err != nil {
+		return types.StickerItem{}, err
 	}
 	if _, err := s.stickerByName(ctx, name, newStickerName); err == nil {
 		return types.StickerItem{}, storageInvalid("sticker name already exists", nil)
@@ -333,21 +329,20 @@ func (s *system) RenameSticker(ctx context.Context, categoryName string, oldStic
 	if err := replaceOrderID(ctx, orderTarget, oldStickerName, newStickerName, itemNames); err != nil {
 		return types.StickerItem{}, err
 	}
-	if err := s.rebuildStickerCategoryIndex(ctx, name, dir); err != nil {
-		return types.StickerItem{}, err
-	}
-	if err := s.rebuildStickerIndexes(ctx); err != nil {
+	if err := s.rebuildStickerIndexesLocked(ctx); err != nil {
 		return types.StickerItem{}, err
 	}
 	return item, nil
 }
 
 func (s *system) DeleteSticker(ctx context.Context, categoryName string, stickerName string) error {
-	name, dir, err := s.requireStickerCategory(categoryName)
+	stickerName, err := cleanStickerName(stickerName)
 	if err != nil {
 		return err
 	}
-	stickerName, err = cleanStickerName(stickerName)
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
+	name, _, err := s.requireStickerCategory(categoryName)
 	if err != nil {
 		return err
 	}
@@ -377,13 +372,12 @@ func (s *system) DeleteSticker(ctx context.Context, categoryName string, sticker
 	if err := removeOrderID(ctx, orderTarget, stickerName, itemNames); err != nil {
 		return err
 	}
-	if err := s.rebuildStickerCategoryIndex(ctx, name, dir); err != nil {
-		return err
-	}
-	return s.rebuildStickerIndexes(ctx)
+	return s.rebuildStickerIndexesLocked(ctx)
 }
 
 func (s *system) DeleteStickerCategory(ctx context.Context, categoryName string) error {
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
 	name, dir, err := s.requireStickerCategory(categoryName)
 	if err != nil {
 		return err
@@ -402,7 +396,7 @@ func (s *system) DeleteStickerCategory(ctx context.Context, categoryName string)
 	if err := removeOrderID(ctx, s.paths.stickerCategoriesOrderFile(), name, names); err != nil {
 		return err
 	}
-	return s.rebuildStickerIndexes(ctx)
+	return s.rebuildStickerIndexesLocked(ctx)
 }
 
 func (s *system) LoadStickerImage(ctx context.Context, relPath string) (string, error) {
@@ -518,28 +512,193 @@ func readStickerItems(ctx context.Context, categoryDir string) ([]types.StickerI
 }
 
 func (s *system) rebuildStickerIndexes(ctx context.Context) error {
-	categories, err := s.ListStickerCategories(ctx)
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
+	return s.rebuildStickerIndexesLocked(ctx)
+}
+
+// rebuildStickerIndexesLocked 只扫描每个分类一次，消除重复 LoadStickerCategory。
+func (s *system) rebuildStickerIndexesLocked(ctx context.Context) error {
+	categoryNames, err := s.scanStickerCategoryNames(ctx)
 	if err != nil {
 		return err
 	}
-	for _, category := range categories {
-		dir, err := s.paths.stickerCategoryDir(category.Name)
+	orderedNames, err := orderedIDsForExisting(ctx, s.paths.stickerCategoriesOrderFile(), categoryNames)
+	if err != nil {
+		return err
+	}
+	summaries := make([]types.StickerCategorySummary, 0, len(orderedNames))
+	for _, name := range orderedNames {
+		if err := ctx.Err(); err != nil {
+			return storageReadFailed("scan cancelled", err)
+		}
+		dir, err := s.paths.stickerCategoryDir(name)
 		if err != nil {
 			return err
 		}
-		if err := s.rebuildStickerCategoryIndex(ctx, category.Name, dir); err != nil {
+		category, err := s.LoadStickerCategory(ctx, name)
+		if err != nil {
 			return err
 		}
+		if err := writeStickerCategoryIndex(ctx, dir, category); err != nil {
+			return err
+		}
+		summaries = append(summaries, types.StickerCategorySummary{Name: name, Count: len(category.Items), UpdatedAt: category.UpdatedAt})
 	}
-	return writeIndex(ctx, filepath.Join(s.paths.stickersRoot(), "index.json"), rootIndex[types.StickerCategorySummary]{Items: categories})
+	return writeIndex(ctx, filepath.Join(s.paths.stickersRoot(), "index.json"), rootIndex[types.StickerCategorySummary]{Items: summaries})
 }
 
-func (s *system) rebuildStickerCategoryIndex(ctx context.Context, categoryName string, dir string) error {
-	category, err := s.LoadStickerCategory(ctx, categoryName)
+// syncStickerIndexes 增量校验表情包分类与根索引：
+// 分类索引与目录条目及顺序一致时跳过单个表情 data.json 读取与磁盘写入。
+func (s *system) syncStickerIndexes(ctx context.Context) (bool, error) {
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
+
+	categoryNames, err := s.scanStickerCategoryNames(ctx)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return writeStickerCategoryIndex(ctx, dir, category)
+	orderedNames, err := orderedIDsForExisting(ctx, s.paths.stickerCategoriesOrderFile(), categoryNames)
+	if err != nil {
+		return false, err
+	}
+	rebuiltAny := false
+	summaries := make([]types.StickerCategorySummary, 0, len(orderedNames))
+	for _, name := range orderedNames {
+		if err := ctx.Err(); err != nil {
+			return rebuiltAny, storageReadFailed("scan cancelled", err)
+		}
+		summary, rebuilt, err := s.syncStickerCategoryIndexLocked(ctx, name)
+		if err != nil {
+			return rebuiltAny, err
+		}
+		if rebuilt {
+			rebuiltAny = true
+		}
+		summaries = append(summaries, summary)
+	}
+	rootChanged, err := writeIndexIfChanged(ctx, filepath.Join(s.paths.stickersRoot(), "index.json"), rootIndex[types.StickerCategorySummary]{Items: summaries})
+	if err != nil {
+		return rebuiltAny, err
+	}
+	return rebuiltAny || rootChanged, nil
+}
+
+func (s *system) scanStickerCategoryNames(ctx context.Context) ([]string, error) {
+	entries, err := os.ReadDir(s.paths.stickersRoot())
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, storageReadFailed("failed to scan sticker categories", err)
+	}
+	names := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, storageReadFailed("scan cancelled", err)
+		}
+		if !entry.IsDir() {
+			continue
+		}
+		name, err := cleanStickerCategoryName(entry.Name())
+		if err != nil {
+			continue
+		}
+		names = append(names, name)
+	}
+	return names, nil
+}
+
+func (s *system) syncStickerCategoryIndexLocked(ctx context.Context, name string) (types.StickerCategorySummary, bool, error) {
+	dir, err := s.paths.stickerCategoryDir(name)
+	if err != nil {
+		return types.StickerCategorySummary{}, false, err
+	}
+	if summary, ok := s.cachedStickerCategorySummary(ctx, name, dir); ok {
+		return summary, false, nil
+	}
+	category, err := s.LoadStickerCategory(ctx, name)
+	if err != nil {
+		return types.StickerCategorySummary{}, false, err
+	}
+	if err := writeStickerCategoryIndex(ctx, dir, category); err != nil {
+		return types.StickerCategorySummary{}, false, err
+	}
+	return types.StickerCategorySummary{Name: name, Count: len(category.Items), UpdatedAt: category.UpdatedAt}, true, nil
+}
+
+func (s *system) cachedStickerCategorySummary(ctx context.Context, name string, dir string) (types.StickerCategorySummary, bool) {
+	index, err := readJSON[stickerCategoryIndex](ctx, filepath.Join(dir, "index.json"))
+	if err != nil || index.Name != name {
+		return types.StickerCategorySummary{}, false
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return types.StickerCategorySummary{}, false
+	}
+	dirIDs := make(map[string]struct{}, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() {
+			dirIDs[entry.Name()] = struct{}{}
+		}
+	}
+	if !stickerCategoryIndexMatchesDir(dir, index.Items, dirIDs) {
+		return types.StickerCategorySummary{}, false
+	}
+	orderTarget, err := s.paths.stickerItemsOrderFile(name)
+	if err != nil {
+		return types.StickerCategorySummary{}, false
+	}
+	itemNames := make([]string, len(index.Items))
+	for i, item := range index.Items {
+		itemNames[i] = item.Name
+	}
+	orderedNames, err := orderedIDsForExisting(ctx, orderTarget, itemNames)
+	if err != nil || !stringSlicesEqual(itemNames, orderedNames) {
+		return types.StickerCategorySummary{}, false
+	}
+	return types.StickerCategorySummary{Name: name, Count: len(index.Items), UpdatedAt: index.UpdatedAt}, true
+}
+
+func stickerCategoryIndexMatchesDir(dir string, items []types.StickerItem, dirIDs map[string]struct{}) bool {
+	seen := make(map[string]struct{}, len(items))
+	for _, item := range items {
+		id := strings.TrimSpace(item.ID)
+		if id == "" {
+			return false
+		}
+		if _, exists := dirIDs[id]; !exists {
+			return false
+		}
+		if _, dup := seen[id]; dup {
+			return false
+		}
+		seen[id] = struct{}{}
+	}
+	if len(dirIDs) == len(seen) {
+		return true
+	}
+	for dirID := range dirIDs {
+		if _, ok := seen[dirID]; ok {
+			continue
+		}
+		if dataFileExists(filepath.Join(dir, dirID, "data.json")) {
+			return false
+		}
+	}
+	return true
+}
+
+func stringSlicesEqual(left []string, right []string) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for index := range left {
+		if left[index] != right[index] {
+			return false
+		}
+	}
+	return true
 }
 
 func writeStickerCategoryIndex(ctx context.Context, dir string, category types.StickerCategory) error {

@@ -64,9 +64,9 @@ func (s *system) writeRecycleMetadata(ctx context.Context, relocation recycleRel
 	if err := writeJSON(ctx, filepath.Join(relocation.Target, "deleted-at.json"), record); err != nil {
 		return err
 	}
-	// 回收站索引是派生缓存：重建失败只记日志，绝不回滚一次已经安全的删除。
-	if err := rebuildRecycleIndex(ctx, s.paths); err != nil {
-		log.Printf("data-storage-system: 回收站索引重建失败（条目已安全移入回收站，下次删除或启动会重试）：%v", err)
+	// 回收站索引是派生缓存：增量并入失败只记日志，绝不回滚一次已经安全的删除。
+	if err := appendRecycleIndex(ctx, s.paths, record); err != nil {
+		log.Printf("data-storage-system: 回收站索引更新失败（条目已安全移入回收站，下次删除或启动校验会重试）：%v", err)
 	}
 	return nil
 }

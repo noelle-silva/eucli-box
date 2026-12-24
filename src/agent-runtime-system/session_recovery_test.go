@@ -498,3 +498,163 @@ func TestRecoverSessionBeforeRunConcurrentCallsAreSafe(t *testing.T) {
 		}
 	}
 }
+
+func TestNewSystemDoesNotScanSessionsOnConstruct(t *testing.T) {
+	fakes := newRuntimeFakes()
+	now := time.Now().UTC()
+	for i := 0; i < 20; i++ {
+		id := "session-clean-" + string(rune('a'+i))
+		fakes.storage.sessions["developer/"+id] = types.Session{
+			ID: id, RoleID: "developer", Title: id, Status: string(types.RunStatusCompleted),
+			CreatedAt: now, UpdatedAt: now, LastActive: now,
+		}
+	}
+	if _, err := NewSystem(Config{}, fakes.storage, fakes.roles, fakes.provider, fakes.tool, fakes.placeholders); err != nil {
+		t.Fatalf("NewSystem() error = %v", err)
+	}
+	fakes.storage.mu.Lock()
+	loads := fakes.storage.loadCount
+	fakes.storage.mu.Unlock()
+	if loads != 0 {
+		t.Fatalf("NewSystem() triggered %d session loads, want 0", loads)
+	}
+}
+
+func TestRecoverPersistedSessionsSkipsCleanSessionsWithoutLoadingData(t *testing.T) {
+	fakes := newRuntimeFakes()
+	now := time.Now().UTC()
+	for i := 0; i < 100; i++ {
+		id := "session-clean-" + string(rune('a'+(i%26))) + "-" + string(rune('0'+(i/26)))
+		fakes.storage.sessions["developer/"+id] = types.Session{
+			ID: id, RoleID: "developer", Title: id, Status: string(types.RunStatusCompleted),
+			CreatedAt: now, UpdatedAt: now, LastActive: now,
+		}
+	}
+	crashedRunning := crashedToolSession(now, types.RunStatusRunning, []types.MessagePart{
+		{ID: "p1", Type: "tool", CallID: "c1", ToolName: "shell_command", State: "running", CreatedAt: now, UpdatedAt: now},
+	})
+	crashedRunning.ID = "session-crashed-running"
+	fakes.storage.sessions["developer/session-crashed-running"] = crashedRunning
+
+	crashedAsync := types.Session{
+		ID: "session-crashed-async", RoleID: "developer", Title: "Async", Status: string(types.RunStatusCompleted),
+		CreatedAt: now, UpdatedAt: now, LastActive: now,
+		AsyncToolTasks: []types.AsyncToolTask{{
+			ID: "async-1", RoleID: "developer", SessionID: "session-crashed-async", ToolName: "shell_command",
+			Status: types.AsyncToolTaskStatusRunning, SubmittedAt: now, StartedAt: now,
+		}},
+	}
+	fakes.storage.sessions["developer/session-crashed-async"] = crashedAsync
+
+	runtime, err := NewSystem(Config{}, fakes.storage, fakes.roles, fakes.provider, fakes.tool, fakes.placeholders)
+	if err != nil {
+		t.Fatalf("NewSystem() error = %v", err)
+	}
+	runtime.RecoverPersistedSessions(context.Background())
+
+	fakes.storage.mu.Lock()
+	loads := fakes.storage.loadCount
+	runningStored := fakes.storage.sessions["developer/session-crashed-running"]
+	asyncStored := fakes.storage.sessions["developer/session-crashed-async"]
+	fakes.storage.mu.Unlock()
+
+	if loads != 2 {
+		t.Fatalf("RecoverPersistedSessions() loaded %d sessions, want 2 (only sessions needing recovery)", loads)
+	}
+	if runningStored.Status != string(types.RunStatusFailed) {
+		t.Fatalf("crashed running status = %q, want failed", runningStored.Status)
+	}
+	if asyncStored.AsyncToolTasks[0].Status != types.AsyncToolTaskStatusCompleted {
+		t.Fatalf("crashed async task status = %q, want completed", asyncStored.AsyncToolTasks[0].Status)
+	}
+}
+
+func TestRecoverPersistedSessionsDoesNotOverwriteConcurrentLiveRun(t *testing.T) {
+	fakes := newRuntimeFakes()
+	now := time.Now().UTC()
+	fakes.storage.sessions["developer/session-race"] = types.Session{
+		ID: "session-race", RoleID: "developer", Title: "Race", Status: string(types.RunStatusRunning), Version: 5,
+		CreatedAt: now, UpdatedAt: now, LastActive: now,
+		Messages: []types.Message{{ID: "u1", Type: "user", Content: "hi", BranchID: defaultRuntimeBranchID, CreatedAt: now, UpdatedAt: now}},
+	}
+	runtime, err := NewSystem(Config{}, fakes.storage, fakes.roles, fakes.provider, fakes.tool, fakes.placeholders)
+	if err != nil {
+		t.Fatalf("NewSystem() error = %v", err)
+	}
+	rt := runtime.(*system)
+
+	// 模拟后台恢复读取完会话后、提交状态修改前，一条新运行抢先启动并推进了会话版本。
+	raced := false
+	fakes.storage.onSaveMessages = func(save types.SessionMessageSave) {
+		if raced {
+			return
+		}
+		raced = true
+		stored := fakes.storage.sessions["developer/session-race"]
+		stored.Version = 6
+		stored.Status = string(types.RunStatusRunning)
+		fakes.storage.sessions["developer/session-race"] = stored
+		rt.mu.Lock()
+		rt.runs["live-run-1"] = &runRecord{
+			runID:  "live-run-1",
+			roleID: "developer",
+			state:  types.RunState{ID: "live-run-1", RoleID: "developer", SessionID: "session-race", Status: types.RunStatusRunning},
+		}
+		rt.mu.Unlock()
+	}
+
+	runtime.RecoverPersistedSessions(context.Background())
+
+	if !raced {
+		t.Fatal("expected concurrent live run race hook to fire")
+	}
+	fakes.storage.mu.Lock()
+	stored := fakes.storage.sessions["developer/session-race"]
+	fakes.storage.mu.Unlock()
+	if stored.Status != string(types.RunStatusRunning) || stored.Version != 6 {
+		t.Fatalf("background recovery overwrote live run: status=%q version=%d", stored.Status, stored.Version)
+	}
+}
+
+func TestStartRunHealsStaleAsyncClaimBeforeBackgroundRecoveryRuns(t *testing.T) {
+	fakes := newRuntimeFakes()
+	fakes.provider.responses = []types.ModelResponse{{ID: "m1", Content: "answered after stale claim healed"}}
+	runtime, err := NewSystem(Config{}, fakes.storage, fakes.roles, fakes.provider, fakes.tool, fakes.placeholders)
+	if err != nil {
+		t.Fatalf("NewSystem() error = %v", err)
+	}
+
+	now := time.Now().UTC()
+	fakes.storage.mu.Lock()
+	fakes.storage.sessions["developer/session-stale-claim"] = types.Session{
+		ID: "session-stale-claim", RoleID: "developer", Title: "Stale Claim", Status: string(types.RunStatusCompleted), Version: 2,
+		CreatedAt: now, UpdatedAt: now, LastActive: now,
+		Messages: []types.Message{{ID: "u1", Type: "user", Content: "earlier", BranchID: defaultRuntimeBranchID, CreatedAt: now, UpdatedAt: now}},
+		AsyncToolTasks: []types.AsyncToolTask{{
+			ID: "async-stale", RoleID: "developer", SessionID: "session-stale-claim", ToolName: "shell_command",
+			Status: types.AsyncToolTaskStatusSucceeded, SubmittedAt: now, FinishedAt: now,
+			InjectionClaimedAt: now, InjectionClaimRunID: "dead-host-run",
+			Result: &types.ToolResult{ID: "res-1", ToolName: "shell_command", Status: types.ToolStatusSuccess, Content: "done", CreatedAt: now},
+		}},
+	}
+	fakes.storage.mu.Unlock()
+
+	// 未执行后台 RecoverPersistedSessions，直接发起新运行：起跑前按需恢复必须先清掉已死进程的陈旧认领。
+	state, err := runtime.StartRun(context.Background(), types.RunRequest{
+		RoleID:    "developer",
+		SessionID: "session-stale-claim",
+		Stream:    types.BoolPtr(false),
+		Message:   "continue",
+	})
+	if err != nil {
+		t.Fatalf("StartRun() error = %v", err)
+	}
+	waitStatus(t, runtime, state.ID, types.RunStatusCompleted)
+
+	fakes.storage.mu.Lock()
+	stored := fakes.storage.sessions["developer/session-stale-claim"]
+	fakes.storage.mu.Unlock()
+	if !stored.AsyncToolTasks[0].InjectionClaimedAt.IsZero() && stored.AsyncToolTasks[0].CompletedAt.IsZero() {
+		t.Fatalf("stale async claim was not cleared: %#v", stored.AsyncToolTasks[0])
+	}
+}

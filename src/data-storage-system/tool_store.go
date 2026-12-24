@@ -36,10 +36,12 @@ func (s *system) SaveTool(ctx context.Context, tool types.ToolDefinition) error 
 	if err != nil {
 		return err
 	}
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
 	if err := writeJSON(ctx, target, tool); err != nil {
 		return err
 	}
-	return s.rebuildToolIndex(ctx)
+	return s.rebuildToolIndexLocked(ctx)
 }
 
 func (s *system) LoadTool(ctx context.Context, toolID string) (types.ToolDefinition, error) {
@@ -191,7 +193,7 @@ func (s *system) ReorderTools(ctx context.Context, toolIDs []string) error {
 	if err := reorderExistingIDs(ctx, s.paths.toolOrderFile(), toolIDs, existing); err != nil {
 		return err
 	}
-	return s.rebuildToolIndex(ctx)
+	return s.rebuildToolIndexLocked(ctx)
 }
 
 // toolSummaryFromDefinition 从已加载的定义和用户设置构造摘要；设置不可读时返回真实原因。
@@ -229,12 +231,16 @@ func (s *system) SaveToolUserSettings(ctx context.Context, toolID string, settin
 	if err != nil {
 		return types.ToolDefinition{}, err
 	}
+	s.entityMu.Lock()
 	if err := writeJSON(ctx, target, record); err != nil {
+		s.entityMu.Unlock()
 		return types.ToolDefinition{}, err
 	}
-	if err := s.rebuildToolIndex(ctx); err != nil {
+	if err := s.rebuildToolIndexLocked(ctx); err != nil {
+		s.entityMu.Unlock()
 		return types.ToolDefinition{}, err
 	}
+	s.entityMu.Unlock()
 	return s.LoadTool(ctx, id)
 }
 
@@ -251,6 +257,8 @@ func (s *system) DeleteTool(ctx context.Context, toolID string) error {
 	if err != nil {
 		return err
 	}
+	s.entityMu.Lock()
+	defer s.entityMu.Unlock()
 	if err := s.moveToRecycle(ctx, types.StorageItemTool, id, bodyDir); err != nil {
 		return err
 	}
@@ -261,7 +269,7 @@ func (s *system) DeleteTool(ctx context.Context, toolID string) error {
 	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return storageReadFailed("failed to inspect tool user data", err)
 	}
-	return s.rebuildToolIndex(ctx)
+	return s.rebuildToolIndexLocked(ctx)
 }
 
 func (s *system) loadToolDefinition(ctx context.Context, toolID string) (types.ToolDefinition, error) {

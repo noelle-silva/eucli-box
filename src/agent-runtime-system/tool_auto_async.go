@@ -18,7 +18,7 @@ import (
 
 // toolPartStateAsyncPending 是已转后台的部件状态：与现有异步受理完全同源，
 // 客户端据此知道这次调用还在后台跑。
-const toolPartStateAsyncPending = "async_pending"
+const toolPartStateAsyncPending = types.ToolPartStateAsyncPending
 
 // toolAutoAsyncPolicy 是一批工具执行的自动转异步判定依据：上限为 0 表示关闭。
 type toolAutoAsyncPolicy struct {

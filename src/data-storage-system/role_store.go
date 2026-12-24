@@ -32,7 +32,7 @@ func (s *system) SaveRole(ctx context.Context, role types.Role) error {
 	if err := s.syncOrderAfterSave(ctx, s.paths.rolesRoot(), s.paths.roleOrderFile(), role.ID, isNew); err != nil {
 		return err
 	}
-	return s.rebuildRoleIndex(ctx)
+	return s.rebuildRoleIndexLocked(ctx)
 }
 
 func (s *system) LoadRole(ctx context.Context, roleID string) (types.Role, error) {
@@ -72,7 +72,7 @@ func (s *system) ReorderRoles(ctx context.Context, roleIDs []string) error {
 	if err := s.reorderObjects(ctx, s.paths.rolesRoot(), s.paths.roleOrderFile(), roleIDs); err != nil {
 		return err
 	}
-	return s.rebuildRoleIndex(ctx)
+	return s.rebuildRoleIndexLocked(ctx)
 }
 
 func (s *system) DeleteRole(ctx context.Context, roleID string) error {
@@ -89,5 +89,5 @@ func (s *system) DeleteRole(ctx context.Context, roleID string) error {
 	if err := s.syncOrderAfterDelete(ctx, s.paths.rolesRoot(), s.paths.roleOrderFile()); err != nil {
 		return err
 	}
-	return s.rebuildRoleIndex(ctx)
+	return s.rebuildRoleIndexLocked(ctx)
 }

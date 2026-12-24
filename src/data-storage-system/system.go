@@ -3,7 +3,6 @@ package datastorage
 import (
 	"context"
 	"errors"
-	"log"
 	"strings"
 	"sync"
 
@@ -25,6 +24,7 @@ type System interface {
 	LoadWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) (types.Session, error)
 	ListSessions(ctx context.Context, roleID string) ([]types.SessionSummary, error)
 	ListWorkspaceSessions(ctx context.Context, workspaceID string, roleID string) ([]types.SessionSummary, error)
+	ListSessionScopes(ctx context.Context) ([]types.SessionScope, error)
 	DeleteSession(ctx context.Context, roleID string, sessionID string) error
 	DeleteWorkspaceSession(ctx context.Context, workspaceID string, roleID string, sessionID string) error
 	UpdateSessionTitle(ctx context.Context, roleID string, sessionID string, title string) (types.Session, error)
@@ -148,6 +148,7 @@ type System interface {
 	LoadModelGroups(ctx context.Context) ([]types.ModelGroup, error)
 	SaveModelGroups(ctx context.Context, groups []types.ModelGroup) ([]types.ModelGroup, error)
 
+	SyncIndexes(ctx context.Context) error
 	RebuildIndexes(ctx context.Context) error
 }
 
@@ -199,10 +200,7 @@ func (s *system) Initialize(ctx context.Context) error {
 	if err := s.ensureSessionDesksFile(ctx); err != nil {
 		return err
 	}
-	// 索引重建是启动维护动作，不是启动关键：任一领域的数据损坏不应阻断本体启动，
-	// 读取相关领域时会如实报错；重建未完成的原因记入业务端日志。
-	if err := s.RebuildIndexes(ctx); err != nil {
-		log.Printf("data-storage-system: 索引重建未完成（不阻断启动，相关读取会如实报错）：%v", err)
-	}
+	// 索引校验与自愈属于非关键维护动作，不再阻塞启动初始化链路：
+	// 业务读取与写入路径均具备按作用域即时自愈能力，全库增量校验由宿主在就绪后经 SyncIndexes 异步执行。
 	return nil
 }

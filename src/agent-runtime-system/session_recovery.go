@@ -2,6 +2,7 @@ package agentruntime
 
 import (
 	"context"
+	"errors"
 	"log"
 	"reflect"
 	"strings"
@@ -43,69 +44,67 @@ type sessionRecoveryOutcome struct {
 	changed bool
 }
 
-// recoverPersistedSessions 是「重启崩溃自愈机制」的启动入口：
-// 进程重启后不存在任何上一代活动运行，因此遍历全部角色与工作区会话，
-// 统一收口三类依赖宿主进程存活的遗留运行态（未决工具部件、遗留异步任务、
-// 停留在活动态的僵尸会话状态）并落盘，让存储事实重新自洽。
-// 这是启动维护动作，不是启动关键：单条坏数据只记录日志并跳过，不阻断本体启动。
-func (s *system) recoverPersistedSessions(ctx context.Context) {
-	roles, err := s.storage.ListRoles(ctx)
-	if err != nil {
-		log.Printf("agent-runtime-system: 会话崩溃恢复跳过角色清单：%v", err)
+// RecoverPersistedSessions 是「重启崩溃自愈机制」的维护入口：
+// 仅遍历磁盘上实际存在的会话作用域，并依据索引中的 NeedsRecovery 精准定位待收口会话，
+// 跳过全部健康历史会话（零 data.json 读取）；落盘时校验活跃运行与会话版本号 CAS，
+// 可安全运行于服务就绪后的后台阶段。
+func (s *system) RecoverPersistedSessions(ctx context.Context) {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	s.recoverRoleSessions(ctx, roles)
-
-	workspaces, err := s.storage.ListWorkspaces(ctx)
+	scopes, err := s.storage.ListSessionScopes(ctx)
 	if err != nil {
-		log.Printf("agent-runtime-system: 会话崩溃恢复跳过工作区清单：%v", err)
+		log.Printf("agent-runtime-system: 会话崩溃恢复跳过作用域清单：%v", err)
+		return
 	}
-	s.recoverWorkspaceSessions(ctx, workspaces, roles)
+	for _, scope := range scopes {
+		if ctx.Err() != nil {
+			return
+		}
+		s.recoverScopeSessions(ctx, scope)
+	}
 }
 
-func (s *system) recoverRoleSessions(ctx context.Context, roles []types.RoleSummary) {
-	for _, role := range roles {
-		roleID := strings.TrimSpace(role.ID)
-		if roleID == "" {
-			continue
-		}
-		sessions, err := s.storage.ListSessions(ctx, roleID)
-		if err != nil {
+func (s *system) recoverScopeSessions(ctx context.Context, scope types.SessionScope) {
+	roleID := strings.TrimSpace(scope.RoleID)
+	workspaceID := strings.TrimSpace(scope.WorkspaceID)
+	if roleID == "" {
+		return
+	}
+	var (
+		sessions []types.SessionSummary
+		err      error
+	)
+	if workspaceID != "" {
+		sessions, err = s.storage.ListWorkspaceSessions(ctx, workspaceID, roleID)
+	} else {
+		sessions, err = s.storage.ListSessions(ctx, roleID)
+	}
+	if err != nil {
+		if workspaceID != "" {
+			log.Printf("agent-runtime-system: 会话崩溃恢复跳过工作区 %s/角色 %s 的会话清单：%v", workspaceID, roleID, err)
+		} else {
 			log.Printf("agent-runtime-system: 会话崩溃恢复跳过角色 %s 的会话清单：%v", roleID, err)
-			continue
 		}
-		for _, summary := range sessions {
-			if err := s.recoverPersistedSession(ctx, sessionLocator{roleID: roleID, sessionID: summary.ID}); err != nil {
-				log.Printf("agent-runtime-system: 会话崩溃恢复跳过会话 %s/%s：%v", roleID, summary.ID, err)
-			}
-		}
-	}
-}
-
-func (s *system) recoverWorkspaceSessions(ctx context.Context, workspaces []types.WorkspaceSummary, roles []types.RoleSummary) {
-	for _, workspace := range workspaces {
-		workspaceID := strings.TrimSpace(workspace.ID)
-		if workspaceID == "" {
-			continue
-		}
-		for _, role := range roles {
-			roleID := strings.TrimSpace(role.ID)
-			if roleID == "" {
-				continue
-			}
-			s.recoverWorkspaceRoleSessions(ctx, workspaceID, roleID)
-		}
-	}
-}
-
-func (s *system) recoverWorkspaceRoleSessions(ctx context.Context, workspaceID string, roleID string) {
-	sessions, err := s.storage.ListWorkspaceSessions(ctx, workspaceID, roleID)
-	if err != nil {
-		log.Printf("agent-runtime-system: 会话崩溃恢复跳过工作区 %s/角色 %s 的会话清单：%v", workspaceID, roleID, err)
 		return
 	}
 	for _, summary := range sessions {
-		if err := s.recoverPersistedSession(ctx, sessionLocator{roleID: roleID, workspaceID: workspaceID, sessionID: summary.ID}); err != nil {
-			log.Printf("agent-runtime-system: 会话崩溃恢复跳过工作区会话 %s/%s/%s：%v", workspaceID, roleID, summary.ID, err)
+		if ctx.Err() != nil {
+			return
+		}
+		if !summary.NeedsRecovery {
+			continue
+		}
+		locator := sessionLocator{roleID: roleID, workspaceID: workspaceID, sessionID: summary.ID}
+		if err := s.recoverPersistedSession(ctx, locator); err != nil {
+			if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				return
+			}
+			if workspaceID != "" {
+				log.Printf("agent-runtime-system: 会话崩溃恢复跳过工作区会话 %s/%s/%s：%v", workspaceID, roleID, summary.ID, err)
+			} else {
+				log.Printf("agent-runtime-system: 会话崩溃恢复跳过会话 %s/%s：%v", roleID, summary.ID, err)
+			}
 		}
 	}
 }
@@ -121,19 +120,37 @@ func (s *system) recoverPersistedSession(ctx context.Context, locator sessionLoc
 	if strings.TrimSpace(locator.sessionID) == "" {
 		return nil
 	}
-	session, err := s.loadSessionByLocator(ctx, locator)
-	if err != nil {
-		return runtimeStorageFailed("failed to load session for crash recovery", err)
-	}
-	outcome := s.recoverSessionOnStartup(session)
-	if !outcome.changed {
-		return nil
-	}
-	if err := s.storage.SaveSessionMessages(ctx, types.SessionMessageSave{
-		Session: outcome.session,
-		Writes:  outcome.writes,
-		Status:  outcome.status,
-	}); err != nil {
+	const maxConflictRetries = 2
+	for attempt := 0; attempt < maxConflictRetries; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		session, err := s.loadSessionByLocator(ctx, locator)
+		if err != nil {
+			return runtimeStorageFailed("failed to load session for crash recovery", err)
+		}
+		if _, hasActive := s.sessionActiveRunProtection("", session); hasActive {
+			return nil
+		}
+		outcome := s.recoverSessionOnStartup(session)
+		if !outcome.changed {
+			return nil
+		}
+		err = s.storage.SaveSessionMessages(ctx, types.SessionMessageSave{
+			Session:         outcome.session,
+			Writes:          outcome.writes,
+			Status:          outcome.status,
+			ExpectedVersion: session.Version,
+		})
+		if err == nil {
+			return nil
+		}
+		if isStorageConflict(err) && attempt+1 < maxConflictRetries {
+			continue
+		}
+		if isStorageConflict(err) {
+			return nil
+		}
 		return runtimeStorageFailed("failed to save crash-recovered session", err)
 	}
 	return nil
@@ -173,7 +190,17 @@ func (s *system) recoverSessionOnStartup(session types.Session) sessionRecoveryO
 // 在构建模型上下文前按同一套规则当场收口并落盘。
 // 通过校验本进程其它未终结运行持有的消息集合，保证绝不误伤并发分支上正在执行的工具。
 func (s *system) recoverSessionBeforeRun(ctx context.Context, record *runRecord, session types.Session) (types.Session, error) {
-	if strings.TrimSpace(session.ID) == "" || !sessionHasInterruptedToolParts(session) {
+	if strings.TrimSpace(session.ID) == "" {
+		return session, nil
+	}
+	if s.sessionHasStaleAsyncToolClaims(session) {
+		var err error
+		session, err = s.releaseStaleAsyncToolClaims(ctx, session)
+		if err != nil {
+			return types.Session{}, runtimeStorageFailed("failed to release stale async tool claims", err)
+		}
+	}
+	if !sessionHasInterruptedToolParts(session) {
 		return session, nil
 	}
 	const maxConflictRetries = 2
@@ -214,6 +241,29 @@ func (s *system) recoverSessionBeforeRun(ctx context.Context, record *runRecord,
 		if !sessionHasInterruptedToolParts(session) {
 			return session, nil
 		}
+	}
+	return session, nil
+}
+
+// releaseStaleAsyncToolClaims 通过存储层的显式释放原语清除已死进程遗留的异步回灌认领，
+// 避免被普通保存路径中的单调合并规则保留。
+func (s *system) releaseStaleAsyncToolClaims(ctx context.Context, session types.Session) (types.Session, error) {
+	tasks := append([]types.AsyncToolTask(nil), session.AsyncToolTasks...)
+	changed := false
+	for index := range tasks {
+		task := &tasks[index]
+		if !task.CompletedAt.IsZero() || task.InjectionClaimedAt.IsZero() || s.isActiveRunID(task.InjectionClaimRunID) {
+			continue
+		}
+		if err := s.storage.ReleaseAsyncToolResultClaim(ctx, session, task.ID, task.InjectionClaimRunID); err != nil {
+			return types.Session{}, err
+		}
+		task.InjectionClaimedAt = time.Time{}
+		task.InjectionClaimRunID = ""
+		changed = true
+	}
+	if changed {
+		session.AsyncToolTasks = tasks
 	}
 	return session, nil
 }
@@ -264,17 +314,7 @@ func runMatchesSession(record *runRecord, session types.Session) bool {
 }
 
 func sessionHasInterruptedToolParts(session types.Session) bool {
-	for _, message := range session.Messages {
-		if message.Type != "assistant" {
-			continue
-		}
-		for _, part := range message.Parts {
-			if needsInterruptedToolPartSettlement(part) {
-				return true
-			}
-		}
-	}
-	return false
+	return types.SessionHasInterruptedToolParts(session)
 }
 
 // recoverInterruptedToolParts 扫描会话中全部助手消息，将未落定的工具部件统一收口为失败终态。
@@ -348,10 +388,7 @@ func settleInterruptedAssistantMessage(message types.Message, now time.Time) (ty
 // 尚未进入终态（如 requested / needs_confirmation / running），或缺失结果载荷，都必须收口。
 // 已转交后台的 async_pending（带受理结果）与已落定终态的部件保持原样。
 func needsInterruptedToolPartSettlement(part types.MessagePart) bool {
-	if part.Type != "tool" {
-		return false
-	}
-	return !isTerminalToolPartState(part.State) || part.Result == nil
+	return types.NeedsInterruptedToolPartSettlement(part)
 }
 
 func interruptedToolPartResult(part types.MessagePart, now time.Time) *types.ToolPartResult {
@@ -381,14 +418,14 @@ func settleInterruptedSessionStatus(raw string, hasOtherActiveRun bool) (types.R
 }
 
 func isInterruptedSessionStatus(status types.RunStatus) bool {
-	return status == types.RunStatusRunning || status == types.RunStatusWaitingConfirmation
+	return types.IsInterruptedSessionStatus(status)
 }
 
 func (s *system) recoverSessionAsyncToolTasks(session types.Session) (types.Session, []types.Message, bool) {
 	before := append([]types.AsyncToolTask(nil), session.AsyncToolTasks...)
 	session = s.recoverAsyncToolTasks(session)
-	// 启动时不存在活动运行，落盘的认领标记都是上次进程遗留的陈旧认领，先清除以便重试。
-	session = clearStaleAsyncToolClaims(session)
+	// 只清除不属于本进程活跃运行的陈旧认领标记，避免误伤并发运行中的认领。
+	session, _ = s.clearStaleAsyncToolClaims(session)
 	ready := readyAsyncToolTasks(session.AsyncToolTasks)
 	if len(ready) == 0 {
 		return session, nil, !reflect.DeepEqual(before, session.AsyncToolTasks)
@@ -448,16 +485,45 @@ func (s *system) asyncToolTaskSnapshot(task types.AsyncToolTask) (types.AsyncToo
 	return runtimeTask, true
 }
 
-// clearStaleAsyncToolClaims 清除未完成任务的陈旧认领标记。
-func clearStaleAsyncToolClaims(session types.Session) types.Session {
-	for index := range session.AsyncToolTasks {
-		task := &session.AsyncToolTasks[index]
-		if task.CompletedAt.IsZero() && !task.InjectionClaimedAt.IsZero() {
-			task.InjectionClaimedAt = time.Time{}
-			task.InjectionClaimRunID = ""
+func (s *system) isActiveRunID(runID string) bool {
+	runID = strings.TrimSpace(runID)
+	if runID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.runs[runID]
+	return ok && record != nil && record.terminalAt.IsZero()
+}
+
+func (s *system) sessionHasStaleAsyncToolClaims(session types.Session) bool {
+	for _, task := range session.AsyncToolTasks {
+		if task.CompletedAt.IsZero() && !task.InjectionClaimedAt.IsZero() && !s.isActiveRunID(task.InjectionClaimRunID) {
+			return true
 		}
 	}
-	return session
+	return false
+}
+
+// clearStaleAsyncToolClaims 清除未完成任务上不属于本进程活跃运行的陈旧认领标记。
+func (s *system) clearStaleAsyncToolClaims(session types.Session) (types.Session, bool) {
+	if !s.sessionHasStaleAsyncToolClaims(session) {
+		return session, false
+	}
+	tasks := append([]types.AsyncToolTask(nil), session.AsyncToolTasks...)
+	changed := false
+	for index := range tasks {
+		task := &tasks[index]
+		if task.CompletedAt.IsZero() && !task.InjectionClaimedAt.IsZero() && !s.isActiveRunID(task.InjectionClaimRunID) {
+			task.InjectionClaimedAt = time.Time{}
+			task.InjectionClaimRunID = ""
+			changed = true
+		}
+	}
+	if changed {
+		session.AsyncToolTasks = tasks
+	}
+	return session, changed
 }
 
 // sessionHasAsyncToolResult 判断会话中是否已存在绑定该任务 ID 的结果消息。

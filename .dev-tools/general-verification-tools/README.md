@@ -27,4 +27,4 @@
 - [verify-secret-scan](verify-secret-scan/README.md)：基于 `gitleaks` 的工作区、暂存区与全量历史静态密钥扫描原子（配置见仓库根 `.gitleaks.toml`）。
 - [verify-static-lint](verify-static-lint/README.md)：统一静态检查原子：主仓与 `.dev-tools` 模块经 `golangci-lint`（配置见仓库根 `.golangci.yml`）全量检查。
 
-<!-- edm-dep: eucli-run.json @ 8294c9ef782e -->
+<!-- edm-dep: eucli-run.json @ 2fdc572ade19 -->

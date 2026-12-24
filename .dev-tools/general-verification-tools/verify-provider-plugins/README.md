@@ -27,4 +27,4 @@ go -C .dev-tools run ./general-verification-tools/verify-provider-plugins -root 
 4. **启停与清理边界**：验证 `disable` 后刷新、认证与对话全部快速失败，`enable` 后自动恢复常驻进程，删除供应商后回读 `404` 且插件实例隔离目录彻底回收；
 5. **停机与零污染收尾**：验证进程退出、端口关闭、哨兵主目录（`HOME` / `APPDATA`）零越界、仓库 `data/` 与源码工作区零改动。
 
-<!-- edm-dep: .dev-tools/general-verification-tools/verify-provider-plugins/main.go @ pending -->
+<!-- edm-dep: .dev-tools/general-verification-tools/verify-provider-plugins/main.go @ 2fdc572ade19 -->

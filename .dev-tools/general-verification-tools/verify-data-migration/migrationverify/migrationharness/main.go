@@ -12,8 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	datamigration "eucli-box/src/data-migration-system"
 	"eucli-box/pkg/datapaths"
+	datamigration "eucli-box/src/data-migration-system"
+	boxmigrations "eucli-box/src/data-migration-system/migrations"
 )
 
 func main() {
@@ -27,26 +28,44 @@ func run(ctx context.Context, args []string) error {
 	flags := flag.NewFlagSet("migrationharness", flag.ContinueOnError)
 	dataDir := flags.String("data-dir", "", "isolated data directory")
 	target := flags.String("target", "", "target data version")
-	chain := flags.String("chain", "ok", "test chain: ok or gap")
+	chain := flags.String("chain", "ok", "test chain: ok, gap, or official")
 	failAt := flags.Int("fail-at", 0, "step whose Apply fails (1-based)")
 	verifyFailAt := flags.Int("verify-fail-at", 0, "step whose Verify fails (1-based)")
 	crashAt := flags.Int("crash-at", 0, "step whose Apply crashes the process (1-based)")
 	corruptBackup := flags.Bool("corrupt-backup", false, "corrupt backup manifest before Run")
+	stopAfterPrepare := flags.Bool("stop-after-prepare", false, "stop after Prepare so caller can inspect backup manifest")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
 	if strings.TrimSpace(*dataDir) == "" || strings.TrimSpace(*target) == "" {
 		return fmt.Errorf("-data-dir 与 -target 必填")
 	}
-	if *chain != "ok" && *chain != "gap" {
-		return fmt.Errorf("-chain 只接受 ok 或 gap")
-	}
-	if err := registerHarnessSteps(*chain, *failAt, *verifyFailAt, *crashAt); err != nil {
-		return err
+	switch *chain {
+	case "ok", "gap":
+		if err := registerHarnessSteps(*chain, *failAt, *verifyFailAt, *crashAt); err != nil {
+			return err
+		}
+	case "official":
+		if err := boxmigrations.RegisterAll(); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("-chain 只接受 ok、gap 或 official")
 	}
 	session, err := datamigration.Prepare(ctx, *dataDir, *target)
 	if err != nil {
 		return err
+	}
+	if *stopAfterPrepare {
+		payload, err := json.Marshal(map[string]string{
+			"state":        "prepared",
+			"workspaceDir": datamigration.WorkspaceDir(*dataDir),
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(payload))
+		return nil
 	}
 	if *corruptBackup {
 		if err := corruptLatestBackup(*dataDir); err != nil {

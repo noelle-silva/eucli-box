@@ -24,12 +24,13 @@ const (
 	variantV1Clean        = "v1-clean"
 	variantCorruptVersion = "corrupt-version"
 	variantCorruptBackup  = "corrupt-backup"
+	variantV130Clean      = "v130-clean"
 	variantAll            = "all-variants"
 )
 
 // legalVariantNames 返回全部合法变体名，用于未知变体错误信息。
 func legalVariantNames() []string {
-	return []string{variantV1Clean, variantCorruptVersion, variantCorruptBackup, variantAll}
+	return []string{variantV1Clean, variantCorruptVersion, variantCorruptBackup, variantV130Clean, variantAll}
 }
 
 // Topic 是冻结历史版本与坏备份快照生成器。
@@ -120,7 +121,7 @@ func parseVariant(raw []byte) (string, error) {
 // resolveVariants 把变体选择展开为本次要写出的变体清单。
 func resolveVariants(selection string) ([]string, error) {
 	switch selection {
-	case variantV1Clean, variantCorruptVersion, variantCorruptBackup:
+	case variantV1Clean, variantCorruptVersion, variantCorruptBackup, variantV130Clean:
 		return []string{selection}, nil
 	case variantAll:
 		return []string{variantV1Clean, variantCorruptVersion, variantCorruptBackup}, nil

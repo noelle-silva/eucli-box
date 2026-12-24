@@ -9,7 +9,7 @@ import (
 	"devtools/eucli-testdata/engine"
 )
 
-// expectedPresets 是 list --json 必须完整列出的 4 套自由叠层封装。
+// expectedPresets 是 list --json 必须完整列出的 6 套自由叠层封装。
 var expectedPresets = map[string][]string{
 	"minimal":     {},
 	presetDevRich: {"catalog", "rich-render", "prompts-and-knowledge"},
@@ -17,17 +17,22 @@ var expectedPresets = map[string][]string{
 	presetStudioShowcase: {
 		"catalog", "rich-render", "bulk-sessions", "prompts-and-knowledge",
 	},
+	presetProviderPluginsReady: {"catalog", "provider-plugins"},
+	presetMigrationHeavyV130:   {"legacy-v130-heavy"},
 }
 
-// expectedTopics 是 list --json 必须完整列出的 7 颗主题（基底 + 6 颗主题原子）。
+// expectedTopics 是 list --json 必须完整列出的 10 颗主题（基底 + 9 颗主题原子）。
 var expectedTopics = []string{
 	"base",
 	"bulk-sessions",
 	"catalog",
 	"custom-inject",
 	"legacy-migration",
+	"legacy-v130-heavy",
 	"prompts-and-knowledge",
+	"provider-plugins",
 	"rich-render",
+	"unrelated-blobs",
 }
 
 func TestListCatalogCoversAllPresetsAndTopics(t *testing.T) {
@@ -82,6 +87,8 @@ func TestPresetPlansResolveTopics(t *testing.T) {
 		{presetStudioShowcase, []string{
 			"base", "catalog", "rich-render", "bulk-sessions", "prompts-and-knowledge",
 		}},
+		{presetProviderPluginsReady, []string{"base", "catalog", "provider-plugins"}},
+		{presetMigrationHeavyV130, []string{"legacy-v130-heavy"}},
 	}
 	for _, testCase := range cases {
 		plan, err := engine.DefaultRegistry.ResolvePlan(engine.GenerateRequest{Preset: testCase.preset})

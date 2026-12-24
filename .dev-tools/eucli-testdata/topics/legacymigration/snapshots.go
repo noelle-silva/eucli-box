@@ -48,8 +48,23 @@ func buildScene(variant string) (variantScene, error) {
 		return variantScene{dataFiles: corruptVersionDataFiles()}, nil
 	case variantCorruptBackup:
 		return corruptBackupScene(), nil
+	case variantV130Clean:
+		return variantScene{dataFiles: v130CleanDataFiles()}, nil
 	default:
 		return variantScene{}, fmt.Errorf("未知的 legacy-migration 样本变体 %q", variant)
+	}
+}
+
+// v130CleanDataFiles 是冻结的 v1.3.0 待升级数据区：
+// 模拟 0.1.41 遗留的缺失 connectionMode 供应商文件，可直接作为 1.3.0 → 1.4.0 真实升级输入。
+func v130CleanDataFiles() []sceneFile {
+	return []sceneFile{
+		{path: frozenVersionPath, content: frozenV130VersionJSON},
+		{path: "providers/td-legacy-openai/data.json", content: frozenV130OpenAIProviderJSON},
+		{path: "providers/td-legacy-anthropic/data.json", content: frozenV130AnthropicProviderJSON},
+		{path: "providers/order.json", content: frozenV130ProviderOrderJSON},
+		{path: "roles/td-v130-role/data.json", content: frozenV130RoleJSON},
+		{path: "sessions/roles/td-v130-role/td-v130-session/data.json", content: frozenV130SessionJSON},
 	}
 }
 
@@ -218,5 +233,134 @@ const frozenCorruptManifestJSON = `{
   ],
   "totalBytes": 121,
   "createdAt": "2024-01-01T00:00:00Z"
+}
+`
+
+// frozenV130VersionJSON 是冻结的 1.3.0 版本事实，供 1.3.0 → 1.4.0 迁移验收使用。
+const frozenV130VersionJSON = `{
+  "version": "1.3.0",
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z"
+}
+`
+
+// frozenV130OpenAIProviderJSON 是刻意缺少 connectionMode 的 1.3.0 遗留 OpenAI 供应商。
+const frozenV130OpenAIProviderJSON = `{
+  "id": "td-legacy-openai",
+  "name": "遗留 v1.3.0 OpenAI 供应商",
+  "baseUrl": "https://api.openai.example/v1",
+  "protocol": "openai",
+  "apiKeyStrategy": "sequential",
+  "apiKeys": [
+    {
+      "id": "td-legacy-key-openai",
+      "name": "遗留占位密钥",
+      "key": "sk-testdata-v130-openai-placeholder",
+      "enabled": true,
+      "weight": 1,
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "registeredModels": [
+    {
+      "id": "td-legacy-gpt",
+      "sourceModelId": "gpt-5.5",
+      "protocol": "openai",
+      "supportsReasoning": true,
+      "defaultReasoningEffort": "medium",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z"
+}
+`
+
+// frozenV130AnthropicProviderJSON 是刻意缺少 connectionMode 的 1.3.0 遗留 Anthropic 供应商。
+const frozenV130AnthropicProviderJSON = `{
+  "id": "td-legacy-anthropic",
+  "name": "遗留 v1.3.0 Anthropic 供应商",
+  "baseUrl": "https://api.anthropic.example/v1",
+  "protocol": "anthropic_latest",
+  "apiKeyStrategy": "sequential",
+  "apiKeys": [
+    {
+      "id": "td-legacy-key-anthropic",
+      "name": "遗留占位密钥",
+      "key": "sk-ant-testdata-v130-placeholder",
+      "enabled": true,
+      "weight": 1,
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "registeredModels": [
+    {
+      "id": "td-legacy-claude",
+      "sourceModelId": "claude-sonnet-5-5",
+      "protocol": "anthropic_latest",
+      "supportsReasoning": true,
+      "defaultReasoningEffort": "high",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z"
+}
+`
+
+const frozenV130ProviderOrderJSON = `{
+  "ids": [
+    "td-legacy-openai",
+    "td-legacy-anthropic"
+  ]
+}
+`
+
+const frozenV130RoleJSON = `{
+  "id": "td-v130-role",
+  "name": "v1.3.0 迁移验收角色",
+  "description": "legacy-v130 冻结角色样本",
+  "prompts": [
+    {
+      "id": "td-v130-prompt",
+      "role": "system",
+      "content": "你是冻结在 1.3.0 的迁移验收角色。",
+      "order": 0,
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "modelConfig": {
+    "candidates": [],
+    "defaultCandidateId": "",
+    "temperature": 0.2
+  },
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z"
+}
+`
+
+const frozenV130SessionJSON = `{
+  "id": "td-v130-session",
+  "roleId": "td-v130-role",
+  "title": "v1.3.0 迁移前历史会话",
+  "status": "idle",
+  "version": 1,
+  "messages": [
+    {
+      "id": "td-v130-msg-1",
+      "type": "user",
+      "content": "这是 1.3.0 升级前留存的历史消息。",
+      "createdAt": "2026-01-01T00:00:00Z",
+      "updatedAt": "2026-01-01T00:00:00Z"
+    }
+  ],
+  "createdAt": "2026-01-01T00:00:00Z",
+  "updatedAt": "2026-01-01T00:00:00Z",
+  "lastActive": "2026-01-01T00:00:00Z"
 }
 `

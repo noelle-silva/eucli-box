@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"eucli-box/pkg/datapaths"
+	"eucli-box/pkg/types"
 )
 
 func TestStatusVocabularyCheck(t *testing.T) {
@@ -116,5 +117,73 @@ func TestNewLeaseNameIsTaggedAndNumeric(t *testing.T) {
 	}
 	if _, err := strconv.ParseInt(strings.TrimPrefix(name, prefix), 10, 64); err != nil {
 		t.Fatalf("lease name suffix is not numeric: %v", err)
+	}
+}
+
+func TestAssertBackupManifestScopedToProviders(t *testing.T) {
+	valid := inspectedBackupManifest{
+		SchemaVersion: 1,
+		TotalBytes:    2048,
+	}
+	valid.Files = append(valid.Files,
+		struct {
+			Path      string `json:"path"`
+			SizeBytes int64  `json:"sizeBytes"`
+			SHA256    string `json:"sha256"`
+		}{Path: ".meta/version.json", SizeBytes: 120},
+		struct {
+			Path      string `json:"path"`
+			SizeBytes int64  `json:"sizeBytes"`
+			SHA256    string `json:"sha256"`
+		}{Path: "providers/td-legacy-openai/data.json", SizeBytes: 1928},
+	)
+	if err := assertBackupManifestScopedToProviders(valid); err != nil {
+		t.Fatalf("valid scoped manifest rejected: %v", err)
+	}
+
+	leaked := valid
+	leaked.Files = append(leaked.Files, struct {
+		Path      string `json:"path"`
+		SizeBytes int64  `json:"sizeBytes"`
+		SHA256    string `json:"sha256"`
+	}{Path: "uploads/b001/shard-00/item-00000.dat", SizeBytes: 96})
+	if err := assertBackupManifestScopedToProviders(leaked); err == nil {
+		t.Fatal("expected manifest containing uploads/ to be rejected")
+	}
+
+	oversized := valid
+	oversized.TotalBytes = heavyBackupMaxBytes + 1
+	if err := assertBackupManifestScopedToProviders(oversized); err == nil {
+		t.Fatal("expected oversized backup manifest to be rejected")
+	}
+}
+
+func TestAssertBoxMigratingError(t *testing.T) {
+	okPayload := []byte(`{"error":{"code":"gateway.box_migrating","message":"migrating"}}`)
+	if err := assertBoxMigratingError("POST", "/api/providers", rawHTTPResult{status: 503, body: okPayload}); err != nil {
+		t.Fatalf("valid 503 box_migrating rejected: %v", err)
+	}
+	if err := assertBoxMigratingError("POST", "/api/providers", rawHTTPResult{status: 204, body: nil}); err == nil {
+		t.Fatal("expected 204 to fail box_migrating check")
+	}
+	wrongCode := []byte(`{"error":{"code":"gateway.internal_error","message":"boom"}}`)
+	if err := assertBoxMigratingError("POST", "/api/providers", rawHTTPResult{status: 503, body: wrongCode}); err == nil {
+		t.Fatal("expected wrong error code to fail box_migrating check")
+	}
+}
+
+func TestAssertLegacyProvidersMigrated(t *testing.T) {
+	okList := []types.ProviderSummary{
+		{ID: "td-legacy-openai", ConnectionMode: types.ProviderConnectionModeAPI},
+		{ID: "td-legacy-anthropic", ConnectionMode: types.ProviderConnectionModeAPI},
+	}
+	if err := assertLegacyProvidersMigrated(okList, []string{"td-legacy-openai", "td-legacy-anthropic"}); err != nil {
+		t.Fatalf("valid migrated providers rejected: %v", err)
+	}
+	missingMode := []types.ProviderSummary{
+		{ID: "td-legacy-openai", ConnectionMode: ""},
+	}
+	if err := assertLegacyProvidersMigrated(missingMode, []string{"td-legacy-openai"}); err == nil {
+		t.Fatal("expected provider without connectionMode to fail")
 	}
 }

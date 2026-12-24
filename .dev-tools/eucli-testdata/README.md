@@ -66,6 +66,8 @@ go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 | `dev-rich` | `catalog`、`rich-render`、`prompts-and-knowledge` | 日常开发全景 |
 | `stress` | `catalog`、`bulk-sessions` | 压测与吞吐 |
 | `studio-showcase` | `catalog`、`rich-render`、`bulk-sessions`、`prompts-and-knowledge` | 演示橱窗 |
+| `provider-plugins-ready` | `catalog`、`provider-plugins` | 双模供应商与插件状态就绪态 |
+| `migration-heavy-v130` | `legacy-v130-heavy` | 重负载 v1.3.0 范围迁移与备份排除压测现场 |
 
 ## 主题原子（topics）
 
@@ -73,11 +75,14 @@ go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 | --- | --- | --- |
 | `base` | base | 必备基底：数据版本、供应商、模型组、角色与长期访问 Key |
 | `catalog` | curated | 实体骨架：多协议供应商、模型组、角色、工作区与桌面组织 |
+| `provider-plugins` | curated | 双模供应商与插件登记集：合法 v1.4.0 API/插件双模供应商、混合兜底模型组与插件状态登记项 |
 | `rich-render` | curated | 高质量渲染全集：复杂 Markdown、数学公式与 Mermaid 图表、思考/工具/多模态、分支消息树 |
 | `prompts-and-knowledge` | curated | 提示词与配置生态：提示词库、Hook 预设、占位符、任务树、贴纸与请求记录 |
 | `bulk-sessions` | synthetic | 受控随机压测集：固定种子批量生成多角色/工作区会话、长对话与分支树 |
+| `unrelated-blobs` | synthetic | 非核心无关目录与大文件集：在 `uploads/`、`workspaces/unrelated-blobs/`、`cache/` 生成受控小文件与多 MB 二进制块 |
 | `custom-inject` | custom | 参数化定向注入：按 JSON 规格向指定隔离目录写入定制会话、消息与分支 |
-| `legacy-migration` | legacy | 冻结历史迁移样本：1.0.0 干净数据区、损坏版本文件与中断的损坏备份现场 |
+| `legacy-migration` | legacy | 冻结历史迁移样本：1.0.0 干净数据区、损坏版本文件、中断损坏备份现场与 `v130-clean` 样本 |
+| `legacy-v130-heavy` | legacy | 重负载 v1.3.0 待升级现场：直接产出可引导 1.3.0 数据区并叠加 2,100+ 无关文件与多 MB 大文件 |
 
 `legacy-migration` 是原始落盘主题（`StandaloneRaw`）：直接写出冻结的历史磁盘结构，不初始化基底，也不支持 `--append`；样本落在 `<out>/v1-clean/`、`<out>/corrupt-version/` 与 `<out>/corrupt-backup/`。
 
@@ -129,11 +134,13 @@ eucli-testdata/
   engine/                 核心引擎：注册表、计划解析、路径守卫、清单、确定性 PRNG、批次执行
   topics/base/            必备基底主题
   topics/catalog/         实体骨架主题
+  topics/providerplugins/ 双模供应商与插件登记主题
   topics/richrender/      高质量渲染主题
   topics/prompts/         提示词与配置生态主题
   topics/bulksessions/    受控随机压测主题
+  topics/unrelatedblobs/  非核心无关目录与多 MB 大文件压测主题
   topics/custominject/    参数化定向注入主题
-  topics/legacymigration/ 冻结历史迁移样本主题
+  topics/legacymigration/ 冻结历史迁移样本与重负载 v1.3.0 主题
 ```
 
 批次清单落在 `<outDir>/.testdata-manifest.json`，记录批次序号、模式、种子、主题、计数与 `baseEntities`。同一批次内的主题通过 `BatchContext.State` 共享权威实体 ID。

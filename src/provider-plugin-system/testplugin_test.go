@@ -43,7 +43,7 @@ func buildStubProviderBinary(t *testing.T) string {
 		out := filepath.Join(dir, name)
 		cmd := exec.Command("go", "build", "-o", out, src)
 		if output, err := cmd.CombinedOutput(); err != nil {
-			stubBinaryErr = fmt.Errorf("build stub provider plugin: %v: %s", err, string(output))
+			stubBinaryErr = fmt.Errorf("build stub provider plugin: %w: %s", err, string(output))
 			return
 		}
 		stubBinaryPath = out

@@ -11,25 +11,11 @@ import (
 
 func (s *system) SaveProvider(ctx context.Context, provider types.Provider) error {
 	provider = normalizeProvider(provider)
+	var err error
 	if provider.ConnectionMode == types.ProviderConnectionModePlugin {
-		if s.plugins == nil {
-			return providerInvalid("provider plugin system is not configured", nil)
-		}
-		if strings.TrimSpace(provider.PluginID) == "" {
-			return providerInvalid("provider pluginId is required", nil)
-		}
-		pluginView, err := s.plugins.LoadPlugin(ctx, provider.PluginID)
+		provider, err = s.preparePluginProvider(ctx, provider)
 		if err != nil {
-			return providerInvalid("provider plugin was not found", err)
-		}
-		if pluginView.Status != types.ProviderPluginStatusActive {
-			return providerInvalid("provider plugin is unavailable", nil)
-		}
-		if err := s.plugins.ValidateInstanceConfig(ctx, provider.PluginID, provider.PluginConfig); err != nil {
-			return providerInvalid("provider plugin config is invalid", err)
-		}
-		if provider.Protocol == "" {
-			provider.Protocol = pluginView.DefaultProtocol
+			return err
 		}
 	}
 	if err := validateProvider(provider); err != nil {
@@ -100,6 +86,29 @@ func (s *system) DeleteProvider(ctx context.Context, providerID string) error {
 	return nil
 }
 
+func (s *system) preparePluginProvider(ctx context.Context, provider types.Provider) (types.Provider, error) {
+	if s.plugins == nil {
+		return provider, providerInvalid("provider plugin system is not configured", nil)
+	}
+	if strings.TrimSpace(provider.PluginID) == "" {
+		return provider, providerInvalid("provider pluginId is required", nil)
+	}
+	pluginView, err := s.plugins.LoadPlugin(ctx, provider.PluginID)
+	if err != nil {
+		return provider, providerInvalid("provider plugin was not found", err)
+	}
+	if pluginView.Status != types.ProviderPluginStatusActive {
+		return provider, providerInvalid("provider plugin is unavailable", nil)
+	}
+	if err := s.plugins.ValidateInstanceConfig(ctx, provider.PluginID, provider.PluginConfig); err != nil {
+		return provider, providerInvalid("provider plugin config is invalid", err)
+	}
+	if provider.Protocol == "" {
+		provider.Protocol = pluginView.DefaultProtocol
+	}
+	return provider, nil
+}
+
 func validateProvider(provider types.Provider) error {
 	if strings.TrimSpace(provider.ID) == "" {
 		return providerInvalid("provider id is required", nil)
@@ -109,60 +118,81 @@ func validateProvider(provider types.Provider) error {
 	}
 	switch provider.ConnectionMode {
 	case types.ProviderConnectionModeAPI:
-		if strings.TrimSpace(provider.PluginID) != "" {
-			return providerInvalid("api provider cannot declare pluginId", nil)
-		}
-		if strings.TrimSpace(provider.BaseURL) == "" {
-			return providerInvalid("provider base url is required", nil)
-		}
-		parsed, err := url.ParseRequestURI(provider.BaseURL)
-		if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-			return providerInvalid("provider base url is invalid", err)
-		}
-		if parsed.Scheme != "http" && parsed.Scheme != "https" {
-			return providerInvalid("provider base url must use http or https", nil)
-		}
-		if _, err := adapterFor(provider.Protocol); err != nil {
+		if err := validateAPIProvider(provider); err != nil {
 			return err
 		}
-		if len(provider.APIKeys) == 0 {
-			return providerInvalid("provider api key is required", nil)
-		}
-		seenKeyIDs := map[string]struct{}{}
-		seenKeyNames := map[string]struct{}{}
-		for _, key := range provider.APIKeys {
-			if strings.TrimSpace(key.ID) == "" {
-				return providerInvalid("provider api key id is required", nil)
-			}
-			if strings.TrimSpace(key.Name) == "" {
-				return providerInvalid("provider api key name is required", nil)
-			}
-			if strings.TrimSpace(key.Key) == "" {
-				return providerInvalid("provider api key value is required", nil)
-			}
-			if _, ok := seenKeyIDs[key.ID]; ok {
-				return providerInvalid("provider api key id must be unique", nil)
-			}
-			if _, ok := seenKeyNames[key.Name]; ok {
-				return providerInvalid("provider api key name must be unique", nil)
-			}
-			seenKeyIDs[key.ID] = struct{}{}
-			seenKeyNames[key.Name] = struct{}{}
-		}
 	case types.ProviderConnectionModePlugin:
-		if strings.TrimSpace(provider.PluginID) == "" {
-			return providerInvalid("provider pluginId is required", nil)
-		}
-		if provider.Protocol != "" {
-			if _, err := adapterFor(provider.Protocol); err != nil {
-				return err
-			}
+		if err := validatePluginProvider(provider); err != nil {
+			return err
 		}
 	default:
 		return providerInvalid("provider connectionMode must be api or provider_plugin", nil)
 	}
-	seenModelIDs := map[string]struct{}{}
-	for _, model := range provider.RegisteredModels {
+	return validateRegisteredModels(provider.RegisteredModels)
+}
+
+func validateAPIProvider(provider types.Provider) error {
+	if strings.TrimSpace(provider.PluginID) != "" {
+		return providerInvalid("api provider cannot declare pluginId", nil)
+	}
+	if strings.TrimSpace(provider.BaseURL) == "" {
+		return providerInvalid("provider base url is required", nil)
+	}
+	parsed, err := url.ParseRequestURI(provider.BaseURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return providerInvalid("provider base url is invalid", err)
+	}
+	if parsed.Scheme != "http" && parsed.Scheme != "https" {
+		return providerInvalid("provider base url must use http or https", nil)
+	}
+	if _, err := adapterFor(provider.Protocol); err != nil {
+		return err
+	}
+	return validateProviderAPIKeys(provider.APIKeys)
+}
+
+func validateProviderAPIKeys(keys []types.ProviderAPIKey) error {
+	if len(keys) == 0 {
+		return providerInvalid("provider api key is required", nil)
+	}
+	seenKeyIDs := make(map[string]struct{}, len(keys))
+	seenKeyNames := make(map[string]struct{}, len(keys))
+	for _, key := range keys {
+		if strings.TrimSpace(key.ID) == "" {
+			return providerInvalid("provider api key id is required", nil)
+		}
+		if strings.TrimSpace(key.Name) == "" {
+			return providerInvalid("provider api key name is required", nil)
+		}
+		if strings.TrimSpace(key.Key) == "" {
+			return providerInvalid("provider api key value is required", nil)
+		}
+		if _, ok := seenKeyIDs[key.ID]; ok {
+			return providerInvalid("provider api key id must be unique", nil)
+		}
+		if _, ok := seenKeyNames[key.Name]; ok {
+			return providerInvalid("provider api key name must be unique", nil)
+		}
+		seenKeyIDs[key.ID] = struct{}{}
+		seenKeyNames[key.Name] = struct{}{}
+	}
+	return nil
+}
+
+func validatePluginProvider(provider types.Provider) error {
+	if strings.TrimSpace(provider.PluginID) == "" {
+		return providerInvalid("provider pluginId is required", nil)
+	}
+	if provider.Protocol == "" {
+		return nil
+	}
+	_, err := adapterFor(provider.Protocol)
+	return err
+}
+
+func validateRegisteredModels(models []types.ProviderRegisteredModel) error {
+	seenModelIDs := make(map[string]struct{}, len(models))
+	for _, model := range models {
 		if strings.TrimSpace(model.ID) == "" {
 			return providerInvalid("registered model id is required", nil)
 		}
@@ -195,42 +225,9 @@ func normalizeProvider(provider types.Provider) types.Provider {
 	provider.Key = strings.TrimSpace(provider.Key)
 
 	if provider.ConnectionMode == types.ProviderConnectionModePlugin {
-		provider.BaseURL = ""
-		provider.Key = ""
-		provider.APIKeyStrategy = ""
-		provider.APIKeys = nil
-		if len(provider.PluginConfig) > 0 {
-			copied := make(map[string]any, len(provider.PluginConfig))
-			for k, v := range provider.PluginConfig {
-				copied[k] = v
-			}
-			provider.PluginConfig = copied
-		} else {
-			provider.PluginConfig = nil
-		}
+		provider = normalizePluginConnectionFields(provider)
 	} else {
-		provider.PluginID = ""
-		provider.PluginConfig = nil
-		provider.APIKeyStrategy = normalizeRotationStrategy(provider.APIKeyStrategy)
-		apiKeys := make([]types.ProviderAPIKey, 0, len(provider.APIKeys)+1)
-		if len(provider.APIKeys) == 0 && provider.Key != "" {
-			apiKeys = append(apiKeys, types.ProviderAPIKey{ID: "legacy", Name: "默认 Key", Key: provider.Key, Enabled: true, Weight: 1, CreatedAt: now, UpdatedAt: now})
-		}
-		for _, key := range provider.APIKeys {
-			key.ID = strings.TrimSpace(key.ID)
-			key.Name = strings.TrimSpace(key.Name)
-			key.Key = strings.TrimSpace(key.Key)
-			key.Weight = positiveWeight(key.Weight)
-			if key.CreatedAt.IsZero() {
-				key.CreatedAt = now
-			}
-			if key.UpdatedAt.IsZero() {
-				key.UpdatedAt = key.CreatedAt
-			}
-			apiKeys = append(apiKeys, key)
-		}
-		provider.APIKeys = apiKeys
-		provider.Key = ""
+		provider = normalizeAPIConnectionFields(provider, now)
 	}
 
 	models := make([]types.ModelInfo, 0, len(provider.Models))
@@ -267,6 +264,49 @@ func normalizeProvider(provider types.Provider) types.Provider {
 		registered = append(registered, model)
 	}
 	provider.RegisteredModels = registered
+	return provider
+}
+
+func normalizePluginConnectionFields(provider types.Provider) types.Provider {
+	provider.BaseURL = ""
+	provider.Key = ""
+	provider.APIKeyStrategy = ""
+	provider.APIKeys = nil
+	if len(provider.PluginConfig) == 0 {
+		provider.PluginConfig = nil
+		return provider
+	}
+	copied := make(map[string]any, len(provider.PluginConfig))
+	for k, v := range provider.PluginConfig {
+		copied[k] = v
+	}
+	provider.PluginConfig = copied
+	return provider
+}
+
+func normalizeAPIConnectionFields(provider types.Provider, now time.Time) types.Provider {
+	provider.PluginID = ""
+	provider.PluginConfig = nil
+	provider.APIKeyStrategy = normalizeRotationStrategy(provider.APIKeyStrategy)
+	apiKeys := make([]types.ProviderAPIKey, 0, len(provider.APIKeys)+1)
+	if len(provider.APIKeys) == 0 && provider.Key != "" {
+		apiKeys = append(apiKeys, types.ProviderAPIKey{ID: "legacy", Name: "默认 Key", Key: provider.Key, Enabled: true, Weight: 1, CreatedAt: now, UpdatedAt: now})
+	}
+	for _, key := range provider.APIKeys {
+		key.ID = strings.TrimSpace(key.ID)
+		key.Name = strings.TrimSpace(key.Name)
+		key.Key = strings.TrimSpace(key.Key)
+		key.Weight = positiveWeight(key.Weight)
+		if key.CreatedAt.IsZero() {
+			key.CreatedAt = now
+		}
+		if key.UpdatedAt.IsZero() {
+			key.UpdatedAt = key.CreatedAt
+		}
+		apiKeys = append(apiKeys, key)
+	}
+	provider.APIKeys = apiKeys
+	provider.Key = ""
 	return provider
 }
 

@@ -316,105 +316,121 @@ func (p *session) callUnary(ctx context.Context, message proto.Message, timeout 
 	}
 }
 
+type streamAccumulator struct {
+	startedAt  time.Time
+	statusCode int
+	headers    map[string][]string
+	bodyBuf    bytes.Buffer
+	headSeen   bool
+}
+
+func (a *streamAccumulator) response() types.HTTPResponse {
+	return types.HTTPResponse{
+		StatusCode: a.statusCode,
+		Headers:    a.headers,
+		Body:       a.bodyBuf.Bytes(),
+		Duration:   time.Since(a.startedAt),
+	}
+}
+
+func (p *session) registerStream(requestID string) (*streamWaiter, error) {
+	waiter := &streamWaiter{ch: make(chan proto.Message, streamChannelBuffer)}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.readErr != nil {
+		return nil, &invokeFailure{message: "控制通道已断开", cause: p.readErr, fatal: true}
+	}
+	p.streams[requestID] = waiter
+	return waiter, nil
+}
+
+func (p *session) unregisterStream(requestID string, waiter *streamWaiter) {
+	p.mu.Lock()
+	waiter.closed = true
+	delete(p.streams, requestID)
+	p.mu.Unlock()
+	for {
+		select {
+		case <-waiter.ch:
+		default:
+			return
+		}
+	}
+}
+
+func (p *session) applyStreamFrame(requestID string, frame proto.Message, acc *streamAccumulator, onChunk types.HTTPStreamHandler) (bool, error) {
+	switch frame.Type {
+	case proto.MessageHTTPHead:
+		acc.headSeen = true
+		acc.statusCode = frame.StatusCode
+		acc.headers = cloneHeaders(frame.ResponseHeaders)
+		return false, nil
+	case proto.MessageHTTPChunk:
+		raw, err := base64.StdEncoding.DecodeString(frame.DataBase64)
+		if err != nil {
+			_ = p.write(proto.Message{Type: proto.MessageCancel, RequestID: requestID})
+			return true, pluginExecutionInvalid("供应商插件流式分片解码失败", err)
+		}
+		if len(raw) == 0 {
+			return false, nil
+		}
+		acc.bodyBuf.Write(raw)
+		if onChunk == nil {
+			return false, nil
+		}
+		if err := onChunk(types.HTTPStreamChunk{Data: raw}); err != nil {
+			_ = p.write(proto.Message{Type: proto.MessageCancel, RequestID: requestID})
+			return true, err
+		}
+		return false, nil
+	case proto.MessageHTTPEnd:
+		if frame.Status != "" && frame.Status != proto.StatusSuccess {
+			return true, pluginExecutionFailed(nonEmpty(frame.Error, "provider plugin stream failed"), nil)
+		}
+		if !acc.headSeen && frame.StatusCode > 0 {
+			acc.statusCode = frame.StatusCode
+		}
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
 // callStream 发起一次流式 HTTP 代理请求：依次消费 http_head → 若干 http_chunk → http_end，
 // 每次收到帧即重置空闲计时；取消或回调出错立即发送 cancel 通知插件终止上游连接。
 func (p *session) callStream(ctx context.Context, message proto.Message, idleTimeout time.Duration, onChunk types.HTTPStreamHandler) (types.HTTPResponse, error) {
 	if idleTimeout <= 0 {
 		idleTimeout = p.config.timeout
 	}
-	startedAt := time.Now()
 	requestID := utils.NewID(requestIDPrefix)
 	message.RequestID = requestID
-	waiter := &streamWaiter{ch: make(chan proto.Message, streamChannelBuffer)}
-	p.mu.Lock()
-	if p.readErr != nil {
-		readErr := p.readErr
-		p.mu.Unlock()
-		return types.HTTPResponse{}, &invokeFailure{message: "控制通道已断开", cause: readErr, fatal: true}
+	waiter, err := p.registerStream(requestID)
+	if err != nil {
+		return types.HTTPResponse{}, err
 	}
-	p.streams[requestID] = waiter
-	p.mu.Unlock()
-	cleanup := func() {
-		p.mu.Lock()
-		waiter.closed = true
-		delete(p.streams, requestID)
-		p.mu.Unlock()
-		// 排空尚未读取的缓冲，防止 dispatch 阻塞。
-		for {
-			select {
-			case <-waiter.ch:
-			default:
-				return
-			}
-		}
-	}
-	defer cleanup()
+	defer p.unregisterStream(requestID, waiter)
 
 	if err := p.write(message); err != nil {
 		return types.HTTPResponse{}, &invokeFailure{message: "控制通道写入失败", cause: err, fatal: true}
 	}
 
-	var (
-		statusCode int
-		headers    map[string][]string
-		bodyBuf    bytes.Buffer
-		headSeen   bool
-	)
-
+	acc := &streamAccumulator{startedAt: time.Now()}
 	timer := time.NewTimer(idleTimeout)
 	defer timer.Stop()
-	resetIdle := func() {
-		if !timer.Stop() {
-			select {
-			case <-timer.C:
-			default:
-			}
-		}
-		timer.Reset(idleTimeout)
-	}
 
 	for {
 		select {
 		case frame := <-waiter.ch:
-			resetIdle()
-			switch frame.Type {
-			case proto.MessageHTTPHead:
-				headSeen = true
-				statusCode = frame.StatusCode
-				headers = cloneHeaders(frame.ResponseHeaders)
-			case proto.MessageHTTPChunk:
-				raw, err := base64.StdEncoding.DecodeString(frame.DataBase64)
-				if err != nil {
-					_ = p.write(proto.Message{Type: proto.MessageCancel, RequestID: requestID})
-					return types.HTTPResponse{}, pluginExecutionInvalid("供应商插件流式分片解码失败", err)
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
 				}
-				if len(raw) > 0 {
-					bodyBuf.Write(raw)
-					if onChunk != nil {
-						if err := onChunk(types.HTTPStreamChunk{Data: raw}); err != nil {
-							_ = p.write(proto.Message{Type: proto.MessageCancel, RequestID: requestID})
-							return types.HTTPResponse{}, err
-						}
-					}
-				}
-			case proto.MessageHTTPEnd:
-				if frame.Status != "" && frame.Status != proto.StatusSuccess {
-					return types.HTTPResponse{
-						StatusCode: statusCode,
-						Headers:    headers,
-						Body:       bodyBuf.Bytes(),
-						Duration:   time.Since(startedAt),
-					}, pluginExecutionFailed(nonEmpty(frame.Error, "provider plugin stream failed"), nil)
-				}
-				if !headSeen && frame.StatusCode > 0 {
-					statusCode = frame.StatusCode
-				}
-				return types.HTTPResponse{
-					StatusCode: statusCode,
-					Headers:    headers,
-					Body:       bodyBuf.Bytes(),
-					Duration:   time.Since(startedAt),
-				}, nil
+			}
+			timer.Reset(idleTimeout)
+			done, frameErr := p.applyStreamFrame(requestID, frame, acc, onChunk)
+			if done {
+				return acc.response(), frameErr
 			}
 		case <-ctx.Done():
 			_ = p.write(proto.Message{Type: proto.MessageCancel, RequestID: requestID})

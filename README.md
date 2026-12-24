@@ -42,6 +42,7 @@
 | --- | --- | --- |
 | [verify-static-lint](.dev-tools/general-verification-tools/verify-static-lint/README.md) | 统一静态检查原子 | 主仓与 `.dev-tools` 双模块 `golangci-lint` |
 | [verify-secret-scan](.dev-tools/general-verification-tools/verify-secret-scan/README.md) | 静态密钥扫描原子 | 工作区、暂存区与全量历史 `gitleaks` 扫描 |
+| [verify-doc-check](.dev-tools/general-verification-tools/verify-doc-check/README.md) | 静态文档体检原子 | 死链、野文档、根目录一跳直达硬门禁与锚点 `edm` 体检 |
 | [verify-isolation](.dev-tools/general-verification-tools/verify-isolation/README.md) | 完整隔离自检器（真机） | 同机双实例并发隔离、目录锁、端口冲突与零污染 |
 | [verify-dev-box](.dev-tools/general-verification-tools/verify-dev-box/README.md) | 开发态基础链路验证（真机） | 冷启动健康版本、分类安装来源与鉴权边界 |
 | [verify-background-access](.dev-tools/general-verification-tools/verify-background-access/README.md) | 后台与长期访问验证（真机） | 长期端口、长期 Key 生命周期与权限隔离 |

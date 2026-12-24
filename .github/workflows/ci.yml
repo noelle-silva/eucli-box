@@ -8,9 +8,13 @@ on:
       - 'feat/**'
       - 'fix/**'
       - 'chore/**'
+    paths-ignore:
+      - '**/*.md'
   pull_request:
     branches:
       - main
+    paths-ignore:
+      - '**/*.md'
 
 permissions:
   contents: read
@@ -72,12 +76,50 @@ jobs:
           Add-Content -Path $env:GITHUB_PATH -Value $dest
           & (Join-Path $dest "gitleaks.exe") version
 
-      - name: Static checks (lint, secret scan, version)
+      - name: Install edm (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          dest="$RUNNER_TEMP/edm"
+          mkdir -p "$dest"
+          base="https://github.com/eucli-projects/eucli-doc-manager/releases/latest/download"
+          curl -fsSL "$base/edm-linux-x86_64" -o "$dest/edm"
+          curl -fsSL "$base/SHA256SUMS.txt" -o "$dest/SHA256SUMS.txt"
+          expected="$(grep -E '[[:space:]][*]?edm-linux-x86_64$' "$dest/SHA256SUMS.txt" | awk '{print $1}')"
+          actual="$(sha256sum "$dest/edm" | awk '{print $1}')"
+          [ -n "$expected" ] && [ "$expected" = "$actual" ]
+          chmod +x "$dest/edm"
+          echo "$dest" >> "$GITHUB_PATH"
+          "$dest/edm" --version
+
+      - name: Install edm (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dest = Join-Path $env:RUNNER_TEMP "edm"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          $base = "https://github.com/eucli-projects/eucli-doc-manager/releases/latest/download"
+          $exe = Join-Path $dest "edm.exe"
+          $sums = Join-Path $dest "SHA256SUMS.txt"
+          Invoke-WebRequest -Uri "$base/edm.exe" -OutFile $exe
+          Invoke-WebRequest -Uri "$base/SHA256SUMS.txt" -OutFile $sums
+          $match = (Get-Content $sums | Where-Object { $_ -match '\s+\*?edm\.exe$' } | Select-Object -First 1)
+          if (-not $match) { throw "Missing SHA-256 entry for edm.exe" }
+          $expected = ($match -split '\s+')[0].ToLowerInvariant()
+          $actual = (Get-FileHash -Algorithm SHA256 $exe).Hash.ToLowerInvariant()
+          if ($expected -ne $actual) { throw "SHA-256 mismatch for edm.exe: expected=$expected actual=$actual" }
+          Add-Content -Path $env:GITHUB_PATH -Value $dest
+          & $exe --version
+
+      - name: Static checks (lint, secret scan, doc check, version)
         shell: bash
         run: |
           set -euo pipefail
           go -C .dev-tools run ./general-verification-tools/verify-static-lint -root ..
           go -C .dev-tools run ./general-verification-tools/verify-secret-scan -root ..
+          go -C .dev-tools run ./general-verification-tools/verify-doc-check -root ..
           go -C .dev-tools run ./eucli-version -root .. -target eucli-box
 
       - name: Unit tests (core, devtools)

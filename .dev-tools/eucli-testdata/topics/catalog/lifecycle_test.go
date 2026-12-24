@@ -47,7 +47,11 @@ func TestAppendKeepsPriorBatchEntities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadSessionDesks() error = %v", err)
 	}
-	assertCount(t, "桌面分组", len(desks.Items), 4)
+	deskItemCount := 0
+	for _, desk := range desks.Desks {
+		deskItemCount += len(desk.Items)
+	}
+	assertCount(t, "桌面分组", deskItemCount, 4)
 
 	for _, roleID := range []string{"td-b001-role-architect", "td-b002-role-architect"} {
 		if _, err := storage.LoadRole(ctx, roleID); err != nil {

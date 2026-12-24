@@ -489,23 +489,27 @@ func TestSessionDesksRoutes(t *testing.T) {
 	fakes := newGatewayFakes()
 	system := newTestGateway(t, fakes)
 
-	req := httptest.NewRequest(http.MethodPut, "/api/sessions/desks", strings.NewReader(`{"items":[{"type":"chat","chat":{"targetKind":"role","targetId":"developer","chatId":"session-1","addedAt":2}},{"type":"group","group":{"id":"deskg-1","name":"Important","color":"hsl(210, 28%, 88%)","collapsed":true,"chats":[],"createdAt":1,"updatedAt":1}}]}`))
+	req := httptest.NewRequest(http.MethodPut, "/api/sessions/desks", strings.NewReader(`{"desks":[{"id":"desk-default","name":"默认桌面","color":"hsl(210, 58%, 58%)","items":[{"type":"chat","chat":{"targetKind":"role","targetId":"developer","chatId":"session-1","addedAt":2}},{"type":"group","group":{"id":"deskg-1","name":"Important","color":"hsl(210, 28%, 88%)","collapsed":true,"chats":[],"createdAt":1,"updatedAt":1}}],"createdAt":1,"updatedAt":2},{"id":"desk-2","name":"调研桌面","items":[],"createdAt":3,"updatedAt":3}]}`))
 	rec := httptest.NewRecorder()
 	system.Handler().ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("save desks status = %d body=%s", rec.Code, rec.Body.String())
 	}
-	if len(fakes.sessions.desks.Items) != 2 || fakes.sessions.desks.Items[0].Chat == nil || fakes.sessions.desks.Items[0].Chat.ChatID != "session-1" {
+	if len(fakes.sessions.desks.Desks) != 2 || fakes.sessions.desks.Desks[0].ID != "desk-default" || fakes.sessions.desks.Desks[1].ID != "desk-2" {
 		t.Fatalf("desks = %#v", fakes.sessions.desks)
 	}
-	if fakes.sessions.desks.Items[1].Group == nil || fakes.sessions.desks.Items[1].Group.Color != "hsl(210, 28%, 88%)" || !fakes.sessions.desks.Items[1].Group.Collapsed {
-		t.Fatalf("desk group = %#v", fakes.sessions.desks.Items[1].Group)
+	firstItems := fakes.sessions.desks.Desks[0].Items
+	if len(firstItems) != 2 || firstItems[0].Chat == nil || firstItems[0].Chat.ChatID != "session-1" {
+		t.Fatalf("first desk items = %#v", firstItems)
+	}
+	if firstItems[1].Group == nil || firstItems[1].Group.Color != "hsl(210, 28%, 88%)" || !firstItems[1].Group.Collapsed {
+		t.Fatalf("desk group = %#v", firstItems[1].Group)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/sessions/desks", nil)
 	rec = httptest.NewRecorder()
 	system.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "deskg-1") {
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "deskg-1") || !strings.Contains(rec.Body.String(), "desk-2") {
 		t.Fatalf("load desks status = %d body=%s", rec.Code, rec.Body.String())
 	}
 }
@@ -1465,7 +1469,7 @@ type fakeGatewaySessions struct {
 }
 
 func newFakeGatewaySessions() *fakeGatewaySessions {
-	return &fakeGatewaySessions{sessions: map[string]types.Session{}, favorites: types.SessionFavorites{Folders: []types.SessionFavoriteFolder{}, ChatRefsByFolderID: map[string][]types.SessionFavoriteChatRef{}}, desks: types.SessionDesks{Items: []types.SessionDeskItem{}}}
+	return &fakeGatewaySessions{sessions: map[string]types.Session{}, favorites: types.SessionFavorites{Folders: []types.SessionFavoriteFolder{}, ChatRefsByFolderID: map[string][]types.SessionFavoriteChatRef{}}, desks: types.SessionDesks{Desks: []types.SessionDesk{{ID: types.DefaultSessionDeskID, Name: types.DefaultSessionDeskName, Items: []types.SessionDeskItem{}, CreatedAt: 1, UpdatedAt: 1}}}}
 }
 
 func (f *fakeGatewaySessions) CreateSession(ctx context.Context, roleID string, title string) (types.Session, error) {

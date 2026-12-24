@@ -355,8 +355,18 @@ func buildDesks(prefix string, base time.Time) types.SessionDesks {
 		CreatedAt: archiveAt.Unix(),
 		UpdatedAt: archiveAt.Unix(),
 	}
-	return types.SessionDesks{Items: []types.SessionDeskItem{
-		{Type: types.SessionDeskItemGroup, Group: &current},
-		{Type: types.SessionDeskItemGroup, Group: &archive},
-	}}
+	return types.SessionDesks{
+		Desks: []types.SessionDesk{
+			{
+				ID:   types.DefaultSessionDeskID,
+				Name: types.DefaultSessionDeskName,
+				Items: []types.SessionDeskItem{
+					{Type: types.SessionDeskItemGroup, Group: &current},
+					{Type: types.SessionDeskItemGroup, Group: &archive},
+				},
+				CreatedAt: currentAt.Unix(),
+				UpdatedAt: archiveAt.Unix(),
+			},
+		},
+	}
 }

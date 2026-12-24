@@ -12,17 +12,18 @@ import (
 )
 
 const (
-	maxSessionDeskItems      = 5000
-	maxSessionDeskGroups     = 1000
-	maxSessionDeskGroupChats = 5000
-	maxSessionDeskGroupRunes = 60
-	maxSessionDeskColorBytes = 40
-	// legacyDeskRootFolderID 是旧版工作桌面承载散装条目的固定根收藏夹。
-	legacyDeskRootFolderID = "desk-root"
+	maxSessionDesks             = 100
+	maxSessionDeskNameRunes     = 60
+	maxSessionDeskItems         = 5000
+	maxSessionDeskGroups        = 1000
+	maxSessionDeskGroupChats    = 5000
+	maxSessionDeskGroupRunes    = 60
+	maxSessionDeskColorBytes    = 40
+	defaultSessionDeskTimestamp = 1
 )
 
-// 分组颜色是受限的样式标记：十六进制或 css 颜色函数，不接受任意字符串。
-var sessionDeskGroupColorPattern = regexp.MustCompile(`^(#[0-9a-fA-F]{3,8}|(hsl|hsla|rgb|rgba)\(\s*[0-9.,%\s]+\))$`)
+// 桌面与分组共用受限样式颜色标记：十六进制或 css 颜色函数，不接受任意字符串。
+var sessionDeskColorPattern = regexp.MustCompile(`^(#[0-9a-fA-F]{3,8}|(hsl|hsla|rgb|rgba)\(\s*[0-9.,%\s]+\))$`)
 
 func (s *system) LoadSessionDesks(ctx context.Context) (types.SessionDesks, error) {
 	target := s.paths.sessionDesksFile()
@@ -61,79 +62,89 @@ func (s *system) ensureSessionDesksFile(ctx context.Context) error {
 }
 
 func defaultSessionDesks() types.SessionDesks {
-	return types.SessionDesks{Items: []types.SessionDeskItem{}}
+	return types.SessionDesks{
+		Desks: []types.SessionDesk{
+			{
+				ID:        types.DefaultSessionDeskID,
+				Name:      types.DefaultSessionDeskName,
+				Items:     []types.SessionDeskItem{},
+				CreatedAt: defaultSessionDeskTimestamp,
+				UpdatedAt: defaultSessionDeskTimestamp,
+			},
+		},
+	}
 }
 
-// normalizeSessionDesks 是工作桌面唯一的写入闸门。
+// normalizeSessionDesks 是工作桌面唯一的写入闸门（仅认当前 v1.2.0 多桌面结构）。
 //
-// 新版只有 Items 一份表达；旧版两层结构在这里一次性摊平成 Items。
-// 无论输入是哪一版，输出永远是同一形态，文件里不会再出现两份数据。
+// 核心约束：
+//   - 至少保留 1 张桌面，桌面 ID 全集合唯一；
+//   - 单张桌面内同一会话只出现一次，不同桌面之间可共存；
+//   - 分组 ID 跨桌面保持唯一，避免跨桌面迁移或定位冲突。
 func normalizeSessionDesks(desks types.SessionDesks) (types.SessionDesks, error) {
-	items := desks.Items
-	if len(items) == 0 {
-		migrated, err := migrateLegacySessionDeskItems(desks)
+	if len(desks.Desks) == 0 {
+		return types.SessionDesks{}, storageInvalid("at least one desk is required", nil)
+	}
+	if len(desks.Desks) > maxSessionDesks {
+		return types.SessionDesks{}, storageInvalid("too many desks", nil)
+	}
+
+	out := make([]types.SessionDesk, 0, len(desks.Desks))
+	seenDesks := make(map[string]struct{}, len(desks.Desks))
+	seenGroups := map[string]struct{}{}
+
+	for _, desk := range desks.Desks {
+		normalized, err := normalizeSessionDesk(desk, seenGroups)
 		if err != nil {
 			return types.SessionDesks{}, err
 		}
-		items = migrated
+		if _, exists := seenDesks[normalized.ID]; exists {
+			return types.SessionDesks{}, storageInvalid("desk id is duplicated", nil)
+		}
+		seenDesks[normalized.ID] = struct{}{}
+		out = append(out, normalized)
 	}
-	normalized, err := normalizeSessionDeskItems(items)
+	return types.SessionDesks{Desks: out}, nil
+}
+
+func normalizeSessionDesk(desk types.SessionDesk, seenGroups map[string]struct{}) (types.SessionDesk, error) {
+	id, err := cleanID(desk.ID)
 	if err != nil {
-		return types.SessionDesks{}, err
+		return types.SessionDesk{}, storageInvalid("desk id is invalid", err)
 	}
-	return types.SessionDesks{Items: normalized}, nil
+	name := strings.Join(strings.Fields(desk.Name), " ")
+	if err := validateSessionDeskLabel("desk name", name, maxSessionDeskNameRunes); err != nil {
+		return types.SessionDesk{}, err
+	}
+	color, err := normalizeSessionDeskColor("desk color", desk.Color)
+	if err != nil {
+		return types.SessionDesk{}, err
+	}
+	if desk.CreatedAt <= 0 || desk.UpdatedAt <= 0 {
+		return types.SessionDesk{}, storageInvalid("desk timestamps are required", nil)
+	}
+	items, err := normalizeSessionDeskItems(desk.Items, seenGroups)
+	if err != nil {
+		return types.SessionDesk{}, err
+	}
+	return types.SessionDesk{
+		ID:        id,
+		Name:      name,
+		Color:     color,
+		Items:     items,
+		CreatedAt: desk.CreatedAt,
+		UpdatedAt: desk.UpdatedAt,
+	}, nil
 }
 
-// migrateLegacySessionDeskItems 把旧版两层结构摊平成有序条目。
-//
-// 旧形态里承载散装条目的根收藏夹（desk-root）所持条目直接摊到顶层，
-// 其余 folder 原样变成一个分组；folders 的先后顺序就是迁移后的顶层顺序。
-func migrateLegacySessionDeskItems(desks types.SessionDesks) ([]types.SessionDeskItem, error) {
-	if len(desks.LegacyFolders) == 0 && len(desks.LegacyChatRefsByFolderID) == 0 {
-		return []types.SessionDeskItem{}, nil
-	}
-
-	knownFolderIDs := make(map[string]struct{}, len(desks.LegacyFolders))
-	for _, folder := range desks.LegacyFolders {
-		knownFolderIDs[strings.TrimSpace(folder.ID)] = struct{}{}
-	}
-	// 旧版对「引用了不存在的 folder」是错误；迁移期同样快速失败，不替人猜归属。
-	for folderID := range desks.LegacyChatRefsByFolderID {
-		if _, exists := knownFolderIDs[strings.TrimSpace(folderID)]; !exists {
-			return nil, storageInvalid("desk chat refs reference unknown folder", nil)
-		}
-	}
-
-	items := make([]types.SessionDeskItem, 0, len(desks.LegacyFolders)+len(desks.LegacyChatRefsByFolderID))
-	for _, folder := range desks.LegacyFolders {
-		if strings.TrimSpace(folder.ID) == legacyDeskRootFolderID {
-			for _, ref := range desks.LegacyChatRefsByFolderID[folder.ID] {
-				chat := ref
-				items = append(items, types.SessionDeskItem{Type: types.SessionDeskItemChat, Chat: &chat})
-			}
-			continue
-		}
-		group := types.SessionDeskGroup{
-			ID:        folder.ID,
-			Name:      folder.Name,
-			Chats:     append([]types.SessionDeskChatRef{}, desks.LegacyChatRefsByFolderID[folder.ID]...),
-			CreatedAt: folder.CreatedAt,
-			UpdatedAt: folder.UpdatedAt,
-		}
-		items = append(items, types.SessionDeskItem{Type: types.SessionDeskItemGroup, Group: &group})
-	}
-	return items, nil
-}
-
-func normalizeSessionDeskItems(items []types.SessionDeskItem) ([]types.SessionDeskItem, error) {
+func normalizeSessionDeskItems(items []types.SessionDeskItem, seenGroups map[string]struct{}) ([]types.SessionDeskItem, error) {
 	if len(items) > maxSessionDeskItems {
 		return nil, storageInvalid("too many desk items", nil)
 	}
 
 	out := make([]types.SessionDeskItem, 0, len(items))
-	// 桌面是一份手边清单：同一条会话在任何位置都只能出现一次。
+	// 单张桌面内同一会话只允许出现一次；不同桌面彼此独立。
 	seenChats := map[string]struct{}{}
-	seenGroups := map[string]struct{}{}
 	groupCount := 0
 
 	for _, item := range items {
@@ -190,10 +201,10 @@ func normalizeSessionDeskGroup(group types.SessionDeskGroup, seenChats map[strin
 		return types.SessionDeskGroup{}, storageInvalid("desk group id is invalid", err)
 	}
 	name := strings.Join(strings.Fields(group.Name), " ")
-	if err := validateSessionDeskGroupName(name); err != nil {
+	if err := validateSessionDeskLabel("desk group name", name, maxSessionDeskGroupRunes); err != nil {
 		return types.SessionDeskGroup{}, err
 	}
-	color, err := normalizeSessionDeskGroupColor(group.Color)
+	color, err := normalizeSessionDeskColor("desk group color", group.Color)
 	if err != nil {
 		return types.SessionDeskGroup{}, err
 	}
@@ -229,26 +240,26 @@ func normalizeSessionDeskGroup(group types.SessionDeskGroup, seenChats map[strin
 	}, nil
 }
 
-func normalizeSessionDeskGroupColor(value string) (string, error) {
+func normalizeSessionDeskColor(field string, value string) (string, error) {
 	color := strings.TrimSpace(value)
 	if color == "" {
 		return "", nil
 	}
-	if len(color) > maxSessionDeskColorBytes || !sessionDeskGroupColorPattern.MatchString(color) {
-		return "", storageInvalid("desk group color is invalid", nil)
+	if len(color) > maxSessionDeskColorBytes || !sessionDeskColorPattern.MatchString(color) {
+		return "", storageInvalid(field+" is invalid", nil)
 	}
 	return color, nil
 }
 
-func validateSessionDeskGroupName(name string) error {
+func validateSessionDeskLabel(field string, name string, maxRunes int) error {
 	if name == "" {
-		return storageInvalid("desk group name is required", nil)
+		return storageInvalid(field+" is required", nil)
 	}
-	if len([]rune(name)) > maxSessionDeskGroupRunes {
-		return storageInvalid("desk group name is too long", nil)
+	if len([]rune(name)) > maxRunes {
+		return storageInvalid(field+" is too long", nil)
 	}
 	if strings.ContainsAny(name, "/\\\n\r") {
-		return storageInvalid("desk group name contains unsupported characters", nil)
+		return storageInvalid(field+" contains unsupported characters", nil)
 	}
 	return nil
 }

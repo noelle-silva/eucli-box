@@ -167,21 +167,56 @@ func persistSessionDesks(ctx context.Context, bc *engine.BatchContext, additions
 }
 
 func mergeSessionDesks(previous types.SessionDesks, additions types.SessionDesks) types.SessionDesks {
-	items := append([]types.SessionDeskItem{}, previous.Items...)
-	seenGroups := make(map[string]struct{}, len(previous.Items))
-	for _, item := range previous.Items {
-		if item.Group != nil {
-			seenGroups[item.Group.ID] = struct{}{}
-		}
-	}
-	for _, item := range additions.Items {
-		if item.Group != nil {
-			if _, exists := seenGroups[item.Group.ID]; exists {
-				continue
+	desks := append([]types.SessionDesk{}, previous.Desks...)
+	deskIndexByID := make(map[string]int, len(desks))
+	seenGroups := map[string]struct{}{}
+	for i, desk := range desks {
+		deskIndexByID[desk.ID] = i
+		for _, item := range desk.Items {
+			if item.Group != nil {
+				seenGroups[item.Group.ID] = struct{}{}
 			}
-			seenGroups[item.Group.ID] = struct{}{}
 		}
-		items = append(items, item)
 	}
-	return types.SessionDesks{Items: items}
+	for _, addition := range additions.Desks {
+		if idx, exists := deskIndexByID[addition.ID]; exists {
+			mergedItems := append([]types.SessionDeskItem{}, desks[idx].Items...)
+			for _, item := range addition.Items {
+				if item.Group != nil {
+					if _, dup := seenGroups[item.Group.ID]; dup {
+						continue
+					}
+					seenGroups[item.Group.ID] = struct{}{}
+				}
+				mergedItems = append(mergedItems, item)
+			}
+			desks[idx].Items = mergedItems
+			if addition.UpdatedAt > desks[idx].UpdatedAt {
+				desks[idx].UpdatedAt = addition.UpdatedAt
+			}
+			continue
+		}
+		filtered := make([]types.SessionDeskItem, 0, len(addition.Items))
+		for _, item := range addition.Items {
+			if item.Group != nil {
+				if _, dup := seenGroups[item.Group.ID]; dup {
+					continue
+				}
+				seenGroups[item.Group.ID] = struct{}{}
+			}
+			filtered = append(filtered, item)
+		}
+		addition.Items = filtered
+		deskIndexByID[addition.ID] = len(desks)
+		desks = append(desks, addition)
+	}
+	return types.SessionDesks{Desks: desks}
+}
+
+func countDeskItems(desks types.SessionDesks) int {
+	total := 0
+	for _, desk := range desks.Desks {
+		total += len(desk.Items)
+	}
+	return total
 }

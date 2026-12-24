@@ -294,11 +294,11 @@ func verifyDesktopOrganization(t *testing.T, ctx context.Context, storage datast
 	if err != nil {
 		t.Fatalf("LoadSessionDesks() error = %v", err)
 	}
-	if len(desks.Items) != 2 {
-		t.Fatalf("桌面条目数量 = %d, want 2", len(desks.Items))
+	if len(desks.Desks) != 1 || len(desks.Desks[0].Items) != 2 {
+		t.Fatalf("桌面条目数量 = %#v, want 1 desk with 2 items", desks.Desks)
 	}
-	groupIDs := make([]string, 0, len(desks.Items))
-	for _, item := range desks.Items {
+	groupIDs := make([]string, 0, len(desks.Desks[0].Items))
+	for _, item := range desks.Desks[0].Items {
 		if item.Type != types.SessionDeskItemGroup || item.Group == nil {
 			t.Fatalf("桌面条目 = %#v", item)
 		}

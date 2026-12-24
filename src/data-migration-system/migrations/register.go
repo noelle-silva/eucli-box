@@ -16,7 +16,7 @@ import (
 )
 
 // TargetDataVersion 是当前生产迁移链的终点版本，须与 internal/boxrelease/release.json 的 dataVersion 一致。
-const TargetDataVersion = "1.1.0"
+const TargetDataVersion = "1.2.0"
 
 var (
 	registerOnce sync.Once
@@ -28,6 +28,7 @@ var (
 func Steps() []datamigration.Step {
 	return []datamigration.Step{
 		stepV100ToV110(),
+		stepV110ToV120(),
 	}
 }
 

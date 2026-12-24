@@ -41,7 +41,7 @@ func (*Topic) Generate(ctx context.Context, bc *engine.BatchContext) (engine.Top
 			"workspaces":      len(plan.workspaces),
 			"workspaceIcons":  len(plan.workspaceIcons),
 			"favoriteFolders": len(plan.favorites.Folders),
-			"deskGroups":      len(plan.desks.Items),
+			"deskGroups":      countDeskItems(plan.desks),
 		},
 		Notes: []string{
 			"实体 ID 均携带批次前缀 " + bc.BatchPrefix + "，--append 不覆盖前序批次",

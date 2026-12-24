@@ -28,7 +28,7 @@ func TestDecodeIndexSupportsToolCapabilitiesAndLegacyOmission(t *testing.T) {
 						"fileName": "tool-ai-image_0.2.0_windows-x64.zip",
 						"sizeBytes": 1024,
 						"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-						"url": "https://github.com/noelle-silva/eucli-box-ai-tools/releases/download/ai-image/v0.2.0/tool-ai-image_0.2.0_windows-x64.zip"
+						"url": "https://github.com/eucli-projects/eucli-box-ai-tools/releases/download/ai-image/v0.2.0/tool-ai-image_0.2.0_windows-x64.zip"
 					}]
 				}]
 			},
@@ -46,7 +46,7 @@ func TestDecodeIndexSupportsToolCapabilitiesAndLegacyOmission(t *testing.T) {
 						"fileName": "tool-context7_0.2.0_windows-x64.zip",
 						"sizeBytes": 1024,
 						"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-						"url": "https://github.com/noelle-silva/eucli-box-ai-tools/releases/download/context7/v0.2.0/tool-context7_0.2.0_windows-x64.zip"
+						"url": "https://github.com/eucli-projects/eucli-box-ai-tools/releases/download/context7/v0.2.0/tool-context7_0.2.0_windows-x64.zip"
 					}]
 				}]
 			},
@@ -63,7 +63,7 @@ func TestDecodeIndexSupportsToolCapabilitiesAndLegacyOmission(t *testing.T) {
 						"fileName": "tool-legacy-tool_0.1.0_windows-x64.zip",
 						"sizeBytes": 1024,
 						"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-						"url": "https://github.com/noelle-silva/eucli-box-ai-tools/releases/download/legacy-tool/v0.1.0/tool-legacy-tool_0.1.0_windows-x64.zip"
+						"url": "https://github.com/eucli-projects/eucli-box-ai-tools/releases/download/legacy-tool/v0.1.0/tool-legacy-tool_0.1.0_windows-x64.zip"
 					}]
 				}]
 			}

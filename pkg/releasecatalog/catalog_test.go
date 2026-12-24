@@ -14,7 +14,7 @@ func TestLoadSourcesReturnsFixedOfficialSources(t *testing.T) {
 	if sources.Platform != types.ReleasePlatformWindowsX64 || len(sources.Sources) != 2 {
 		t.Fatalf("sources = %#v", sources)
 	}
-	if sources.SourceRepository != "https://github.com/noelle-silva/eucli-box" {
+	if sources.SourceRepository != "https://github.com/eucli-projects/eucli-box" {
 		t.Fatalf("sourceRepository = %q", sources.SourceRepository)
 	}
 	for _, kind := range []string{types.ReleaseArtifactKindTool, types.ReleaseArtifactKindPlugin} {
@@ -22,7 +22,7 @@ func TestLoadSourcesReturnsFixedOfficialSources(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SourceFor(%s) error = %v", kind, err)
 		}
-		if source.Repository != "https://github.com/noelle-silva/eucli-box-series-release" || source.Owner != "noelle-silva" || source.Name != "eucli-box-series-release" || source.Ref != "main" {
+		if source.Repository != "https://github.com/eucli-projects/eucli-box-series-release" || source.Owner != "eucli-projects" || source.Name != "eucli-box-series-release" || source.Ref != "main" {
 			t.Fatalf("source = %#v", source)
 		}
 	}
@@ -43,14 +43,14 @@ func TestDecodeIndexSchemaVersionTwoCrossRepoAndExtensibleKinds(t *testing.T) {
 			{
 				"kind": "tool",
 				"id": "context7",
-				"sourceRepository": "https://github.com/noelle-silva/eucli-tool-context7",
+				"sourceRepository": "https://github.com/eucli-projects/eucli-tool-context7",
 				"versions": [
 					{
 						"version": "0.1.0",
 						"publishedAt": "2026-12-23T12:00:00Z",
 						"sourceRevision": "0123456789abcdef0123456789abcdef01234567",
 						"compatibility": {"minimumVersion": "0.1.0", "maximumVersionExclusive": "0.2.0"},
-						"releaseUrl": "https://github.com/noelle-silva/eucli-tool-context7/releases/tag/v0.1.0",
+						"releaseUrl": "https://github.com/eucli-projects/eucli-tool-context7/releases/tag/v0.1.0",
 						"packages": [
 							{
 								"platform": "windows-x64",
@@ -58,7 +58,7 @@ func TestDecodeIndexSchemaVersionTwoCrossRepoAndExtensibleKinds(t *testing.T) {
 								"fileName": "tool-context7_0.1.0_windows-x64.zip",
 								"sizeBytes": 4096,
 								"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-								"url": "https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.1.0/tool-context7_0.1.0_windows-x64.zip"
+								"url": "https://github.com/eucli-projects/eucli-tool-context7/releases/download/v0.1.0/tool-context7_0.1.0_windows-x64.zip"
 							}
 						]
 					}
@@ -67,7 +67,7 @@ func TestDecodeIndexSchemaVersionTwoCrossRepoAndExtensibleKinds(t *testing.T) {
 			{
 				"kind": "agent",
 				"id": "coder-agent",
-				"sourceRepository": "https://github.com/noelle-silva/eucli-agent-coder",
+				"sourceRepository": "https://github.com/eucli-projects/eucli-agent-coder",
 				"versions": [
 					{
 						"version": "1.0.0",
@@ -80,7 +80,7 @@ func TestDecodeIndexSchemaVersionTwoCrossRepoAndExtensibleKinds(t *testing.T) {
 								"fileName": "coder-agent_1.0.0.tar.gz",
 								"sizeBytes": 1024,
 								"sha256": "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-								"url": "https://github.com/noelle-silva/eucli-agent-coder/releases/download/v1.0.0/coder-agent_1.0.0.tar.gz"
+								"url": "https://github.com/eucli-projects/eucli-agent-coder/releases/download/v1.0.0/coder-agent_1.0.0.tar.gz"
 							}
 						]
 					}
@@ -93,10 +93,10 @@ func TestDecodeIndexSchemaVersionTwoCrossRepoAndExtensibleKinds(t *testing.T) {
 		t.Fatalf("DecodeIndex() error = %v", err)
 	}
 	tool, ok := index.ArtifactFor("tool", "context7")
-	if !ok || tool.SourceRepository != "https://github.com/noelle-silva/eucli-tool-context7" {
+	if !ok || tool.SourceRepository != "https://github.com/eucli-projects/eucli-tool-context7" {
 		t.Fatalf("tool artifact = %#v, ok=%v", tool, ok)
 	}
-	if tool.Versions[0].ReleaseURL != "https://github.com/noelle-silva/eucli-tool-context7/releases/tag/v0.1.0" {
+	if tool.Versions[0].ReleaseURL != "https://github.com/eucli-projects/eucli-tool-context7/releases/tag/v0.1.0" {
 		t.Fatalf("releaseUrl = %q", tool.Versions[0].ReleaseURL)
 	}
 	agent, ok := index.ArtifactFor("agent", "coder-agent")
@@ -120,7 +120,7 @@ func TestDecodeIndexRejectsInvalidKindAndStrictToolFacts(t *testing.T) {
 					"fileName": "demo.zip",
 					"sizeBytes": 10,
 					"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-					"url": "https://github.com/noelle-silva/demo/releases/download/v0.1.0/demo.zip"
+					"url": "https://github.com/eucli-projects/demo/releases/download/v0.1.0/demo.zip"
 				}]
 			}]
 		}]
@@ -143,7 +143,7 @@ func TestDecodeIndexRejectsInvalidKindAndStrictToolFacts(t *testing.T) {
 					"fileName": "tool-demo_0.1.0_windows-x64.zip",
 					"sizeBytes": 10,
 					"sha256": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-					"url": "https://github.com/noelle-silva/demo/releases/download/v0.1.0/tool-demo_0.1.0_windows-x64.zip"
+					"url": "https://github.com/eucli-projects/demo/releases/download/v0.1.0/tool-demo_0.1.0_windows-x64.zip"
 				}]
 			}]
 		}]

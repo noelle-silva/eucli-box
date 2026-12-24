@@ -58,7 +58,7 @@ func (f *releaseFixture) addIndexVersion(identity types.ReleaseArtifactIdentity,
 		f.index.Artifacts = append(f.index.Artifacts, releasecatalog.IndexArtifact{
 			Kind:             identity.Kind,
 			ID:               identity.ID,
-			SourceRepository: "https://github.com/noelle-silva/eucli-" + identity.Kind + "-" + identity.ID,
+			SourceRepository: "https://github.com/eucli-projects/eucli-" + identity.Kind + "-" + identity.ID,
 		})
 		artifactIndex = len(f.index.Artifacts) - 1
 	}
@@ -74,20 +74,20 @@ func (f *releaseFixture) addIndexVersion(identity types.ReleaseArtifactIdentity,
 		SourceRevision: "0123456789abcdef0123456789abcdef01234567",
 		Compatibility:  compatibility,
 		ReleaseNotes:   "发行说明 " + version,
-		ReleaseURL:     "https://github.com/noelle-silva/eucli-" + identity.Kind + "-" + identity.ID + "/releases/tag/" + tag,
+		ReleaseURL:     "https://github.com/eucli-projects/eucli-" + identity.Kind + "-" + identity.ID + "/releases/tag/" + tag,
 		Packages: []releasecatalog.IndexPackage{{
 			Platform:   types.ReleasePlatformWindowsX64,
 			ReleaseTag: tag,
 			FileName:   fileName,
 			SizeBytes:  123,
 			SHA256:     release.SHA256([]byte("archive")),
-			URL:        "https://github.com/noelle-silva/eucli-" + identity.Kind + "-" + identity.ID + "/releases/download/" + tag + "/" + fileName,
+			URL:        "https://github.com/eucli-projects/eucli-" + identity.Kind + "-" + identity.ID + "/releases/download/" + tag + "/" + fileName,
 		}},
 	})
 }
 
 func (f *releaseFixture) serveHTTP(w http.ResponseWriter, r *http.Request) {
-	if !strings.Contains(r.URL.Path, "/noelle-silva/eucli-box-series-release/") {
+	if !strings.Contains(r.URL.Path, "/eucli-projects/eucli-box-series-release/") {
 		http.NotFound(w, r)
 		return
 	}
@@ -116,9 +116,9 @@ func writeShelfEntry(t *testing.T, root string, kind string, id string, version 
 		Artifact:       types.ReleaseArtifactIdentity{Kind: kind, ID: id},
 		Version:        version,
 		Platform:       types.ReleasePlatformWindowsX64,
-		OfficialSource: "https://github.com/noelle-silva/eucli-box-series-release",
+		OfficialSource: "https://github.com/eucli-projects/eucli-box-series-release",
 		Compatibility:  &types.EucliBoxCompatibility{MinimumVersion: "0.1.0", MaximumVersionExclusive: "0.2.0"},
-		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/noelle-silva/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
+		Source:         types.ReleaseSourceRecord{Repository: "https://github.com/eucli-projects/eucli-box", Commit: "0123456789abcdef0123456789abcdef01234567", Recorded: true},
 		TagName:        "v" + version,
 		Archive:        types.ReleaseFileRecord{Name: archiveName, Size: size, SHA256: sha256},
 		Files:          []types.ReleaseFileRecord{{Name: "release-product.json", Size: int64(len(productPayload)), SHA256: release.SHA256(productPayload)}},

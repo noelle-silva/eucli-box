@@ -33,8 +33,8 @@ func TestReleaseFetchDoerRoutesBySource(t *testing.T) {
 	}
 
 	officialURLs := []string{
-		"https://github.com/noelle-silva/eucli-tool-context7/releases/download/v0.1.0/tool-context7_0.1.0_windows-x64.zip",
-		"https://raw.githubusercontent.com/noelle-silva/eucli-box-series-release/main/release-catalog/index.json",
+		"https://github.com/eucli-projects/eucli-tool-context7/releases/download/v0.1.0/tool-context7_0.1.0_windows-x64.zip",
+		"https://raw.githubusercontent.com/eucli-projects/eucli-box-series-release/main/release-catalog/index.json",
 		"https://objects.githubusercontent.com/github-production-release-asset/123456/tool.zip",
 		"https://release-assets.githubusercontent.com/github-production-release-asset/123456/tool.zip",
 	}

@@ -1,16 +1,16 @@
 {
   "schemaVersion": 1,
   "platform": "windows-x64",
-  "sourceRepository": "https://github.com/noelle-silva/eucli-box",
+  "sourceRepository": "https://github.com/eucli-projects/eucli-box",
   "sources": [
     {
       "kind": "tool",
-      "repository": "https://github.com/noelle-silva/eucli-box-series-release",
+      "repository": "https://github.com/eucli-projects/eucli-box-series-release",
       "ref": "main"
     },
     {
       "kind": "plugin",
-      "repository": "https://github.com/noelle-silva/eucli-box-series-release",
+      "repository": "https://github.com/eucli-projects/eucli-box-series-release",
       "ref": "main"
     }
   ]

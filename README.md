@@ -16,11 +16,11 @@
 
 ## 发布（Release）
 
-- **默认云端发布**：手动触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)（调用 `eucli-projects/release-workflows/.github/workflows/release-fw-app.yml@main`），自动完成构建、商店化封装校验、发布至本仓 GitHub Releases 并更新 `eucli-projects/fast-window-plugins-download`：
+- **默认云端发布**：手动触发 [`.github/workflows/release.yml`](.github/workflows/release.yml)（调用 `eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main`），自动完成构建、商店化封装校验、发布至本仓 GitHub Releases 并更新 `eucli-projects/fast-window-plugins-download`：
 
   ```bash
   gh workflow run release.yml -f dry_run=true   # 预演（不上传、不写远端索引）
   gh workflow run release.yml                   # 正式发布
   ```
 
-- **可选本地发布**：显式要求本地执行时复用 `eucli-projects/release-workflows`（`node <release-workflows>/bin/release.mjs fw-app ...`）。
+- **可选本地发布**：显式要求本地执行时复用 `eucli-projects/fast-window-release-workflows`（`node <fast-window-release-workflows>/bin/fw-release.mjs app --core <release-workflows> ...`）。

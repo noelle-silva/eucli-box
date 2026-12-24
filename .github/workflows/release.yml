@@ -120,7 +120,7 @@ jobs:
     needs: [build]
     permissions:
       contents: write
-    uses: eucli-projects/release-workflows/.github/workflows/release-fw-app.yml@main
+    uses: eucli-projects/fast-window-release-workflows/.github/workflows/release-fw-app.yml@main
     with:
       app_dir: '.'
       dry_run: ${{ inputs.dry_run }}

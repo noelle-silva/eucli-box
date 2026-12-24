@@ -51,7 +51,7 @@ func TestV120ToV130MigratesLegacyProvidersToAPIConnectionMode(t *testing.T) {
   ]
 }
 `
-	providerPath := filepath.Join(providerDir, "provider.json")
+	providerPath := filepath.Join(providerDir, "data.json")
 	if err := os.WriteFile(providerPath, []byte(legacyProvider), 0o644); err != nil {
 		t.Fatalf("write legacy provider: %v", err)
 	}
@@ -80,8 +80,21 @@ func TestV120ToV130MigratesLegacyProvidersToAPIConnectionMode(t *testing.T) {
 		t.Fatalf("Complete() error = %v", err)
 	}
 	outcome := session.Outcome()
-	if outcome.State != datamigration.StateMigrated || outcome.From != "1.2.0" || outcome.To != "1.3.0" {
+	if outcome.State != datamigration.StateMigrated || outcome.From != "1.2.0" || outcome.To != "1.4.0" {
 		t.Fatalf("outcome = %#v", outcome)
+	}
+
+	// 验证真实存储层可直接读取迁移后的供应商
+	storage, err := datastorage.NewSystem(datastorage.Config{RootDir: dataDir})
+	if err != nil {
+		t.Fatalf("datastorage.NewSystem() error = %v", err)
+	}
+	loaded, err := storage.LoadProvider(context.Background(), "openai-main")
+	if err != nil {
+		t.Fatalf("LoadProvider() error = %v", err)
+	}
+	if loaded.ConnectionMode != "api" {
+		t.Fatalf("loaded.ConnectionMode = %q, want api", loaded.ConnectionMode)
 	}
 
 	raw, err := os.ReadFile(providerPath)
@@ -125,7 +138,7 @@ func TestV120ToV130RollsBackOnCorruptProviderJSON(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	badRaw := []byte("{broken provider json")
-	if err := os.WriteFile(filepath.Join(badDir, "provider.json"), badRaw, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(badDir, "data.json"), badRaw, 0o644); err != nil {
 		t.Fatalf("write corrupt provider: %v", err)
 	}
 
@@ -146,7 +159,7 @@ func TestV120ToV130RollsBackOnCorruptProviderJSON(t *testing.T) {
 	if err != nil || !exists || version.Version != "1.2.0" {
 		t.Fatalf("rolled back version = %#v, exists=%v, err=%v", version, exists, err)
 	}
-	assertBytesEqual(t, filepath.Join(badDir, "provider.json"), badRaw)
+	assertBytesEqual(t, filepath.Join(badDir, "data.json"), badRaw)
 }
 
 func TestFullChainV100ToV130(t *testing.T) {
@@ -170,8 +183,8 @@ func TestFullChainV100ToV130(t *testing.T) {
 	if err := os.MkdirAll(providerDir, 0o755); err != nil {
 		t.Fatalf("mkdir provider: %v", err)
 	}
-	if err := os.WriteFile(filepath.Join(providerDir, "provider.json"), []byte(`{"id":"p1","name":"P1","baseUrl":"https://api.example.com/v1","protocol":"openai"}`), 0o644); err != nil {
-		t.Fatalf("write provider.json: %v", err)
+	if err := os.WriteFile(filepath.Join(providerDir, "data.json"), []byte(`{"id":"p1","name":"P1","baseUrl":"https://api.example.com/v1","protocol":"openai"}`), 0o644); err != nil {
+		t.Fatalf("write provider data.json: %v", err)
 	}
 
 	if err := RegisterAll(); err != nil {
@@ -188,7 +201,7 @@ func TestFullChainV100ToV130(t *testing.T) {
 		t.Fatalf("Complete() error = %v", err)
 	}
 	outcome := session.Outcome()
-	if outcome.State != datamigration.StateMigrated || outcome.From != "1.0.0" || outcome.To != "1.3.0" {
+	if outcome.State != datamigration.StateMigrated || outcome.From != "1.0.0" || outcome.To != "1.4.0" {
 		t.Fatalf("outcome = %#v", outcome)
 	}
 }

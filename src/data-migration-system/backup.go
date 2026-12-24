@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"eucli-box/pkg/datapaths"
+	"eucli-box/pkg/types"
 	"fmt"
 	"io"
 	"os"
@@ -35,13 +36,14 @@ type backupManifestFile struct {
 	SHA256    string `json:"sha256"`
 }
 
-// backupScope 返回恢复资料覆盖范围：所有登记步骤 Scope 的并集加上版本事实文件。
-func backupScope() []string {
+// backupScopeForChain 返回本次实际执行迁移链的恢复范围并集加上版本事实文件，
+// 绝不把未参与本次迁移的历史旧步骤目录拉入备份。
+func backupScopeForChain(chain []Step) []string {
 	scope := []string{versionFileScope}
-	for _, step := range registeredSteps() {
+	for _, step := range chain {
 		scope = append(scope, step.Scope...)
 	}
-	return scope
+	return normalizeBackupScope(scope)
 }
 
 // backupScopeFor 返回指定步骤的恢复范围并集加上版本事实文件。
@@ -58,7 +60,40 @@ func backupScopeFor(stepIDs []string) ([]string, error) {
 		}
 		scope = append(scope, step.Scope...)
 	}
-	return scope, nil
+	return normalizeBackupScope(scope), nil
+}
+
+// normalizeBackupScope 归一化并去重范围条目，同时剔除已被更宽父目录包含的子条目。
+func normalizeBackupScope(raw []string) []string {
+	cleaned := make([]string, 0, len(raw))
+	seen := make(map[string]struct{}, len(raw))
+	for _, entry := range raw {
+		norm := strings.Trim(filepath.ToSlash(strings.TrimSpace(entry)), "/")
+		if norm == "" || norm == "." {
+			continue
+		}
+		if _, exists := seen[norm]; exists {
+			continue
+		}
+		seen[norm] = struct{}{}
+		cleaned = append(cleaned, norm)
+	}
+	sort.Slice(cleaned, func(i, j int) bool {
+		di := strings.Count(cleaned[i], "/")
+		dj := strings.Count(cleaned[j], "/")
+		if di != dj {
+			return di < dj
+		}
+		return cleaned[i] < cleaned[j]
+	})
+	result := make([]string, 0, len(cleaned))
+	for _, entry := range cleaned {
+		if scopeMatches(result, entry) {
+			continue
+		}
+		result = append(result, entry)
+	}
+	return result
 }
 
 // scopeMatches 判断以 / 分隔的相对路径是否落在范围前缀内。
@@ -82,37 +117,123 @@ func scopeContainsDir(scope []string, slashDir string) bool {
 	return false
 }
 
-// collectBackupFiles 遍历数据目录，返回范围内文件的相对路径（/ 分隔）与字节总量。
-// 遇到符号链接或重解析点立即失败，不跟随。
-func collectBackupFiles(ctx context.Context, dataDir string, scope []string) ([]string, int64, error) {
-	files := make([]string, 0)
-	var total int64
-	err := filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+// checkPathReparseSafe 校验从 dataDir 到目标相对路径的每一级已存在祖先目录，
+// 确保不包含符号链接或重解析点，而不扫描任何无关兄弟目录。
+func checkPathReparseSafe(dataDir string, slashTarget string) error {
+	rootInfo, err := os.Lstat(dataDir)
+	if err != nil {
+		return err
+	}
+	reparse, err := isReparsePoint(dataDir, rootInfo)
+	if err != nil {
+		return err
+	}
+	if reparse {
+		return fmt.Errorf("data directory contains a reparse point: %s", dataDir)
+	}
+	parts := strings.Split(slashTarget, "/")
+	current := dataDir
+	for _, part := range parts {
+		if part == "" || part == "." {
+			continue
+		}
+		current = filepath.Join(current, part)
+		info, statErr := os.Lstat(current)
+		if statErr != nil {
+			if os.IsNotExist(statErr) {
+				return nil
+			}
+			return statErr
+		}
+		isRP, rpErr := isReparsePoint(current, info)
+		if rpErr != nil {
+			return rpErr
+		}
+		if isRP {
+			return fmt.Errorf("data directory contains a reparse point: %s", current)
+		}
+	}
+	return nil
+}
+
+// walkScopedEntries 仅遍历 scope 覆盖的目标文件与目录，绝不全盘遍历无关数据目录。
+func walkScopedEntries(ctx context.Context, dataDir string, scope []string, visit func(slashPath string, info os.FileInfo, fullPath string) error) error {
+	normalized := normalizeBackupScope(scope)
+	visited := make(map[string]struct{})
+	for _, entry := range normalized {
+		if err := walkSingleScopeEntry(ctx, dataDir, entry, visited, visit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func walkSingleScopeEntry(ctx context.Context, dataDir string, entry string, visited map[string]struct{}, visit func(slashPath string, info os.FileInfo, fullPath string) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := checkPathReparseSafe(dataDir, entry); err != nil {
+		return err
+	}
+	target := filepath.Join(dataDir, filepath.FromSlash(entry))
+	info, err := os.Lstat(target)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	if !info.IsDir() {
+		if _, dup := visited[entry]; dup {
+			return nil
+		}
+		visited[entry] = struct{}{}
+		return visit(entry, info, target)
+	}
+	return walkScopedDir(ctx, dataDir, target, visited, visit)
+}
+
+func walkScopedDir(ctx context.Context, dataDir string, root string, visited map[string]struct{}, visit func(slashPath string, info os.FileInfo, fullPath string) error) error {
+	return filepath.WalkDir(root, func(current string, d os.DirEntry, wErr error) error {
+		if wErr != nil {
+			return wErr
 		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		info, err := entry.Info()
+		fi, err := d.Info()
 		if err != nil {
 			return err
 		}
-		reparsePoint, err := isReparsePoint(path, info)
+		isRP, err := isReparsePoint(current, fi)
 		if err != nil {
 			return err
 		}
-		if reparsePoint {
-			return migrationPrepareFailed("data directory contains a reparse point", fmt.Errorf("%s", path))
+		if isRP {
+			return fmt.Errorf("data directory contains a reparse point: %s", current)
 		}
-		if entry.IsDir() {
+		rel, err := filepath.Rel(dataDir, current)
+		if err != nil {
+			return err
+		}
+		slashPath := filepath.ToSlash(rel)
+		if _, dup := visited[slashPath]; dup {
 			return nil
 		}
-		relative, err := filepath.Rel(dataDir, path)
-		if err != nil {
-			return err
+		visited[slashPath] = struct{}{}
+		return visit(slashPath, fi, current)
+	})
+}
+
+// collectBackupFiles 仅扫描 scope 覆盖的目标文件与目录，返回相对路径（/ 分隔）与字节总量。
+// 遇到范围内的符号链接或重解析点立即失败，不跟随；范围外的无关目录零触碰。
+func collectBackupFiles(ctx context.Context, dataDir string, scope []string) ([]string, int64, error) {
+	files := make([]string, 0)
+	var total int64
+	err := walkScopedEntries(ctx, dataDir, scope, func(slashPath string, info os.FileInfo, _ string) error {
+		if info.IsDir() {
+			return nil
 		}
-		slashPath := filepath.ToSlash(relative)
 		if scopeMatches(scope, slashPath) {
 			files = append(files, slashPath)
 			total += info.Size()
@@ -122,11 +243,33 @@ func collectBackupFiles(ctx context.Context, dataDir string, scope []string) ([]
 	if err != nil {
 		return nil, 0, migrationPrepareFailed("failed to walk data directory for backup", err)
 	}
+	sort.Strings(files)
 	return files, total, nil
 }
 
-// establishBackup 建立本次迁移运行的恢复资料：复制范围内文件、写清单、重新核对。
+type backupProgressContext struct {
+	fromVersion string
+	toVersion   string
+	stepTotal   int
+	observer    ProgressObserver
+}
+
+// establishBackup 建立本次迁移运行的恢复资料（无进度回调便捷入口）。
 func establishBackup(ctx context.Context, dataDir string, w workspace, runID string, scope []string) (backupManifest, error) {
+	return establishBackupWithProgress(ctx, dataDir, w, runID, scope, backupProgressContext{})
+}
+
+// establishBackupWithProgress 建立本次迁移运行的恢复资料：复制范围内文件、写清单、重新核对，并按文件上报备份进度。
+func establishBackupWithProgress(ctx context.Context, dataDir string, w workspace, runID string, scope []string, prog backupProgressContext) (backupManifest, error) {
+	emitProgress(prog.observer, types.BoxStartupStatus{
+		Phase:       types.StartupPhaseMigrating,
+		Stage:       types.StartupStagePreparing,
+		FromVersion: prog.fromVersion,
+		ToVersion:   prog.toVersion,
+		StepTotal:   prog.stepTotal,
+		Percent:     2,
+		Message:     fmt.Sprintf("正在扫描本次升级（%s → %s）涉及的目录…", prog.fromVersion, prog.toVersion),
+	})
 	files, total, err := collectBackupFiles(ctx, dataDir, scope)
 	if err != nil {
 		return backupManifest{}, err
@@ -145,7 +288,24 @@ func establishBackup(ctx context.Context, dataDir string, w workspace, runID str
 		TotalBytes:    total,
 		CreatedAt:     time.Now().UTC().Format(time.RFC3339Nano),
 	}
-	for _, slashPath := range files {
+	var copiedBytes int64
+	emitProgress(prog.observer, types.BoxStartupStatus{
+		Phase:          types.StartupPhaseMigrating,
+		Stage:          types.StartupStageBackingUp,
+		FromVersion:    prog.fromVersion,
+		ToVersion:      prog.toVersion,
+		StepTotal:      prog.stepTotal,
+		FilesCompleted: 0,
+		FilesTotal:     len(files),
+		BytesCompleted: 0,
+		BytesTotal:     total,
+		Percent:        5,
+		Message:        fmt.Sprintf("正在备份迁移涉及的数据（0/%d 个文件）…", len(files)),
+	})
+	for idx, slashPath := range files {
+		if err := ctx.Err(); err != nil {
+			return backupManifest{}, migrationPrepareFailed("migration backup cancelled", err)
+		}
 		source := filepath.Join(dataDir, filepath.FromSlash(slashPath))
 		target := filepath.Join(dataBackupDir, filepath.FromSlash(slashPath))
 		digest, size, err := copyFileWithHash(source, target)
@@ -153,6 +313,22 @@ func establishBackup(ctx context.Context, dataDir string, w workspace, runID str
 			return backupManifest{}, migrationPrepareFailed("failed to copy "+slashPath+" into backup", err)
 		}
 		manifest.Files = append(manifest.Files, backupManifestFile{Path: slashPath, SizeBytes: size, SHA256: digest})
+		copiedBytes += size
+		completed := idx + 1
+		percent := 5 + (completed*40)/maxInt(len(files), 1)
+		emitProgress(prog.observer, types.BoxStartupStatus{
+			Phase:          types.StartupPhaseMigrating,
+			Stage:          types.StartupStageBackingUp,
+			FromVersion:    prog.fromVersion,
+			ToVersion:      prog.toVersion,
+			StepTotal:      prog.stepTotal,
+			FilesCompleted: completed,
+			FilesTotal:     len(files),
+			BytesCompleted: copiedBytes,
+			BytesTotal:     total,
+			Percent:        percent,
+			Message:        fmt.Sprintf("正在备份迁移涉及的数据（%d/%d 个文件）…", completed, len(files)),
+		})
 	}
 	if err := writeBackupManifest(w.manifestFile(runID), manifest); err != nil {
 		return backupManifest{}, migrationPrepareFailed("failed to write backup manifest", err)
@@ -226,26 +402,20 @@ func restoreBackupFiles(ctx context.Context, dataDir string, dataBackupDir strin
 	return nil
 }
 
-// collectRestoreExtras 收集范围内不在备份清单中的文件，以及可能需要清理的空目录。
+// collectRestoreExtras 仅在 scope 覆盖的目录树内收集不在备份清单中的文件与候选空目录，
+// 绝不全盘遍历无关数据目录。
 func collectRestoreExtras(ctx context.Context, dataDir string, scope []string, manifestPaths map[string]bool) ([]string, []string, error) {
 	extraFiles := make([]string, 0)
 	extraDirs := make([]string, 0)
-	err := filepath.WalkDir(dataDir, func(path string, entry os.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
+	err := walkScopedEntries(ctx, dataDir, scope, func(slashPath string, info os.FileInfo, _ string) error {
+		if info.IsDir() {
+			if scopeContainsDir(scope, slashPath) {
+				extraDirs = append(extraDirs, slashPath)
+			}
+			return nil
 		}
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		extraFile, extraDir, err := classifyRestoreEntry(dataDir, scope, manifestPaths, path, entry)
-		if err != nil {
-			return err
-		}
-		if extraFile != "" {
-			extraFiles = append(extraFiles, extraFile)
-		}
-		if extraDir != "" {
-			extraDirs = append(extraDirs, extraDir)
+		if scopeMatches(scope, slashPath) && !manifestPaths[slashPath] {
+			extraFiles = append(extraFiles, slashPath)
 		}
 		return nil
 	})
@@ -255,34 +425,11 @@ func collectRestoreExtras(ctx context.Context, dataDir string, scope []string, m
 	return extraFiles, extraDirs, nil
 }
 
-// classifyRestoreEntry 判定单个目录项在恢复时是否属于待删除的多余文件或候选目录。
-func classifyRestoreEntry(dataDir string, scope []string, manifestPaths map[string]bool, path string, entry os.DirEntry) (string, string, error) {
-	info, err := entry.Info()
-	if err != nil {
-		return "", "", err
+func maxInt(a int, b int) int {
+	if a > b {
+		return a
 	}
-	reparsePoint, err := isReparsePoint(path, info)
-	if err != nil {
-		return "", "", err
-	}
-	if reparsePoint {
-		return "", "", fmt.Errorf("data directory contains a reparse point: %s", path)
-	}
-	relative, err := filepath.Rel(dataDir, path)
-	if err != nil {
-		return "", "", err
-	}
-	slashPath := filepath.ToSlash(relative)
-	if entry.IsDir() {
-		if scopeContainsDir(scope, slashPath) {
-			return "", slashPath, nil
-		}
-		return "", "", nil
-	}
-	if scopeMatches(scope, slashPath) && !manifestPaths[slashPath] {
-		return slashPath, "", nil
-	}
-	return "", "", nil
+	return b
 }
 
 // removeExtraFiles 删除清单之外的多余文件。

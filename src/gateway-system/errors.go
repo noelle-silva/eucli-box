@@ -27,3 +27,7 @@ func gatewayClientIncompatible(message string, details any) error {
 func gatewayForbidden(message string, cause error) error {
 	return apperrors.Wrap(systemName, "gateway.forbidden", message, cause)
 }
+
+func gatewayBoxMigrating(message string, details any) error {
+	return apperrors.NewWithDetails(systemName, "gateway.box_migrating", message, details)
+}

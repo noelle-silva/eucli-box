@@ -474,7 +474,10 @@ func TestUnfinishedProcessRecordTriggersRecovery(t *testing.T) {
 		t.Fatalf("workspace ensure: %v", err)
 	}
 	runID := "20260813T100000.000000000Z"
-	scope := backupScope()
+	scope, err := backupScopeFor([]string{"1.0.0-to-1.1.0", "1.1.0-to-1.2.0"})
+	if err != nil {
+		t.Fatalf("backupScopeFor() error = %v", err)
+	}
 	if _, err := establishBackup(context.Background(), dataDir, w, runID, scope); err != nil {
 		t.Fatalf("establishBackup() error = %v", err)
 	}

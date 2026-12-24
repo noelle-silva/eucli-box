@@ -157,18 +157,17 @@ func run(opts cliOptions) (runErr error) {
 		}
 	}()
 
-	if err := boxmigrations.RegisterAll(); err != nil {
-		return fmt.Errorf("登记正式数据迁移步骤失败：%w", err)
-	}
-	migrationSession, err := datamigration.Prepare(ctx, layout.dataDir, boxRelease.DataVersion)
+	early, migrationSession, err := runStartupMigration(ctx, layout.dataDir, runtimeCfg, boxRelease)
 	if err != nil {
-		return fmt.Errorf("数据迁移准备失败：%w", err)
+		return err
 	}
-	if err := migrationSession.Run(ctx); err != nil {
-		return fmt.Errorf("数据迁移执行失败：%w", err)
-	}
-	outcome := migrationSession.Outcome()
-	log.Printf("数据迁移结果：%s（数据版本 %s → %s）", outcome.State, outcome.From, outcome.To)
+	defer func() {
+		if early != nil && early.gate != nil && !early.handedOff {
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = early.gate.Shutdown(shutdownCtx)
+		}
+	}()
 	migrationCompleted := false
 	defer func() {
 		if !migrationCompleted {
@@ -199,31 +198,92 @@ func run(opts cliOptions) (runErr error) {
 		return err
 	}
 
-	binding, err := startGateway(layout.dataDir, runtimeCfg.port, runtimeCfg.ephemeralPort, boxRelease.Version, systems, install)
+	binding, err := startGateway(layout.dataDir, runtimeCfg.port, runtimeCfg.ephemeralPort, boxRelease.Version, systems, install, early)
 	if err != nil {
 		return err
 	}
-	if err := binding.gateway.Start(ctx); err != nil {
-		return fmt.Errorf("start gateway listener: %w", err)
-	}
-	actualPort := binding.port
-	if parsedPort, ok := parseEndpointPort(binding.gateway.Endpoint()); ok {
-		actualPort = parsedPort
+	endpoint, actualPort, err := activateGatewayListener(ctx, binding, early)
+	if err != nil {
+		return err
 	}
 	binding.access.SetLocalEntrypointPort(actualPort)
 	if err := migrationSession.Complete(ctx); err != nil {
 		return fmt.Errorf("数据迁移收尾失败：%w", err)
 	}
 	migrationCompleted = true
+	if early != nil && early.gate != nil {
+		early.gate.Activate(binding.gateway.Handler())
+		early.handedOff = true
+	}
 	binding.access.Start(ctx)
-	log.Printf("eucli-box v%s is ready — listening on %s", boxRelease.Version, binding.gateway.Endpoint())
+	log.Printf("eucli-box v%s is ready — listening on %s", boxRelease.Version, endpoint)
 	stopMaintenance, maintenanceDone := startStartupMaintenance(ctx, storageSystem, systems.runtime)
 
 	<-ctx.Done()
 	stopMaintenance()
+	return shutdownRuntime(binding, early, systems, maintenanceDone)
+}
+
+func runStartupMigration(ctx context.Context, dataDir string, runtimeCfg runtimeOverrides, boxRelease types.EucliBoxRelease) (*earlyMigrationGate, *datamigration.Session, error) {
+	if err := boxmigrations.RegisterAll(); err != nil {
+		return nil, nil, fmt.Errorf("登记正式数据迁移步骤失败：%w", err)
+	}
+	plan, err := datamigration.Inspect(ctx, dataDir, boxRelease.DataVersion)
+	if err != nil {
+		return nil, nil, fmt.Errorf("数据迁移准备失败：%w", err)
+	}
+	early, err := startEarlyMigrationGateIfNeeded(dataDir, runtimeCfg, boxRelease, plan)
+	if err != nil {
+		return nil, nil, err
+	}
+	var progressObserver datamigration.ProgressObserver
+	if early != nil && early.gate != nil {
+		progressObserver = early.gate.UpdateStatus
+	}
+	migrationSession, err := datamigration.PrepareWithProgress(ctx, dataDir, boxRelease.DataVersion, progressObserver)
+	if err != nil {
+		shutdownEarlyGate(early)
+		return nil, nil, fmt.Errorf("数据迁移准备失败：%w", err)
+	}
+	if err := migrationSession.Run(ctx); err != nil {
+		shutdownEarlyGate(early)
+		return nil, nil, fmt.Errorf("数据迁移执行失败：%w", err)
+	}
+	outcome := migrationSession.Outcome()
+	log.Printf("数据迁移结果：%s（数据版本 %s → %s）", outcome.State, outcome.From, outcome.To)
+	if early != nil && early.gate != nil {
+		early.gate.UpdateStatus(types.BoxStartupStatus{
+			Phase:       types.StartupPhaseInitializing,
+			Ready:       false,
+			Stage:       types.StartupStageStartingSystems,
+			FromVersion: plan.FromVersion,
+			ToVersion:   plan.ToVersion,
+			StepTotal:   plan.StepTotal,
+			Percent:     90,
+			Message:     "数据迁移已完成，正在启动核心服务…",
+		})
+	}
+	return early, migrationSession, nil
+}
+
+func shutdownEarlyGate(early *earlyMigrationGate) {
+	if early == nil || early.gate == nil || early.handedOff {
+		return
+	}
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = early.gate.Shutdown(shutdownCtx)
+}
+
+func shutdownRuntime(binding gatewayBinding, early *earlyMigrationGate, systems *coreSystems, maintenanceDone <-chan struct{}) error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	binding.access.Shutdown(shutdownCtx)
+	if early != nil && early.gate != nil {
+		if err := early.gate.Shutdown(shutdownCtx); err != nil {
+			return fmt.Errorf("shutdown gateway startup gate: %w", err)
+		}
+	}
 	if err := binding.gateway.Shutdown(shutdownCtx); err != nil {
 		return fmt.Errorf("shutdown gateway system: %w", err)
 	}
@@ -602,18 +662,98 @@ type gatewayBinding struct {
 	port    int
 }
 
-// startGateway 建立访问系统、服务画像与网关系统，并把网关接到本地入口。
-func startGateway(dataDir string, portOverride *int, ephemeralPort bool, boxVersion string, systems *coreSystems, install installContext) (gatewayBinding, error) {
-	var binding gatewayBinding
+// earlyMigrationGate 在需要执行数据迁移或恢复时预先开放网关端口并回报实时进度。
+type earlyMigrationGate struct {
+	access    accesssystem.System
+	profile   serviceprofile.Profile
+	gate      *gateway.StartupGate
+	handedOff bool
+}
+
+func startEarlyMigrationGateIfNeeded(dataDir string, runtimeCfg runtimeOverrides, boxRelease types.EucliBoxRelease, plan datamigration.PreflightPlan) (*earlyMigrationGate, error) {
+	if !plan.NeedsWork {
+		return nil, nil
+	}
 	accessSystem, err := accesssystem.NewSystem(dataDir)
 	if err != nil {
-		return binding, fmt.Errorf("start access system: %w", err)
+		return nil, fmt.Errorf("start access system: %w", err)
 	}
-	log.Printf("[12.5/13] access-system            ✓")
-
-	profile, err := serviceprofile.EnsureWithPortOverride(dataDir, portOverride)
+	profile, err := serviceprofile.EnsureWithPortOverride(dataDir, runtimeCfg.port)
 	if err != nil {
-		return binding, fmt.Errorf("准备启动配置画像失败：%w", err)
+		return nil, fmt.Errorf("准备启动配置画像失败：%w", err)
+	}
+	listenAddr := profile.ListenAddr()
+	if runtimeCfg.ephemeralPort {
+		listenAddr = "127.0.0.1:0"
+	}
+	initial := types.BoxStartupStatus{
+		Phase:       types.StartupPhaseMigrating,
+		Ready:       false,
+		Stage:       types.StartupStagePreparing,
+		FromVersion: plan.FromVersion,
+		ToVersion:   plan.ToVersion,
+		StepTotal:   plan.StepTotal,
+		Percent:     1,
+		Message:     fmt.Sprintf("正在准备数据升级（%s → %s）…", plan.FromVersion, plan.ToVersion),
+	}
+	if plan.Recovering {
+		initial.Stage = types.StartupStageRecovering
+		initial.Message = "检测到上次未完成的迁移，正在自动恢复…"
+	}
+	gate, err := gateway.StartStartupGate(gateway.StartupGateConfig{
+		Addr:       listenAddr,
+		Key:        profile.Key,
+		BoxRelease: boxRelease,
+		Access:     accessSystem,
+	}, initial)
+	if err != nil {
+		return nil, fmt.Errorf("start early migration gateway listener: %w", err)
+	}
+	log.Printf("eucli-box v%s is ready — listening on %s (migrating data %s → %s)", boxRelease.Version, gate.Endpoint(), plan.FromVersion, plan.ToVersion)
+	return &earlyMigrationGate{access: accessSystem, profile: profile, gate: gate}, nil
+}
+
+func activateGatewayListener(ctx context.Context, binding gatewayBinding, early *earlyMigrationGate) (string, int, error) {
+	if early != nil && early.gate != nil {
+		endpoint := early.gate.Endpoint()
+		actualPort := binding.port
+		if parsedPort, ok := parseEndpointPort(endpoint); ok {
+			actualPort = parsedPort
+		}
+		return endpoint, actualPort, nil
+	}
+	if err := binding.gateway.Start(ctx); err != nil {
+		return "", 0, fmt.Errorf("start gateway listener: %w", err)
+	}
+	endpoint := binding.gateway.Endpoint()
+	actualPort := binding.port
+	if parsedPort, ok := parseEndpointPort(endpoint); ok {
+		actualPort = parsedPort
+	}
+	return endpoint, actualPort, nil
+}
+
+// startGateway 建立访问系统、服务画像与网关系统，并把网关接到本地入口。
+func startGateway(dataDir string, portOverride *int, ephemeralPort bool, boxVersion string, systems *coreSystems, install installContext, early *earlyMigrationGate) (gatewayBinding, error) {
+	var binding gatewayBinding
+	var (
+		accessSystem accesssystem.System
+		profile      serviceprofile.Profile
+		err          error
+	)
+	if early != nil {
+		accessSystem = early.access
+		profile = early.profile
+	} else {
+		accessSystem, err = accesssystem.NewSystem(dataDir)
+		if err != nil {
+			return binding, fmt.Errorf("start access system: %w", err)
+		}
+		log.Printf("[12.5/13] access-system            ✓")
+		profile, err = serviceprofile.EnsureWithPortOverride(dataDir, portOverride)
+		if err != nil {
+			return binding, fmt.Errorf("准备启动配置画像失败：%w", err)
+		}
 	}
 	listenAddr := profile.ListenAddr()
 	if ephemeralPort {

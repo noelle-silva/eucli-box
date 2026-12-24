@@ -107,7 +107,8 @@ func TestFreshGenerateWritesReadableCatalog(t *testing.T) {
 		"workspaces":      2,
 		"workspaceIcons":  2,
 		"favoriteFolders": 2,
-		"deskGroups":      2,
+		"desks":           3,
+		"deskGroups":      4,
 	}
 	if !reflect.DeepEqual(report.Counts, wantCounts) {
 		t.Fatalf("catalog counts = %v, want %v", report.Counts, wantCounts)
@@ -294,17 +295,34 @@ func verifyDesktopOrganization(t *testing.T, ctx context.Context, storage datast
 	if err != nil {
 		t.Fatalf("LoadSessionDesks() error = %v", err)
 	}
-	if len(desks.Items) != 2 {
-		t.Fatalf("桌面条目数量 = %d, want 2", len(desks.Items))
+	if len(desks.Desks) != 3 {
+		t.Fatalf("桌面数量 = %d, want 3 (%#v)", len(desks.Desks), desks.Desks)
 	}
-	groupIDs := make([]string, 0, len(desks.Items))
-	for _, item := range desks.Items {
-		if item.Type != types.SessionDeskItemGroup || item.Group == nil {
-			t.Fatalf("桌面条目 = %#v", item)
+	wantDeskIDs := []string{
+		types.DefaultSessionDeskID,
+		"td-b001-desk-space-research",
+		"td-b001-desk-space-triage",
+	}
+	gotDeskIDs := make([]string, 0, len(desks.Desks))
+	groupIDs := make([]string, 0, 4)
+	for _, desk := range desks.Desks {
+		gotDeskIDs = append(gotDeskIDs, desk.ID)
+		for _, item := range desk.Items {
+			if item.Type != types.SessionDeskItemGroup || item.Group == nil {
+				t.Fatalf("桌面条目 = %#v", item)
+			}
+			groupIDs = append(groupIDs, item.Group.ID)
 		}
-		groupIDs = append(groupIDs, item.Group.ID)
 	}
-	wantGroups := []string{"td-b001-desk-current", "td-b001-desk-archive"}
+	if !reflect.DeepEqual(gotDeskIDs, wantDeskIDs) {
+		t.Fatalf("桌面列表 = %v, want %v", gotDeskIDs, wantDeskIDs)
+	}
+	wantGroups := []string{
+		"td-b001-desk-current",
+		"td-b001-desk-archive",
+		"td-b001-desk-research",
+		"td-b001-desk-triage",
+	}
 	if !reflect.DeepEqual(groupIDs, wantGroups) {
 		t.Fatalf("桌面分组 = %v, want %v", groupIDs, wantGroups)
 	}

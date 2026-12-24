@@ -1,23 +1,28 @@
 package types
 
-// SessionDesks 是工作桌面的事实：一条有序条目清单。
+// SessionDesks 是工作桌面的事实：一组有序桌面集合（至少保留 1 张桌面）。
 //
-// 条目只有两种形态：
-//   - chat  一条会话引用，直接摆在桌面上
+// 每张桌面（SessionDesk）是一份彼此独立的有序条目清单（Items）：
+//   - chat  一条会话引用，直接摆在该桌面上
 //   - group 一个命名分组，名字、颜色、折叠与成员都由它自己持有
 //
-// 顶层顺序就是 Items 的顺序，未分组条目与分组因此可以任意穿插。
-// 旧版的两层结构（folders + chatRefsByFolderId）只在读取时识别并迁移一次，
-// 迁移完成后置空，写入时不产出。
+// 单张桌面内同一条会话只能出现一次；不同桌面彼此隔离，同一会话可在不同桌面共存。
+// 历史单桌面结构在数据迁移 1.1.0 -> 1.2.0 中一次性升级，业务层只认当前结构。
 type SessionDesks struct {
-	Items []SessionDeskItem `json:"items"`
-
-	// 旧版结构：仅用于读取期迁移。写入时一律为空，不出现在文件里。
-	LegacyFolders            []SessionDeskFolder             `json:"folders,omitempty"`
-	LegacyChatRefsByFolderID map[string][]SessionDeskChatRef `json:"chatRefsByFolderId,omitempty"`
+	Desks []SessionDesk `json:"desks"`
 }
 
-// SessionDeskItem 是桌面顶层的一项：要么一条会话，要么一个分组。
+// SessionDesk 是一张独立的工作桌面。
+type SessionDesk struct {
+	ID        string            `json:"id"`
+	Name      string            `json:"name"`
+	Color     string            `json:"color,omitempty"`
+	Items     []SessionDeskItem `json:"items"`
+	CreatedAt int64             `json:"createdAt"`
+	UpdatedAt int64             `json:"updatedAt"`
+}
+
+// SessionDeskItem 是某张桌面顶层的一项：要么一条会话，要么一个分组。
 type SessionDeskItem struct {
 	Type  string              `json:"type"`
 	Chat  *SessionDeskChatRef `json:"chat,omitempty"`
@@ -27,6 +32,9 @@ type SessionDeskItem struct {
 const (
 	SessionDeskItemChat  = "chat"
 	SessionDeskItemGroup = "group"
+
+	DefaultSessionDeskID   = "desk-default"
+	DefaultSessionDeskName = "默认桌面"
 )
 
 // SessionDeskGroup 是桌面上一个命名分组。
@@ -39,15 +47,6 @@ type SessionDeskGroup struct {
 	Chats     []SessionDeskChatRef `json:"chats"`
 	CreatedAt int64                `json:"createdAt"`
 	UpdatedAt int64                `json:"updatedAt"`
-}
-
-// SessionDeskFolder 是旧版分组形态，仅供读取迁移识别。
-type SessionDeskFolder struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	ParentID  string `json:"parentId"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
 }
 
 // SessionDeskChatRef 指向某个目标下的某条会话。

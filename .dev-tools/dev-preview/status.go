@@ -16,17 +16,9 @@ const (
 	AppName = "eucli-box"
 	// DefaultPreset 是零参数启动时使用的默认测试数据预设。
 	DefaultPreset = presets.StudioShowcase
-	// PresetNone 表示不预灌测试数据、以空库启动。
+	// PresetNone 表示不预灌测试数据（自动目录以空库启动；传入既有 --data-dir 时原样复用）。
 	PresetNone = "none"
 )
-
-// supportedPresets 声明 dev-preview 支持的全部测试数据预设名称。
-var supportedPresets = []string{
-	presets.StudioShowcase,
-	presets.DevRich,
-	presets.Stress,
-	PresetNone,
-}
 
 // ReadyStatus 是服务就绪且鉴权探活通过后输出的扁平单行 JSON 状态对象。
 type ReadyStatus struct {

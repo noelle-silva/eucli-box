@@ -7,9 +7,9 @@ import (
 	"io"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 
+	"devtools/eucli-testdata/engine"
 	"eucli-box/pkg/launchconfig"
 )
 
@@ -96,14 +96,51 @@ func validateOptions(opts *Options) error {
 	return nil
 }
 
+// supportedPreviewPresets 从 eucli-testdata 注册表动态派生常规预览预设列表（排除历史迁移/原始落盘预设），并追加 none。
+func supportedPreviewPresets() []string {
+	registered := engine.DefaultRegistry.ListPresets()
+	out := make([]string, 0, len(registered)+1)
+	for _, preset := range registered {
+		plan, err := engine.DefaultRegistry.ResolvePlan(engine.GenerateRequest{Preset: preset.Name})
+		if err != nil || planHasLegacyOrRaw(plan) {
+			continue
+		}
+		out = append(out, preset.Name)
+	}
+	return append(out, PresetNone)
+}
+
+func planHasLegacyOrRaw(plan []engine.Topic) bool {
+	if len(plan) == 0 {
+		return true
+	}
+	for _, topic := range plan {
+		if topic.StandaloneRaw() || topic.Category() == engine.CategoryLegacy {
+			return true
+		}
+	}
+	return false
+}
+
 func validatePreset(preset string) error {
 	if preset == "" {
 		return errors.New("--preset 不能为空")
 	}
-	if slices.Contains(supportedPresets, preset) {
+	if preset == PresetNone {
 		return nil
 	}
-	return fmt.Errorf("未知预设 %q；可选预设：%s", preset, strings.Join(supportedPresets, ", "))
+	plan, err := engine.DefaultRegistry.ResolvePlan(engine.GenerateRequest{Preset: preset})
+	if err != nil {
+		return fmt.Errorf("未知预设 %q；可选预设：%s", preset, strings.Join(supportedPreviewPresets(), ", "))
+	}
+	if planHasLegacyOrRaw(plan) {
+		return fmt.Errorf(
+			"预设 %q 属于历史迁移/原始落盘样本，不能直接作为 dev-preview 常规预设（如需预览迁移现场，请先用 eucli-testdata generate 铺设到目标目录的 data/ 下，再通过 --preset none --data-dir 启动）；可选预设：%s",
+			preset,
+			strings.Join(supportedPreviewPresets(), ", "),
+		)
+	}
+	return nil
 }
 
 func validateBinaryOptions(opts *Options) error {
@@ -144,14 +181,14 @@ func normalizePathOption(field *string, flagName string) error {
 }
 
 func printUsage(output io.Writer) {
-	_, _ = fmt.Fprintln(output, `dev-preview：eucli-box 独立隔离预览启动工具
+	_, _ = fmt.Fprintf(output, `dev-preview：eucli-box 独立隔离预览启动工具
 
 用法：
   dev-preview [参数]
 
 参数（全部可选，零参数即可启动）：
   --root <dir>             eucli-box 仓库根目录（默认 .）
-  --preset <name>          测试数据预设：studio-showcase | dev-rich | stress | none（默认 studio-showcase）
+  --preset <name>          测试数据预设：%s（默认 %s；none 表示不预灌数据，可空库启动或复用既有 --data-dir）
   --instance <id>          显式实例标识（默认自动生成）
   --data-dir <absPath>     显式隔离根目录（默认自动创建临时目录，显式传入时永不自动删除）
   --keep-data              保留自动创建的临时隔离目录
@@ -159,5 +196,6 @@ func printUsage(output io.Writer) {
   --no-build               跳过编译（需配合 --exe 使用）
   --exe <absPath>          已编译的 eucli-box 可执行文件路径
   --ready-file <absPath>   原子写入就绪状态 JSON 的路径
-  --stop-on-stdin-eof      监听 stdin 的 EOF 或 "stop" 行触发优雅停机`)
+  --stop-on-stdin-eof      监听 stdin 的 EOF 或 "stop" 行触发优雅停机
+`, strings.Join(supportedPreviewPresets(), " | "), DefaultPreset)
 }

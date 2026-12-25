@@ -115,6 +115,6 @@
 - **插件托管与生命周期**：`GET /api/provider-plugins`、`GET /api/provider-plugins/{pluginID}`、`PUT /api/provider-plugins/order`、`PUT /api/provider-plugins/{pluginID}/enable|disable`、`POST /api/provider-plugins/import`、`POST /api/provider-plugins/{pluginID}/install|update|cancel`、`GET /api/provider-plugins/{pluginID}/install-state`。
 - **供应商实例认证**：`POST /api/providers/{providerID}/plugin-auth/start|poll|logout`、`GET /api/providers/{providerID}/plugin-auth/status`（仅接受 `connectionMode == "provider_plugin"` 的供应商，否则快速失败）。
 
-<!-- edm-dep: pkg/providerplugin/protocol.go @ 000000000000 -->
-<!-- edm-dep: src/provider-plugin-system/system.go @ 000000000000 -->
-<!-- edm-dep: src/provider-plugin-system/session.go @ 000000000000 -->
+<!-- edm-dep: pkg/providerplugin/protocol.go @ c59102b93590 -->
+<!-- edm-dep: src/provider-plugin-system/system.go @ c59102b93590 -->
+<!-- edm-dep: src/provider-plugin-system/session.go @ 6a115c5a65f8 -->

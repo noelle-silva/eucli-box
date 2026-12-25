@@ -53,5 +53,5 @@ eucli-run run eucli-box dev-preview
 - 收到 `SIGINT` / `SIGTERM`（或 `--stop-on-stdin-eof` 触发）时优雅停机，并仅在自动创建临时目录且未指定 `--keep-data` 时清理临时数据；
 - 退出码：`0` 正常结束，`1` 运行失败，`2` 参数错误。
 
-<!-- edm-dep: .dev-tools/dev-preview/options.go @ 0d8f3543e7fe -->
-<!-- edm-dep: .dev-tools/dev-preview/status.go @ 0d8f3543e7fe -->
+<!-- edm-dep: .dev-tools/dev-preview/options.go @ 7e12fc030cdd -->
+<!-- edm-dep: .dev-tools/dev-preview/status.go @ 7e12fc030cdd -->

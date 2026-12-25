@@ -40,4 +40,4 @@
    - 升级后再次启动返回 `data-unchanged`；
    - 通过 `eucli-testdata` 的 `migration-heavy-v130` 预设与 [verify-data-migration](../.dev-tools/general-verification-tools/verify-data-migration/README.md)（19 项真机检查，覆盖重负载范围备份排除、`< 10s` 启动迁移耗时红线、迁移期早期进度闸门与 `503 gateway.box_migrating` 写拒绝、连续升级、失败回滚、中断恢复与版本过高拦截）完成端到端回归验收。
 
-<!-- edm-dep: src/data-migration-system/migrations/register.go @ 000000000000 -->
+<!-- edm-dep: src/data-migration-system/migrations/register.go @ 236e4d3369ce -->

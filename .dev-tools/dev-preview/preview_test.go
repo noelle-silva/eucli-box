@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"devtools/common/localinst"
+	"devtools/eucli-testdata/engine"
+	"devtools/eucli-testdata/presets"
 )
 
 func TestHelpFlag(t *testing.T) {
@@ -35,14 +37,14 @@ func TestHelpFlag(t *testing.T) {
 				t.Fatalf("expected empty stderr, got %q", stderr.String())
 			}
 			usage := stdout.String()
-			for _, required := range []string{"--root", "--preset", "--instance", "--data-dir", "--keep-data", "--port", "--no-build", "--exe", "--ready-file", "--stop-on-stdin-eof"} {
+			for _, required := range []string{"--root", "--preset", "--instance", "--data-dir", "--keep-data", "--port", "--no-build", "--exe", "--ready-file", "--stop-on-stdin-eof", presets.StudioShowcase, presets.ProviderPluginsReady, presets.Minimal, PresetNone} {
 				if !strings.Contains(usage, required) {
-					t.Fatalf("usage missing flag %q:\n%s", required, usage)
+					t.Fatalf("usage missing %q:\n%s", required, usage)
 				}
 			}
-			for _, forbidden := range []string{"--describe", "--dep", "--headless"} {
+			for _, forbidden := range []string{"--describe", "--dep", "--headless", presets.MigrationHeavyV130} {
 				if strings.Contains(usage, forbidden) {
-					t.Fatalf("usage must not mention removed flag %q:\n%s", forbidden, usage)
+					t.Fatalf("usage must not mention %q:\n%s", forbidden, usage)
 				}
 			}
 		})
@@ -63,7 +65,7 @@ func TestParseOptionsDefaultsAndValidFlags(t *testing.T) {
 		t.Fatalf("unexpected non-zero default options: %+v", defaults)
 	}
 
-	for _, preset := range []string{"studio-showcase", "dev-rich", "stress", "none"} {
+	for _, preset := range []string{presets.Minimal, presets.StudioShowcase, presets.DevRich, presets.Stress, presets.ProviderPluginsReady, PresetNone} {
 		opts, err := ParseOptions([]string{"--preset", preset})
 		if err != nil {
 			t.Fatalf("ParseOptions(--preset %q) failed: %v", preset, err)
@@ -125,7 +127,7 @@ func TestParseOptionsRejectsInvalidArgs(t *testing.T) {
 		{name: "exe_missing", args: []string{"--no-build", "--exe", filepath.Join(existingDir, "does-not-exist")}},
 		{name: "exe_is_dir", args: []string{"--no-build", "--exe", existingDir}},
 		{name: "empty_preset", args: []string{"--preset", ""}},
-		{name: "minimal_not_supported", args: []string{"--preset", "minimal"}},
+		{name: "legacy_migration_preset_rejected", args: []string{"--preset", presets.MigrationHeavyV130}},
 		{name: "unknown_preset", args: []string{"--preset", "nonexistent-preset"}},
 		{name: "invalid_instance", args: []string{"--instance", "-starts-with-dash"}},
 		{name: "positional_arg", args: []string{"extra-positional"}},
@@ -137,6 +139,47 @@ func TestParseOptionsRejectsInvalidArgs(t *testing.T) {
 				t.Fatalf("ParseOptions(%v) succeeded, expected error", tc.args)
 			}
 		})
+	}
+}
+
+func TestSupportedPreviewPresetsDerivedFromTestdataRegistry(t *testing.T) {
+	t.Parallel()
+
+	got := supportedPreviewPresets()
+	wantSet := map[string]bool{
+		presets.Minimal:              true,
+		presets.DevRich:              true,
+		presets.Stress:               true,
+		presets.StudioShowcase:       true,
+		presets.ProviderPluginsReady: true,
+		PresetNone:                   true,
+	}
+	if len(got) != len(wantSet) {
+		t.Fatalf("supportedPreviewPresets() = %v, want %d presets", got, len(wantSet))
+	}
+	for _, name := range got {
+		if !wantSet[name] {
+			t.Fatalf("unexpected preset %q in supportedPreviewPresets() = %v", name, got)
+		}
+		if name == PresetNone {
+			continue
+		}
+		plan, err := engine.DefaultRegistry.ResolvePlan(engine.GenerateRequest{Preset: name})
+		if err != nil {
+			t.Fatalf("preset %q registered in dev-preview failed ResolvePlan: %v", name, err)
+		}
+		if planHasLegacyOrRaw(plan) {
+			t.Fatalf("legacy/raw preset %q must not be listed in supportedPreviewPresets()", name)
+		}
+	}
+
+	// 验证历史迁移/原始落盘预设给出清晰可操作的拒绝指引
+	_, err := ParseOptions([]string{"--preset", presets.MigrationHeavyV130})
+	if err == nil {
+		t.Fatalf("expected legacy preset %q to be rejected", presets.MigrationHeavyV130)
+	}
+	if !strings.Contains(err.Error(), "--preset none") {
+		t.Fatalf("expected legacy preset error to mention --preset none guidance, got: %v", err)
 	}
 }
 
@@ -370,11 +413,54 @@ func TestPreviewEndToEnd(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit_data_dir_never_deleted", func(t *testing.T) {
-		explicitRoot := filepath.Join(t.TempDir(), "caller-owned-preview")
+	t.Run("provider-plugins-ready_seeds_and_serves_dual_mode_providers", func(t *testing.T) {
 		session := startPreviewSubprocess(t, previewExe,
 			"--root", repoRoot,
-			"--preset", "none",
+			"--preset", presets.ProviderPluginsReady,
+			"--no-build",
+			"--exe", boxExe,
+			"--stop-on-stdin-eof",
+		)
+
+		status := session.status
+		if status.App != "eucli-box" || status.Preset != presets.ProviderPluginsReady || status.AccessKey == "" {
+			t.Fatalf("unexpected provider-plugins-ready status: %+v", status)
+		}
+
+		code, body := httpGet(t, status.URL+"/api/providers", status.AccessKey)
+		if code != http.StatusOK {
+			t.Fatalf("GET /api/providers status = %d, body = %s", code, string(body))
+		}
+		var env struct {
+			Data []struct {
+				ID             string `json:"id"`
+				ConnectionMode string `json:"connectionMode"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(body, &env); err != nil {
+			t.Fatalf("unmarshal /api/providers failed: %v", err)
+		}
+		sawAPI, sawPlugin := false, false
+		for _, p := range env.Data {
+			switch p.ConnectionMode {
+			case "api":
+				sawAPI = true
+			case "provider_plugin":
+				sawPlugin = true
+			}
+		}
+		if !sawAPI || !sawPlugin {
+			t.Fatalf("expected both api and provider_plugin providers for %s, got: %+v", presets.ProviderPluginsReady, env.Data)
+		}
+
+		session.closeStdinAndWaitExit0(t)
+	})
+
+	t.Run("explicit_data_dir_never_deleted_and_preset_none_reuses_prepopulated_data", func(t *testing.T) {
+		explicitRoot := filepath.Join(t.TempDir(), "caller-owned-preview")
+		seeded := startPreviewSubprocess(t, previewExe,
+			"--root", repoRoot,
+			"--preset", presets.Minimal,
 			"--no-build",
 			"--exe", boxExe,
 			"--data-dir", explicitRoot,
@@ -382,14 +468,41 @@ func TestPreviewEndToEnd(t *testing.T) {
 		)
 
 		wantDataDir := filepath.Join(explicitRoot, "data")
-		if session.status.DataDir != wantDataDir {
-			t.Fatalf("status.DataDir = %q, want %q", session.status.DataDir, wantDataDir)
+		if seeded.status.DataDir != wantDataDir {
+			t.Fatalf("status.DataDir = %q, want %q", seeded.status.DataDir, wantDataDir)
 		}
-
-		session.closeStdinAndWaitExit0(t)
+		seeded.closeStdinAndWaitExit0(t)
 
 		if _, err := os.Stat(explicitRoot); err != nil {
 			t.Fatalf("caller-provided --data-dir %s must NOT be deleted on exit: %v", explicitRoot, err)
+		}
+
+		// 以 --preset none 复用同一个预置 --data-dir：既有角色数据必须原样保留且可读
+		reused := startPreviewSubprocess(t, previewExe,
+			"--root", repoRoot,
+			"--preset", PresetNone,
+			"--no-build",
+			"--exe", boxExe,
+			"--data-dir", explicitRoot,
+			"--stop-on-stdin-eof",
+		)
+		code, body := httpGet(t, reused.status.URL+"/api/roles", reused.status.AccessKey)
+		if code != http.StatusOK {
+			t.Fatalf("reused --preset none GET /api/roles status = %d, body = %s", code, string(body))
+		}
+		var rolesEnv struct {
+			Data []json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(body, &rolesEnv); err != nil {
+			t.Fatalf("unmarshal reused /api/roles failed: %v", err)
+		}
+		if len(rolesEnv.Data) == 0 {
+			t.Fatalf("expected pre-populated roles to be preserved with --preset none, got empty: %s", string(body))
+		}
+		reused.closeStdinAndWaitExit0(t)
+
+		if _, err := os.Stat(explicitRoot); err != nil {
+			t.Fatalf("caller-provided --data-dir %s must NOT be deleted after --preset none reuse: %v", explicitRoot, err)
 		}
 	})
 }

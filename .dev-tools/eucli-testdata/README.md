@@ -21,6 +21,8 @@ go -C .dev-tools run ./eucli-testdata list --json
 go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 ```
 
+> **工作目录提示**：`go -C .dev-tools` 会先将工作目录切入 `.dev-tools/`；若向 `--out` 或 `--custom-file` 传入相对路径，该路径会相对 `.dev-tools/` 解析（落入仓库目录内部，从而被路径安全守卫直接拒绝）。请始终传入**绝对外部路径**（如 `"$env:TEMP\eucli-data"` 或 `/tmp/eucli-data`）。
+
 ## 子命令
 
 ### `generate`
@@ -84,7 +86,15 @@ go -C .dev-tools run ./eucli-testdata clean --out "$env:TEMP\eucli-data" --json
 | `legacy-migration` | legacy | 冻结历史迁移样本：1.0.0 干净数据区、损坏版本文件、中断损坏备份现场与 `v130-clean` 样本 |
 | `legacy-v130-heavy` | legacy | 重负载 v1.3.0 待升级现场：直接产出可引导 1.3.0 数据区并叠加 2,100+ 无关文件与多 MB 大文件 |
 
-`legacy-migration` 是原始落盘主题（`StandaloneRaw`）：直接写出冻结的历史磁盘结构，不初始化基底，也不支持 `--append`；样本落在 `<out>/v1-clean/`、`<out>/corrupt-version/` 与 `<out>/corrupt-backup/`。
+`legacy-migration` 与 `legacy-v130-heavy`（预设 `migration-heavy-v130` 使用的主题）均是原始落盘主题（`StandaloneRaw`）：直接写出冻结的历史/异常磁盘结构，不初始化基底，不支持 `--append`，也不可与常规当前态主题混跑：
+
+- **`legacy-migration`**：默认（不传 `--custom-json` 或 `variant: "all-variants"`）写出 `<out>/v1-clean/`、`<out>/corrupt-version/` 与 `<out>/corrupt-backup/`；显式传入 `--custom-json '{"variant":"v130-clean"}'` 时写出 `<out>/v130-clean/`（也可单独指定上述任一变体名）。
+- **`legacy-v130-heavy`**：直接把可引导的 v1.3.0 数据区与重负载无关文件集落盘到 `<out>` 根部，便于直接作为 `eucli-box` 的 `-data-dir` 实测重负载范围迁移。
+
+`--scale` 与定向参数交互说明：
+
+- **`unrelated-blobs`**：小文件数量按 `300 * scale` 线性放大（默认 `scale=1` 为 300 个），二进制大文件默认固定为 `2 × 1 MiB`（不随 `--scale` 倍增）；可通过 `--custom-json` / `--custom-file` 精确覆盖 `smallFiles`、`blobCount`、`blobSizeBytes`、`directories`。
+- **`legacy-v130-heavy`（及预设 `migration-heavy-v130`）**：小文件数量按 `2100 * scale` 线性放大（默认 `scale=1` 为 2,100 个），二进制大文件默认固定为 `2 × 2 MiB`（同样不随 `--scale` 倍增）；除上述无关文件参数外，还支持通过 `--custom-json` 传入 `extraProviders` 与 `modelsPerProvider` 放大待迁移供应商规模。
 
 `custom-inject` 规格示例：
 
@@ -130,8 +140,10 @@ go -C .dev-tools run ./eucli-testdata clean --out /tmp/eucli-testdata-demo --jso
 ```
 eucli-testdata/
   main.go                 CLI 入口（generate / list / clean）
-  presets.go              自由叠层封装注册
+  presets.go              CLI 侧预设名称常量引用
+  presets/                自由叠层封装唯一权威注册包（与 dev-preview 共享）
   engine/                 核心引擎：注册表、计划解析、路径守卫、清单、确定性 PRNG、批次执行
+  topics/all/             标准主题统一注册入口（eucli-testdata 与 dev-preview 共享）
   topics/base/            必备基底主题
   topics/catalog/         实体骨架主题
   topics/providerplugins/ 双模供应商与插件登记主题
@@ -147,7 +159,7 @@ eucli-testdata/
 
 ## 扩展机制
 
-- **新增主题**：在 `topics/<name>/` 新建包，实现 `engine.Topic` 并在 `init` 中调用 `engine.RegisterTopic`，随后在 `main.go` 以 blank import 引入。
-- **新增封装**：在 `presets.go` 的 `init` 中调用 `engine.RegisterPreset`；`minimal` 已由引擎预注册，不得重复注册（重复会直接 panic）。
+- **新增主题**：在 `topics/<name>/` 新建包，实现 `engine.Topic` 并在 `init` 中调用 `engine.RegisterTopic`，随后在 `topics/all/register.go` 以 blank import 引入（`eucli-testdata` 与 `dev-preview` 会自动同步可见）。
+- **新增封装**：在 `presets/presets.go` 的 `init` 中调用 `engine.RegisterPreset`；`minimal` 已由引擎预注册，不得重复注册（重复会直接 panic）。常规非历史封装会自动同步至 `dev-preview` 支持列表。
 
 主题按 `Name + Category + StandaloneRaw` 声明职责与落盘模式，通过 `BatchContext` 使用真实存储、访问控制与占位符系统；每个主题拿到的是由 `Seed + BatchIndex + TopicName` 确定性派生的独立随机源。

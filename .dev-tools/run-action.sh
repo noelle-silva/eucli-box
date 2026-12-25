@@ -19,8 +19,8 @@ if [[ $# -lt 1 || "$1" == "-h" || "$1" == "--help" ]]; then
   ./.dev-tools/run-action.sh <action-name> [action-name...]
 
 说明：
-  读取仓库根目录 eucli-run.json 并按 Linux 原生方式执行对应动作。
-  支持所有原子动作（如 atom-test-core / atom-test-tools / atom-rust-analyzer）
+  读取仓库根目录 eucli-run.json 并按 Linux/macOS 原生方式执行对应动作（需本机安装 python3）。
+  支持所有原子动作（如 atom-test-core / atom-test-devtools / atom-static-lint）
   以及所有组合动作（verify-static / verify-unit / verify-instances / verify-fast / verify-all）。
 EOF
   exit 0

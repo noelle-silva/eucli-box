@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -19,18 +20,29 @@ import (
 	"devtools/eucli-testdata/presets"
 	_ "devtools/eucli-testdata/topics/legacymigration"
 	"devtools/eucli-testdata/topics/unrelatedblobs"
+	"eucli-box/pkg/datapaths"
+	"eucli-box/pkg/release"
 	"eucli-box/pkg/types"
+	datamigration "eucli-box/src/data-migration-system"
+	boxmigrations "eucli-box/src/data-migration-system/migrations"
 )
 
 const (
+	// heavyV130SourceVersion 是 migration-heavy-v130 预设落盘的起始数据版本。
+	heavyV130SourceVersion = "1.3.0"
 	// heavyMigrationLatencyRedline 是含 2,100+ 无关文件与多 MB 大文件的范围迁移端到端启动耗时红线。
 	heavyMigrationLatencyRedline = 10 * time.Second
-	// heavyBackupMaxBytes 是 1.3.0 -> 1.4.0 范围备份允许的最大总字节数（仅含 .meta/version.json 与 providers/）。
-	heavyBackupMaxBytes int64 = 64 * 1024
 	// heavyUnrelatedMinFiles 是重负载无关文件的下限红线。
 	heavyUnrelatedMinFiles = 2000
-	heavyTestdataSeed      = int64(20261224)
+	// heavyUnrelatedMinBytes 是重负载无关目录字节总量的下限红线（确保多 MB 大文件确实落盘）。
+	heavyUnrelatedMinBytes int64 = 4 << 20
+	// heavyBackupMaxUnrelatedDivisor 约束范围备份总字节必须远小于无关大文件总量（< 1/20，即 < 5%）。
+	heavyBackupMaxUnrelatedDivisor int64 = 20
+	heavyTestdataSeed                    = int64(20261224)
 )
+
+// heavyExcludedUnrelatedDirs 是无论未来迁移链涵盖哪些核心作用域，都绝不允许进入范围备份的非核心目录。
+var heavyExcludedUnrelatedDirs = []string{"uploads", "workspaces", "cache"}
 
 type inspectedBackupManifest struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -43,13 +55,27 @@ type inspectedBackupManifest struct {
 }
 
 // scenarioHeavyScopedBackupExclusion 使用 eucli-testdata 的 migration-heavy-v130 预设
-// 跑真实官方 1.3.0 → 1.4.0 迁移链的 Prepare 阶段，硬校验备份清单与备份目录完全排除
-// uploads/、workspaces/、cache/ 等全部无关目录，且备份字节远小于多 MB 大文件。
+// 跑真实官方迁移链（1.3.0 → targetVersion）的 Prepare 阶段，硬校验：
+//   - uploads/、workspaces/、cache/ 等全部无关非核心目录在备份清单与备份磁盘上 100% 排除；
+//   - 备份清单与磁盘上的每一个条目均来自 .meta/version.json 或本次实际执行步骤声明的迁移作用域；
+//   - 备份总字节数远小于多 MB 无关大文件总量。
 func scenarioHeavyScopedBackupExclusion(ctx context.Context, root string, workDir string, harnessPath string, targetVersion string) error {
 	dataDir := caseDataDir(workDir, "case-heavy-backup-scope")
 	if err := seedHeavyV130(ctx, root, dataDir, ""); err != nil {
 		return err
 	}
+	unrelatedBytes, err := sumDirectoryBytes(dataDir, unrelatedblobs.DefaultDirectories())
+	if err != nil {
+		return err
+	}
+	if unrelatedBytes < heavyUnrelatedMinBytes {
+		return fmt.Errorf("重负载无关文件总大小 = %d 字节，期望 >= %d 字节", unrelatedBytes, heavyUnrelatedMinBytes)
+	}
+	allowedScopes, err := expectedBackupScopesForChain(boxmigrations.Steps(), heavyV130SourceVersion, targetVersion)
+	if err != nil {
+		return err
+	}
+
 	result, err := runHarnessTarget(ctx, workDir, harnessPath, dataDir, targetVersion, "-chain", "official", "-stop-after-prepare")
 	if err != nil {
 		return err
@@ -67,10 +93,11 @@ func scenarioHeavyScopedBackupExclusion(ctx context.Context, root string, workDi
 	if err != nil {
 		return err
 	}
-	if err := assertBackupManifestScopedToProviders(manifest); err != nil {
+	maxBackupBytes := unrelatedBytes / heavyBackupMaxUnrelatedDivisor
+	if err := assertBackupManifestMatchesScopes(manifest, allowedScopes, heavyExcludedUnrelatedDirs, maxBackupBytes); err != nil {
 		return err
 	}
-	return assertBackupDiskExcludesUnrelated(filepath.Join(runDir, "data"))
+	return assertBackupDiskMatchesScopes(filepath.Join(runDir, "data"), allowedScopes, heavyExcludedUnrelatedDirs)
 }
 
 var errProbePending = errors.New("probe pending")
@@ -220,39 +247,158 @@ func readBackupManifestFile(path string) (inspectedBackupManifest, error) {
 	return manifest, nil
 }
 
-func assertBackupManifestScopedToProviders(manifest inspectedBackupManifest) error {
+// expectedBackupScopesForChain 按实际登记的迁移步骤动态计算 fromVersion -> targetVersion 链的预期备份作用域集合
+// （固定包含 .meta/version.json 以及本次链路中每一步实际声明的 Scope，绝不硬编码单一目录）。
+func expectedBackupScopesForChain(steps []datamigration.Step, fromVersion string, targetVersion string) ([]string, error) {
+	byFrom := make(map[string]datamigration.Step, len(steps))
+	for _, step := range steps {
+		byFrom[step.FromVersion] = step
+	}
+	scopes := []string{datapaths.RelVersionFile}
+	current := fromVersion
+	visited := map[string]bool{}
+	for current != targetVersion {
+		if visited[current] {
+			return nil, fmt.Errorf("迁移链存在循环版本 %s", current)
+		}
+		visited[current] = true
+		cmp, err := release.CompareVersions(current, targetVersion)
+		if err != nil {
+			return nil, fmt.Errorf("比较迁移链版本 %s 与 %s 失败：%w", current, targetVersion, err)
+		}
+		if cmp > 0 {
+			return nil, fmt.Errorf("迁移链从 %s 越过目标版本 %s", fromVersion, targetVersion)
+		}
+		step, ok := byFrom[current]
+		if !ok {
+			return nil, fmt.Errorf("官方迁移链缺少从 %s 出发的步骤（目标 %s）", current, targetVersion)
+		}
+		scopes = append(scopes, step.Scope...)
+		current = step.ToVersion
+	}
+	return normalizeScopeList(scopes), nil
+}
+
+func normalizeScopeList(raw []string) []string {
+	seen := make(map[string]struct{}, len(raw))
+	out := make([]string, 0, len(raw))
+	for _, entry := range raw {
+		norm := strings.Trim(filepath.ToSlash(strings.TrimSpace(entry)), "/")
+		if norm == "" || norm == "." {
+			continue
+		}
+		if _, dup := seen[norm]; dup {
+			continue
+		}
+		seen[norm] = struct{}{}
+		out = append(out, norm)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func pathMatchesAnyPrefix(slashPath string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if slashPath == prefix || strings.HasPrefix(slashPath, prefix+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+func assertBackupManifestMatchesScopes(manifest inspectedBackupManifest, allowedScopes []string, excludedDirs []string, maxBytes int64) error {
 	if len(manifest.Files) == 0 {
 		return errors.New("备份清单为空")
 	}
-	if manifest.TotalBytes > heavyBackupMaxBytes {
-		return fmt.Errorf("备份总大小 = %d 字节，超出范围上限 %d 字节（疑似混入无关大文件）", manifest.TotalBytes, heavyBackupMaxBytes)
+	if maxBytes <= 0 || manifest.TotalBytes > maxBytes {
+		return fmt.Errorf("备份总大小 = %d 字节，超出范围上限 %d 字节（疑似混入无关大文件）", manifest.TotalBytes, maxBytes)
 	}
+	stepScopes := nonVersionScopes(allowedScopes)
 	sawVersion := false
-	sawProvider := false
+	sawStepScope := len(stepScopes) == 0
 	for _, file := range manifest.Files {
-		switch {
-		case file.Path == ".meta/version.json":
+		if pathMatchesAnyPrefix(file.Path, excludedDirs) {
+			return fmt.Errorf("备份清单意外包含无关非核心文件 %q", file.Path)
+		}
+		if !pathMatchesAnyPrefix(file.Path, allowedScopes) {
+			return fmt.Errorf("备份清单包含未声明作用域外文件 %q（允许作用域：%v）", file.Path, allowedScopes)
+		}
+		if file.Path == datapaths.RelVersionFile {
 			sawVersion = true
-		case strings.HasPrefix(file.Path, "providers/"):
-			sawProvider = true
-		default:
-			return fmt.Errorf("备份清单包含范围外文件 %q（应仅覆盖 .meta/version.json 与 providers/）", file.Path)
+		}
+		if pathMatchesAnyPrefix(file.Path, stepScopes) {
+			sawStepScope = true
 		}
 	}
-	if !sawVersion || !sawProvider {
-		return fmt.Errorf("备份清单缺少版本或供应商条目：sawVersion=%v sawProvider=%v files=%#v", sawVersion, sawProvider, manifest.Files)
+	if !sawVersion || !sawStepScope {
+		return fmt.Errorf("备份清单缺少版本或步骤作用域条目：sawVersion=%v sawStepScope=%v scopes=%v files=%#v", sawVersion, sawStepScope, allowedScopes, manifest.Files)
 	}
 	return nil
 }
 
-func assertBackupDiskExcludesUnrelated(backupDataDir string) error {
-	for _, forbidden := range []string{"uploads", "workspaces", "cache", "roles", "sessions"} {
-		candidate := filepath.Join(backupDataDir, forbidden)
+func nonVersionScopes(allowedScopes []string) []string {
+	out := make([]string, 0, len(allowedScopes))
+	for _, scope := range allowedScopes {
+		if scope == datapaths.RelVersionFile {
+			continue
+		}
+		out = append(out, scope)
+	}
+	return out
+}
+
+func assertBackupDiskMatchesScopes(backupDataDir string, allowedScopes []string, excludedDirs []string) error {
+	for _, excluded := range excludedDirs {
+		candidate := filepath.Join(backupDataDir, filepath.FromSlash(excluded))
 		if _, err := os.Stat(candidate); !os.IsNotExist(err) {
-			return fmt.Errorf("备份目录意外复制了范围外目录 %s", forbidden)
+			return fmt.Errorf("备份目录意外复制了无关非核心目录 %s", excluded)
 		}
 	}
-	return nil
+	return filepath.WalkDir(backupDataDir, func(current string, entry os.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		rel, err := filepath.Rel(backupDataDir, current)
+		if err != nil {
+			return err
+		}
+		slashPath := filepath.ToSlash(rel)
+		if pathMatchesAnyPrefix(slashPath, excludedDirs) {
+			return fmt.Errorf("备份目录意外包含无关非核心文件 %q", slashPath)
+		}
+		if !pathMatchesAnyPrefix(slashPath, allowedScopes) {
+			return fmt.Errorf("备份目录包含未声明作用域外文件 %q（允许作用域：%v）", slashPath, allowedScopes)
+		}
+		return nil
+	})
+}
+
+func sumDirectoryBytes(dataDir string, dirs []string) (int64, error) {
+	var total int64
+	for _, rel := range dirs {
+		full := filepath.Join(dataDir, filepath.FromSlash(rel))
+		err := filepath.WalkDir(full, func(_ string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() {
+				return nil
+			}
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			total += info.Size()
+			return nil
+		})
+		if err != nil {
+			return 0, fmt.Errorf("统计无关目录 %s 大小失败：%w", rel, err)
+		}
+	}
+	return total, nil
 }
 
 func snapshotUnrelatedDirectories(dataDir string, dirs []string) (map[string]string, int, error) {
